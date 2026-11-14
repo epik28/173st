@@ -3566,13 +3566,12 @@ impl App {
                 (self.inventory_screen.cursor_stack(), self.cursor_position)
         {
             let scale = hud::gui_scale(g.config.width, g.config.height);
-            let layout = inventory_screen::native_layout(g.config.width, g.config.height, scale);
             let s = scale.max(1) as f32;
             inventory_screen::append_durability_vertices(
                 &mut durability,
                 stack,
-                mouse.0 - layout.panel.x - 8.0 * s,
-                mouse.1 - layout.panel.y - 8.0 * s,
+                mouse.0 - 8.0 * s,
+                mouse.1 - 8.0 * s,
                 scale,
                 (g.config.width, g.config.height),
             );

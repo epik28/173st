@@ -374,7 +374,7 @@ pub fn cursor_vertices(
     height: u32,
     scale: u32,
     mouse: (f32, f32),
-    inventory_origin: (f32, f32),
+    _inventory_origin: (f32, f32),
 ) -> (Vec<[f32; 4]>, Vec<[f32; 4]>, CountVertices) {
     let Some(stack) = cursor else {
         return (
@@ -388,8 +388,8 @@ pub fn cursor_vertices(
     };
     let s = scale.max(1) as f32;
     let rect = Rect {
-        x: mouse.0 - inventory_origin.0 - 8.0 * s,
-        y: mouse.1 - inventory_origin.1 - 8.0 * s,
+        x: mouse.0 - 8.0 * s,
+        y: mouse.1 - 8.0 * s,
         width: 16.0 * s,
         height: 16.0 * s,
     };
@@ -874,6 +874,25 @@ mod tests {
             (0.0, 0.0),
         );
         assert_eq!(&cursor[0][2..], &[13.0 / 16.0, 5.0 / 16.0]);
+    }
+
+    #[test]
+    fn carried_stack_and_count_follow_screen_mouse_with_centered_panel() {
+        let mouse = (600.0, 350.0);
+        let (terrain, _, counts) = cursor_vertices(
+            Some(ItemStack::new(1, 64, 0).unwrap()),
+            1280,
+            720,
+            3,
+            mouse,
+            (376.0, 111.0),
+        );
+        let screen_x = |v: [f32; 4]| (v[0] + 1.0) * 1280.0 / 2.0;
+        let screen_y = |v: [f32; 4]| (1.0 - v[1]) * 720.0 / 2.0;
+        assert!((screen_x(terrain[0]) - (mouse.0 - 24.0)).abs() < 0.01);
+        assert!((screen_y(terrain[0]) - (mouse.1 - 24.0)).abs() < 0.01);
+        assert!((screen_x(counts.foreground[0]) - (mouse.0 - 24.0)).abs() < 3.1);
+        assert!((screen_y(counts.foreground[0]) - (mouse.1 + 3.0)).abs() < 0.01);
     }
 
     #[test]
