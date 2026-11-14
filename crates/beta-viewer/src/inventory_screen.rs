@@ -1075,7 +1075,7 @@ mod tests {
     }
 
     #[test]
-    fn cursor_render_uses_mouse_relative_origin_and_correct_atlas_and_count_pass() {
+    fn cursor_render_uses_screen_mouse_position_and_correct_atlas_and_count_pass() {
         let (terrain, items, counts) = cursor_vertices(
             Some(ItemStack::new(1, 2, 0).unwrap()),
             1280,
@@ -1087,7 +1087,8 @@ mod tests {
         assert_eq!(terrain.len(), 6);
         assert!(items.is_empty());
         assert_eq!(terrain[0][2], 16.0 / 256.0);
-        assert_eq!(terrain[0][0], (76.0 / 1280.0) * 2.0 - 1.0);
+        assert_eq!(terrain[0][0], (676.0 / 1280.0) * 2.0 - 1.0);
+        assert_eq!(terrain[0][1], 1.0 - (476.0 / 720.0) * 2.0);
         assert_eq!(counts.shadow.len(), 6);
         assert_eq!(counts.foreground.len(), 6);
         let (_, items, counts) = cursor_vertices(
