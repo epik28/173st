@@ -33,9 +33,29 @@ pub enum RayShape {
     FullCube,
     LowerSlab,
     Farmland,
+    Door,
     TallGrass,
     Liquid,
     Unsupported,
+}
+
+/// Native door selection and collision bounds for a single metadata state.
+pub fn door_bounds(metadata: u8, x: i32, y: i32, z: i32) -> Aabb {
+    let (x, y, z) = (f64::from(x), f64::from(y), f64::from(z));
+    let mut min = [x, y, z];
+    let mut max = [x + 1.0, y + 1.0, z + 1.0];
+    let orientation = if metadata & 4 != 0 {
+        metadata & 3
+    } else {
+        metadata.wrapping_sub(1) & 3
+    };
+    match orientation {
+        0 => max[2] = z + 0.1875,
+        1 => min[0] = x + 0.8125,
+        2 => min[2] = z + 0.8125,
+        _ => max[0] = x + 0.1875,
+    }
+    Aabb::new(min, max)
 }
 
 pub trait RayShapes {
@@ -190,6 +210,7 @@ pub enum BlockHitKind {
     FullCube,
     LowerSlab,
     Farmland,
+    Door,
     TallGrass,
     Liquid,
 }
@@ -838,6 +859,7 @@ impl BlockScene {
                             continue;
                         }
                         let bounds = match shape {
+                            RayShape::Door => door_bounds(block.metadata, x, y, z),
                             RayShape::Farmland => Aabb::new(
                                 [f64::from(x), f64::from(y), f64::from(z)],
                                 [
@@ -888,6 +910,7 @@ impl BlockScene {
                                     RayShape::FullCube => BlockHitKind::FullCube,
                                     RayShape::LowerSlab => BlockHitKind::LowerSlab,
                                     RayShape::Farmland => BlockHitKind::Farmland,
+                                    RayShape::Door => BlockHitKind::Door,
                                     RayShape::TallGrass => BlockHitKind::TallGrass,
                                     RayShape::Liquid => BlockHitKind::Liquid,
                                     RayShape::Unsupported => unreachable!("returned above"),
@@ -1236,6 +1259,48 @@ mod tests {
         scene
             .raycast(start, direction, &|id, _meta| CUBES[id as usize])
             .unwrap()
+    }
+
+    #[test]
+    fn door_ray_bounds_match_native_fixture_and_raycast() {
+        for line in include_str!("../../../tests/fixtures/door_collision/native.tsv").lines() {
+            let f: Vec<_> = line.split('\t').collect();
+            let meta: u8 = f[1].parse().unwrap();
+            let n: Vec<f64> = f[2..].iter().map(|s| s.parse().unwrap()).collect();
+            assert_eq!(
+                door_bounds(meta, 0, 0, 0),
+                Aabb::new([n[0], n[1], n[2]], [n[3], n[4], n[5]])
+            );
+        }
+        let world = scene(
+            BlockSceneBounds::new(0, 0, 1, 1).unwrap(),
+            vec![BlockSceneChunk {
+                x: 0,
+                z: 0,
+                data: chunk_with(&[(0, 0, 0, 64, 0)]),
+            }],
+        );
+        let hit = world
+            .raycast_segment_with_shapes(
+                Vec3::new(-1.0, 0.5, 0.5),
+                Vec3::new(2.0, 0.5, 0.5),
+                false,
+                &|id, _| {
+                    if id == 64 {
+                        RayShape::Door
+                    } else {
+                        RayShape::Unsupported
+                    }
+                },
+            )
+            .unwrap();
+        assert!(matches!(
+            hit,
+            RayResult::Hit(BlockHit {
+                kind: BlockHitKind::Door,
+                ..
+            })
+        ));
     }
 
     #[test]

@@ -449,6 +449,13 @@ impl Scene {
                         }
                         continue;
                     }
+                    if y >= y0 && matches!(block.id, 64 | 71) {
+                        let bounds = door_collision(block.metadata, x as i32, y, z as i32);
+                        if bounds.intersects(area) {
+                            result.push(bounds);
+                        }
+                        continue;
+                    }
                     if y >= y0 && matches!(block.id, 65 | 78) {
                         if let Some(bounds) =
                             thin_block_collision(block.id, block.metadata, x as i32, y, z as i32)
@@ -1557,6 +1564,24 @@ impl Camera {
     }
 }
 
+fn door_collision(metadata: u8, x: i32, y: i32, z: i32) -> Aabb {
+    let (x, y, z) = (f64::from(x), f64::from(y), f64::from(z));
+    let mut min = [x, y, z];
+    let mut max = [x + 1.0, y + 1.0, z + 1.0];
+    let orientation = if metadata & 4 != 0 {
+        metadata & 3
+    } else {
+        metadata.wrapping_sub(1) & 3
+    };
+    match orientation {
+        0 => max[2] = z + 0.1875,
+        1 => min[0] = x + 0.8125,
+        2 => min[2] = z + 0.8125,
+        _ => max[0] = x + 0.1875,
+    }
+    Aabb::new(min, max)
+}
+
 fn thin_block_collision(id: u8, metadata: u8, x: i32, y: i32, z: i32) -> Option<Aabb> {
     let (x, y, z) = (f64::from(x), f64::from(y), f64::from(z));
     let mut min = [x, y, z];
@@ -2374,6 +2399,29 @@ mod tests {
             let expected: bool = fields[1].parse().unwrap();
             let query = Aabb::new([edge - 0.25, 1.1, 0.25], [edge, 1.9, 0.75]);
             assert_eq!(scene.web_contact(query).unwrap(), expected, "edge={edge}");
+        }
+    }
+
+    #[test]
+    fn doors_collision_matches_native_all_states() {
+        for line in include_str!("../../../tests/fixtures/door_collision/native.tsv").lines() {
+            let f: Vec<_> = line.split('\t').collect();
+            let id: u8 = f[0].parse().unwrap();
+            let meta: u8 = f[1].parse().unwrap();
+            let n: Vec<f64> = f[2..].iter().map(|s| s.parse().unwrap()).collect();
+            assert_eq!(
+                door_collision(meta, 0, 0, 0),
+                Aabb::new([n[0], n[1], n[2]], [n[3], n[4], n[5]]),
+                "id={id}, meta={meta}"
+            );
+            let scene = blocks_scene(&[(0, 1, 0, id, meta)], vec![]);
+            assert_eq!(
+                scene
+                    .colliders_in(Aabb::new([0.0, 1.0, 0.0], [1.0, 2.0, 1.0]))
+                    .unwrap()
+                    .len(),
+                1
+            );
         }
     }
 

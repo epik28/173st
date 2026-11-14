@@ -89,6 +89,7 @@ fn parse_case(line: &str, line_number: usize) -> Result<Case, String> {
         RayShape::FullCube => "cube",
         RayShape::LowerSlab => "slab",
         RayShape::Farmland => "farmland",
+        RayShape::Door => "door",
         RayShape::TallGrass => "tallgrass",
         RayShape::Liquid => "liquid",
         RayShape::Unsupported => {

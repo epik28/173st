@@ -6,6 +6,7 @@
 mod armor_runtime;
 mod backend;
 mod block_wear_runtime;
+mod door_runtime;
 mod drowning_runtime;
 mod fire_runtime;
 mod food_runtime;
@@ -1476,6 +1477,9 @@ fn create_gpu_chunk_mesh(
 }
 
 fn interaction_shape(mappings: &[BlockMapping], id: u8, metadata: u8) -> RayShape {
+    if matches!(id, 64 | 71) && metadata <= 15 {
+        return RayShape::Door;
+    }
     if id == 60 && metadata <= 15 {
         return RayShape::Farmland;
     }
@@ -2035,7 +2039,12 @@ impl App {
             })
         };
         let mut next_block_scene = self.block_scene.clone();
-        let hoe = if !breaking
+        let door = !breaking && matches!(hit.id, 64 | 71);
+        if door && hit.id == 71 {
+            return Err("iron door requires redstone".into());
+        }
+        let hoe = if !door
+            && !breaking
             && let Some(stack) = self.inventory.selected_stack()
             && (290..=294).contains(&stack.id())
         {
@@ -2050,7 +2059,8 @@ impl App {
         } else {
             None
         };
-        let planting = if !breaking
+        let planting = if !door
+            && !breaking
             && let Some(stack) = self.inventory.selected_stack()
             && stack.id() == 295
         {
@@ -2067,6 +2077,41 @@ impl App {
         };
         let edit = if breaking {
             next_block_scene.break_block(hit, &supported)?
+        } else if door {
+            let lower_y = if hit.metadata & 8 != 0 {
+                hit.y
+                    .checked_sub(1)
+                    .ok_or("door lower coordinate overflow")?
+            } else {
+                hit.y
+            };
+            let upper_y = lower_y
+                .checked_add(1)
+                .ok_or("door upper coordinate overflow")?;
+            let lower_pos = (hit.x, lower_y, hit.z);
+            let upper_pos = (hit.x, upper_y, hit.z);
+            let lower = next_block_scene
+                .block(lower_pos.0, lower_pos.1, lower_pos.2)?
+                .ok_or("door lower half is unloaded")?;
+            let upper = next_block_scene
+                .block(upper_pos.0, upper_pos.1, upper_pos.2)?
+                .ok_or("door upper half is unloaded")?;
+            let (new_lower, new_upper) =
+                door_runtime::activate(hit.id, hit.metadata & 8 != 0, Some(lower), Some(upper));
+            let mut updates = Vec::new();
+            if let Some(block) = new_lower
+                && block != lower
+            {
+                updates.push((lower_pos, block));
+            }
+            if let Some(block) = new_upper
+                && block != upper
+            {
+                updates.push((upper_pos, block));
+            }
+            next_block_scene
+                .apply_block_states(&updates)?
+                .ok_or("door was not changed")?
         } else if planting.is_some() {
             let position = (hit.x, hit.y + 1, hit.z);
             let mut target = next_block_scene
