@@ -806,6 +806,23 @@ fn mapping_for_state(state: State) -> Option<BlockMapping> {
 }
 fn mapping_registry() -> Vec<BlockMapping> {
     let mut mappings: Vec<_> = native_registry().0.values().cloned().collect();
+    // Grass's world-aware side texture depends only on whether the material
+    // above is snow. The native live-scene registry records only observed
+    // neighbors, so edited scenes also need a default and both snow cases.
+    let mut grass = mapping_for_state(State {
+        id: 2,
+        meta: 0,
+        above: 0,
+    })
+    .expect("native grass mapping");
+    grass.key.above_id = None;
+    mappings.push(grass.clone());
+    for above in [78, 80] {
+        let mut snowy = grass.clone();
+        snowy.key.above_id = Some(above);
+        snowy.tiles = [2, 0, 68, 68, 68, 68];
+        mappings.push(snowy);
+    }
     // Native context-independent cubes with full [0,1] bounds and opaque tiles.
     // Keep these viewer-only additions out of the strict observed-scene registry.
     for (id, tiles) in [
@@ -2963,6 +2980,69 @@ mod tests {
             let mesh = scene.mesh(MeshLimits::default()).unwrap();
             assert_eq!(mesh.unsupported_blocks, 0);
             assert_eq!(mesh.visible_faces, 10, "stone adjacent to {id}");
+        }
+    }
+
+    #[test]
+    fn placing_stone_above_grass_preserves_mesh_and_collision() {
+        let mappings = mapping_registry();
+        let mut data = beta_core::chunk::ChunkData::new();
+        data.set(
+            1,
+            1,
+            1,
+            BlockData {
+                id: 2,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut scene = Scene::new(
+            SceneBounds::new(0, 0, 1, 1).unwrap(),
+            vec![SceneChunk {
+                x: 0,
+                z: 0,
+                data: data.clone(),
+            }],
+            mappings.clone(),
+        )
+        .unwrap();
+        let grass_volume = beta_core::geometry::Aabb::new([1.0, 1.0, 1.0], [2.0, 2.0, 2.0]);
+        assert_eq!(
+            scene.colliders_in(grass_volume).unwrap(),
+            vec![grass_volume]
+        );
+        data.set(
+            1,
+            2,
+            1,
+            BlockData {
+                id: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        scene
+            .replace_chunk(SceneChunk { x: 0, z: 0, data })
+            .unwrap();
+        let mesh = scene.mesh(MeshLimits::default()).unwrap();
+        assert_eq!(mesh.unsupported_blocks, 0);
+        assert_eq!(mesh.visible_faces, 10);
+        assert_eq!(
+            scene.colliders_in(grass_volume).unwrap(),
+            vec![grass_volume]
+        );
+        let default = mappings
+            .iter()
+            .find(|m| m.key.id == 2 && m.key.above_id.is_none())
+            .unwrap();
+        assert_eq!(default.tiles, [2, 0, 3, 3, 3, 3]);
+        for above in [78, 80] {
+            let snow = mappings
+                .iter()
+                .find(|m| m.key.id == 2 && m.key.above_id == Some(above))
+                .unwrap();
+            assert_eq!(snow.tiles, [2, 0, 68, 68, 68, 68]);
         }
     }
 
