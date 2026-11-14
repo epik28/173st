@@ -35,6 +35,7 @@ pub enum RayShape {
     Farmland,
     Door,
     Stairs,
+    Cactus,
     TallGrass,
     Liquid,
     Unsupported,
@@ -213,6 +214,7 @@ pub enum BlockHitKind {
     Farmland,
     Door,
     Stairs,
+    Cactus,
     TallGrass,
     Liquid,
 }
@@ -914,6 +916,7 @@ impl BlockScene {
                                     RayShape::Farmland => BlockHitKind::Farmland,
                                     RayShape::Door => BlockHitKind::Door,
                                     RayShape::Stairs => BlockHitKind::Stairs,
+                                    RayShape::Cactus => BlockHitKind::Cactus,
                                     RayShape::TallGrass => BlockHitKind::TallGrass,
                                     RayShape::Liquid => BlockHitKind::Liquid,
                                     RayShape::Unsupported => unreachable!("returned above"),
@@ -946,7 +949,10 @@ impl BlockScene {
         hit: BlockHit,
         supported: &S,
     ) -> Result<BlockEdit, BlockError> {
-        if hit.kind != BlockHitKind::FullCube && hit.kind != BlockHitKind::Stairs {
+        if !matches!(
+            hit.kind,
+            BlockHitKind::FullCube | BlockHitKind::Stairs | BlockHitKind::Cactus
+        ) {
             return Err(BlockError::HitNotEditable);
         }
         let current = self
@@ -958,13 +964,31 @@ impl BlockScene {
         if !(supported.is_full_cube(current.id, current.metadata)
             || hit.kind == BlockHitKind::Stairs
                 && matches!(current.id, 53 | 67)
-                && current.metadata < 4)
+                && current.metadata < 4
+            || hit.kind == BlockHitKind::Cactus && current.id == 81)
         {
             return Err(BlockError::HitNotEditable);
         }
         let mut air = current;
         air.id = 0;
         air.metadata = 0;
+        if hit.kind == BlockHitKind::Cactus {
+            let mut updates = vec![((hit.x, hit.y, hit.z), air)];
+            for y in hit.y + 1..128 {
+                let Some(mut above) = self.block(hit.x, y, hit.z)? else {
+                    break;
+                };
+                if above.id != 81 {
+                    break;
+                }
+                above.id = 0;
+                above.metadata = 0;
+                updates.push(((hit.x, y, hit.z), above));
+            }
+            return self
+                .apply_block_states(&updates)?
+                .ok_or(BlockError::StaleHit);
+        }
         self.set_block(hit.x, hit.y, hit.z, air)
     }
 
@@ -1266,6 +1290,94 @@ mod tests {
         scene
             .raycast(start, direction, &|id, _meta| CUBES[id as usize])
             .unwrap()
+    }
+
+    #[test]
+    fn cactus_ray_and_neighbor_break_match_native() {
+        let rays = [
+            ([-1.0, 0.75, 0.25], [2.0, 0.75, 0.25]),
+            ([-1.0, 0.25, 0.25], [2.0, 0.25, 0.25]),
+            ([0.25, 2.0, 0.25], [0.25, -1.0, 0.25]),
+            ([0.75, 0.75, -1.0], [0.75, 0.75, 2.0]),
+            ([0.5, 0.5, 0.5], [2.0, 0.5, 0.5]),
+        ];
+        for line in include_str!("../../../tests/fixtures/cactus_ray/native.tsv").lines() {
+            let f: Vec<_> = line.split('\t').collect();
+            let meta: u8 = f[1].parse().unwrap();
+            let ray: usize = f[2].parse().unwrap();
+            let world = scene(
+                BlockSceneBounds::new(0, 0, 1, 1).unwrap(),
+                vec![BlockSceneChunk {
+                    x: 0,
+                    z: 0,
+                    data: chunk_with(&[(0, 0, 0, 81, meta)]),
+                }],
+            );
+            let (a, b) = rays[ray];
+            let hit = world
+                .raycast_segment_with_shapes(
+                    Vec3::new(a[0], a[1], a[2]),
+                    Vec3::new(b[0], b[1], b[2]),
+                    false,
+                    &|id, _| {
+                        if id == 81 {
+                            RayShape::Cactus
+                        } else {
+                            RayShape::Unsupported
+                        }
+                    },
+                )
+                .unwrap();
+            let RayResult::Hit(hit) = hit else {
+                panic!("expected hit: {line}")
+            };
+            assert_eq!(hit.face, f[3].parse().unwrap());
+            let p: Vec<f64> = f[4..7].iter().map(|x| x.parse().unwrap()).collect();
+            assert_eq!(
+                [hit.position.x, hit.position.y, hit.position.z],
+                [p[0], p[1], p[2]]
+            );
+        }
+        for line in include_str!("../../../tests/fixtures/cactus_break/native.tsv").lines() {
+            let f: Vec<_> = line.split('\t').collect();
+            let height: u8 = f[0].parse().unwrap();
+            let target: u8 = f[1].parse().unwrap();
+            let mut data = ChunkData::new();
+            for y in 1..=height {
+                data.set(
+                    0,
+                    y,
+                    0,
+                    BlockData {
+                        id: 81,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            }
+            let mut world = scene(
+                BlockSceneBounds::new(0, 0, 1, 1).unwrap(),
+                vec![BlockSceneChunk { x: 0, z: 0, data }],
+            );
+            let hit = BlockHit {
+                x: 0,
+                y: i32::from(target),
+                z: 0,
+                face: 0,
+                position: Vec3::new(0., 0., 0.),
+                kind: BlockHitKind::Cactus,
+                id: 81,
+                metadata: 0,
+            };
+            world.break_block(hit, &|_, _| false).unwrap();
+            for y in 1..=3 {
+                assert_eq!(
+                    world.block(0, y, 0).unwrap().unwrap().id,
+                    f[(y + 1) as usize].parse().unwrap(),
+                    "{line}"
+                );
+            }
+        }
     }
 
     #[test]
