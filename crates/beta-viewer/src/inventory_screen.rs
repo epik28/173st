@@ -128,7 +128,8 @@ pub struct CountVertices {
     pub foreground: Vec<[f32; 4]>,
 }
 
-const DIGIT_WIDTHS: [u32; 10] = [8, 8, 8, 8, 9, 9, 8, 9, 8, 8];
+// Native sj indexes the font mapping with an additional 32-cell offset.
+const DIGIT_WIDTHS: [u32; 10] = [6; 10];
 
 fn count_width(count: u8) -> u32 {
     count
@@ -1001,6 +1002,15 @@ mod tests {
         assert_eq!(counts.foreground[12][2], 48.0 / 128.0);
         assert!(counts.shadow[0][0] > counts.foreground[0][0]);
         assert!(counts.shadow[0][1] < counts.foreground[0][1]);
+    }
+
+    #[test]
+    fn two_digit_counts_use_native_six_pixel_advance_and_right_alignment() {
+        let vertices = super::count_quads(64, 100.0, 50.0, 2.0, (640, 480)).foreground;
+        let screen_x = |ndc_x: f32| (ndc_x + 1.0) * 320.0;
+        assert!((screen_x(vertices[0][0]) - 110.0).abs() < 0.001);
+        assert!((screen_x(vertices[6][0]) - 122.0).abs() < 0.001);
+        assert_eq!(super::count_width(64), 12);
     }
 
     #[test]

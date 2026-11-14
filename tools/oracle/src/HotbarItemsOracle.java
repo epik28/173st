@@ -19,7 +19,7 @@ public final class HotbarItemsOracle {
         Field icon=gm.class.getDeclaredField("bh"); icon.setAccessible(true);
         byte[] png; try(var z=new java.util.zip.ZipFile(jar.toFile())) { png=z.getInputStream(z.getEntry("font/default.png")).readAllBytes(); }
         var image=ImageIO.read(new java.io.ByteArrayInputStream(png)); Field mapField=fp.class.getDeclaredField("a"); mapField.setAccessible(true); String map=(String)mapField.get(null);
-        int[] widths=new int[10]; for(int d=0;d<10;d++){ int i=map.indexOf('0'+d), right=-1; for(int col=7;col>=0&&right<0;col--) for(int y=0;y<8;y++) if((image.getRGB((i%16)*8+col,(i/16)*8+y)&255)>0){ right=col; break; } widths[d]=right<0?2:right+2; }
+        int[] widths=new int[10]; for(int d=0;d<10;d++){ int i=map.indexOf('0'+d)+32, right=-1; for(int col=7;col>=0&&right<0;col--) for(int y=0;y<8;y++) if((image.getRGB((i%16)*8+col,(i/16)*8+y)&255)>0){ right=col; break; } widths[d]=right<0?2:right+2; }
         out.println("jar_sha256\t"+sha(jb)); out.println("code_source\t"+source(iz.class));
         out.print("digit_widths"); for(int w:widths) out.print("\t"+w); out.println();
         for(int id:new int[]{1,3,332,267}) { iz stack=new iz(id,1,0); gm item=stack.a(); if(item==null) throw new IllegalStateException("missing native id "+id); out.println("icon\t"+id+"\t"+item.getClass().getName()+"\t"+icon.getInt(item)); }
