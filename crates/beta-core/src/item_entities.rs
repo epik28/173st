@@ -136,3 +136,63 @@ mod tests {
         assert_eq!(inv.stack_at(0).unwrap(), None);
     }
 }
+
+/// Spawn one block-drop item using the original block helper's world-RNG
+/// offsets. The separate random draws are supplied for the entity constructor,
+/// which uses `Math.random()` rather than this world RNG.
+#[must_use]
+pub fn spawn_block_drop(
+    stack: ItemStack,
+    block: [i32; 3],
+    world_random: &mut crate::java_random::JavaRandom,
+    entity_random: [f64; 4],
+) -> DroppedItem {
+    let position = std::array::from_fn(|axis| {
+        let random_offset = f64::from(world_random.next_float() * 0.7_f32);
+        let padding = f64::from(1.0_f32 - 0.7_f32) * 0.5;
+        f64::from(block[axis]) + random_offset + padding
+    });
+    DroppedItem::spawn(stack, position, entity_random, 10)
+}
+
+#[cfg(test)]
+mod block_spawn_tests {
+    use super::*;
+    use crate::java_random::JavaRandom;
+
+    #[test]
+    fn drop_spawn_matches_native_position_delay_and_rng_consumption() {
+        for row in include_str!("../../../tests/fixtures/block_drop_spawn/native.tsv")
+            .lines()
+            .skip(1)
+        {
+            let f: Vec<_> = row.split('\t').collect();
+            let mut random = JavaRandom::new(f[0].parse().unwrap());
+            let block = [
+                f[1].parse().unwrap(),
+                f[2].parse().unwrap(),
+                f[3].parse().unwrap(),
+            ];
+            let stack = ItemStack::new(
+                f[8].parse().unwrap(),
+                f[9].parse().unwrap(),
+                f[10].parse().unwrap(),
+            )
+            .unwrap();
+            let drop = spawn_block_drop(stack, block, &mut random, [0.5; 4]);
+            for axis in 0..3 {
+                assert_eq!(
+                    drop.entity.motion.position[axis].to_bits(),
+                    u64::from_str_radix(f[4 + axis], 16).unwrap(),
+                    "{row}"
+                );
+            }
+            assert_eq!(
+                drop.entity.tick.pickup_delay,
+                f[7].parse().unwrap(),
+                "{row}"
+            );
+            assert_eq!(random.next_int(), f[11].parse().unwrap(), "{row}");
+        }
+    }
+}
