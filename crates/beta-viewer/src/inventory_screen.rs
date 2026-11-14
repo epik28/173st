@@ -892,7 +892,7 @@ mod tests {
         let screen_y = |v: [f32; 4]| (1.0 - v[1]) * 720.0 / 2.0;
         assert!((screen_x(terrain[0]) - (mouse.0 - 24.0)).abs() < 0.01);
         assert!((screen_y(terrain[0]) - (mouse.1 - 24.0)).abs() < 0.01);
-        assert!((screen_x(counts.foreground[0]) - (mouse.0 - 24.0)).abs() < 3.1);
+        assert!((screen_x(counts.foreground[0]) - (mouse.0 - 9.0)).abs() < 0.01);
         assert!((screen_y(counts.foreground[0]) - (mouse.1 + 3.0)).abs() < 0.01);
     }
 
