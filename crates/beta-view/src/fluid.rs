@@ -181,6 +181,36 @@ fn push_quad(
 
 /// Builds the native water quads at `(x, y, z)`.
 pub fn mesh(x: i32, y: i32, z: i32, input: FluidNeighborhood) -> Result<Mesh, ViewError> {
+    if matches!(input.center.id, 10 | 11) {
+        let normalize = |cell: Option<FluidCell>| {
+            cell.map(|mut c| {
+                c.id = match c.id {
+                    10 => 8,
+                    11 => 9,
+                    8 | 9 => 1,
+                    id => id,
+                };
+                c
+            })
+        };
+        let mut water = input;
+        water.center.id -= 2;
+        water.below = normalize(input.below);
+        water.above = normalize(input.above);
+        water.east = normalize(input.east);
+        water.west = normalize(input.west);
+        water.north = normalize(input.north);
+        water.south = normalize(input.south);
+        water.north_east = normalize(input.north_east);
+        water.north_west = normalize(input.north_west);
+        water.south_east = normalize(input.south_east);
+        water.south_west = normalize(input.south_west);
+        let mut result = mesh(x, y, z, water)?;
+        for vertex in &mut result.vertices {
+            vertex.uv[1] += 0.125;
+        }
+        return Ok(result);
+    }
     if input.center.id != 8 && input.center.id != 9 {
         return Err(ViewError::UnsupportedFluid(input.center.id));
     }
@@ -469,6 +499,75 @@ mod tests {
             }
         }
         assert_eq!(offset, actual.len());
+    }
+
+    #[test]
+    fn lava_native_fixture_all_vertices() {
+        let mut name = String::new();
+        let mut expected = Vec::new();
+        let verify = |name: &str, expected: &Vec<Vec<u32>>| {
+            if name.is_empty() {
+                return;
+            }
+            let water_name = name
+                .replace("level-10-", "level-8-")
+                .replace("level-11-", "level-9-")
+                .replace("diagonal-lava", "diagonal-water")
+                .replace("lava-above", "water-above");
+            let mut n = sample(&water_name);
+            let lava = |c: Option<FluidCell>| {
+                c.map(|mut c| {
+                    if c.id == 8 || c.id == 9 {
+                        c.id += 2;
+                    }
+                    c
+                })
+            };
+            n.center.id += 2;
+            n.below = lava(n.below);
+            n.above = lava(n.above);
+            n.east = lava(n.east);
+            n.west = lava(n.west);
+            n.north = lava(n.north);
+            n.south = lava(n.south);
+            n.north_east = lava(n.north_east);
+            n.north_west = lava(n.north_west);
+            n.south_east = lava(n.south_east);
+            n.south_west = lava(n.south_west);
+            let actual = mesh(0, 64, 0, n).unwrap();
+            assert_eq!(actual.vertices.len(), expected.len(), "{name}");
+            for (i, (v, e)) in actual.vertices.iter().zip(expected).enumerate() {
+                assert_eq!(
+                    [
+                        v.position[0].to_bits(),
+                        v.position[1].to_bits(),
+                        v.position[2].to_bits(),
+                        v.uv[0].to_bits(),
+                        v.uv[1].to_bits(),
+                        v.color
+                    ],
+                    [e[0], e[1], e[2], e[3], e[4], e[5]],
+                    "{name} vertex {i}"
+                );
+            }
+        };
+        for line in include_str!("../../../tests/fixtures/lava_render/native.tsv").lines() {
+            let f: Vec<_> = line.split('\t').collect();
+            if f[0] == "case" {
+                verify(&name, &expected);
+                name = f[1].to_owned();
+                expected.clear();
+            }
+            if f[0] == "vertex" {
+                expected.push(
+                    f[2..]
+                        .iter()
+                        .map(|s| u32::from_str_radix(s, 16).unwrap())
+                        .collect(),
+                );
+            }
+        }
+        verify(&name, &expected);
     }
 
     #[test]

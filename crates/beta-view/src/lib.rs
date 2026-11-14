@@ -298,13 +298,13 @@ impl Scene {
         Ok(())
     }
 
-    /// Builds a separate, bounded transparent mesh for water blocks in the scene.
+    /// Builds a separate, bounded liquid mesh for water and lava blocks in the scene.
     /// The ordinary cube mesh remains unchanged and continues to own the opaque pass.
     pub fn fluid_mesh(&self, limits: MeshLimits) -> Result<fluid::Mesh, ViewError> {
         self.fluid_mesh_selected(limits, None)
     }
 
-    /// Builds water geometry only for selected chunks while sampling neighbors
+    /// Builds liquid geometry only for selected chunks while sampling neighbors
     /// from the complete scene.
     pub fn fluid_mesh_chunks(
         &self,
@@ -347,7 +347,7 @@ impl Scene {
                     for local_z in 0..16_u8 {
                         for y in 0..128_u8 {
                             let block = chunk.get(local_x, y, local_z)?;
-                            if block.id != 8 && block.id != 9 {
+                            if !matches!(block.id, 8..=11) {
                                 continue;
                             }
                             let x = x0 + i32::from(chunk_x) * 16 + i32::from(local_x);
@@ -782,7 +782,7 @@ impl Scene {
                             if block.id == 0 {
                                 continue;
                             }
-                            if block.id == 8 || block.id == 9 {
+                            if matches!(block.id, 8..=11) {
                                 continue;
                             }
                             let wx = x0 + i32::from(chunk_x) * 16 + i32::from(local_x);
@@ -2286,6 +2286,21 @@ mod tests {
                 .vertices
                 .iter()
                 .any(|vertex| vertex.uv[0] >= (38 % 16) as f32 * TILE_SIZE / ATLAS_SIZE)
+        );
+    }
+
+    #[test]
+    fn scene_emits_lava_in_liquid_pass() {
+        let scene = blocks_scene(&[(0, 64, 0, 10, 0), (1, 64, 0, 11, 0)], vec![]);
+        let mesh = scene.fluid_mesh(MeshLimits::default()).unwrap();
+        assert!(!mesh.vertices.is_empty());
+        assert!(mesh.vertices.iter().all(|v| v.uv[1] >= 0.875));
+        assert_eq!(
+            scene
+                .mesh(MeshLimits::default())
+                .unwrap()
+                .unsupported_blocks,
+            0
         );
     }
 
