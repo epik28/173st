@@ -1,0 +1,8 @@
+case	slots_id:count:damage	result_id:count:damage
+torch_coal_left	263:1:0,-,280:1:0,-	50:4:0
+torch_coal_right	-,263:1:0,-,280:1:0	50:4:0
+torch_charcoal_left	263:1:1,-,280:1:0,-	50:4:0
+torch_charcoal_right	-,263:1:1,-,280:1:0	50:4:0
+torch_reversed	280:1:0,-,263:1:0,-	-
+torch_horizontal	263:1:0,280:1:0,-,-	-
+torch_extra	263:1:0,-,280:1:0,5:1:0	-

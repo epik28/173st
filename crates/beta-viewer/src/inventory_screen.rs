@@ -355,6 +355,7 @@ pub fn item_icon_uv(id: u16, damage: u16) -> Result<Rect, &'static str> {
         4 => 16,
         // Temporary flat sprites for planks, crafting table, and pressure plate.
         5 => 4,
+        50 => 80,
         58 => 43,
         72 => 4,
         // Current block icons are flat; use the verified side texture until
@@ -378,7 +379,7 @@ pub fn item_icon_uv(id: u16, damage: u16) -> Result<Rect, &'static str> {
 
 pub fn item_atlas(id: u16) -> Result<ItemAtlas, &'static str> {
     match id {
-        1 | 3 | 4 | 5 | 17 | 35 | 58 | 72 => Ok(ItemAtlas::Terrain),
+        1 | 3 | 4 | 5 | 17 | 35 | 50 | 58 | 72 => Ok(ItemAtlas::Terrain),
         345 | 347 => Err("contextual inventory icon"),
         256..=359 => Ok(ItemAtlas::Items),
         _ => Err("unsupported inventory item ID"),
@@ -1532,6 +1533,33 @@ mod tests {
         assert_eq!(inventory.stack_at(0).unwrap().unwrap().count(), 1);
         assert_eq!(inventory.stack_at(1).unwrap().unwrap().id(), 5);
         assert_eq!(inventory.stack_at(1).unwrap().unwrap().count(), 4);
+        assert!(screen.crafting_stacks().0.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn crafting_coal_and_stick_displays_and_delivers_torches() {
+        use super::{CraftingHit, crafting_vertices};
+        let mut screen = InventoryScreen::default();
+        let mut inventory = Inventory::new();
+        inventory
+            .set_slot(0, Some(ItemStack::new(263, 1, 0).unwrap()))
+            .unwrap();
+        inventory
+            .set_slot(1, Some(ItemStack::new(280, 1, 0).unwrap()))
+            .unwrap();
+        screen.key_event(true, false, true, false, true);
+        assert!(screen.click(&mut inventory, 0, false));
+        assert!(screen.click_crafting(&mut inventory, CraftingHit::Grid(0), false));
+        assert!(screen.click(&mut inventory, 1, false));
+        assert!(screen.click_crafting(&mut inventory, CraftingHit::Grid(2), false));
+        let (_, terrain, items, _) = crafting_vertices(&screen, 1280, 720, 3);
+        assert_eq!(terrain.len(), 6); // output icon
+        assert_eq!(items.len(), 12); // both ingredients
+        assert!(screen.click_crafting(&mut inventory, CraftingHit::Result, false));
+        assert_eq!(
+            screen.cursor_stack(),
+            Some(ItemStack::new(50, 4, 0).unwrap())
+        );
         assert!(screen.crafting_stacks().0.iter().all(Option::is_none));
     }
 

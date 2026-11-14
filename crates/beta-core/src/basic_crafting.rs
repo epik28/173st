@@ -25,6 +25,8 @@ pub fn result(slots: [Option<Stack>; 4]) -> Option<Stack> {
         && ids.iter().filter(|&&id| id != 0).count() == 1
     {
         (5, 4)
+    } else if matches!(ids, [263, 0, 280, 0] | [0, 263, 0, 280]) {
+        (50, 4)
     } else {
         match ids {
             [5, 0, 5, 0] | [0, 5, 0, 5] => (280, 4),
@@ -43,6 +45,18 @@ pub fn result(slots: [Option<Stack>; 4]) -> Option<Stack> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse_stack(value: &str) -> Option<Stack> {
+        if value == "-" {
+            return None;
+        }
+        let mut values = value.split(':');
+        Some(Stack {
+            id: values.next().unwrap().parse().unwrap(),
+            count: values.next().unwrap().parse().unwrap(),
+            damage: values.next().unwrap().parse().unwrap(),
+        })
+    }
 
     #[test]
     fn recipes_match_original_client_corpus() {
@@ -79,6 +93,22 @@ mod tests {
                 |s| format!("{}:{}:{}", s.id, s.count, s.damage),
             );
             assert_eq!(actual, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn torch_recipes_match_native_oracle_inputs_and_outputs() {
+        let fixture = include_str!("../../../tests/fixtures/basic_crafting/torch_native.tsv");
+        for line in fixture.lines().skip(1) {
+            let fields: Vec<_> = line.split('\t').collect();
+            let slots: [Option<Stack>; 4] = fields[1]
+                .split(',')
+                .map(parse_stack)
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap();
+            let expected = parse_stack(fields[2]);
+            assert_eq!(result(slots), expected, "{}", fields[0]);
         }
     }
 }

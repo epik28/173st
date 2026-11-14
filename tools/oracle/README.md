@@ -9,6 +9,10 @@ Java-эталон вызывает настоящие Java API или подго
 игнорируемых каталогах. Требования к происхождению эталона — в
 [методике проверок](../../docs/parity-testing.md).
 
+The bounded 2×2 torch recipe inputs, outputs, and ItemStack limit are captured
+by `src/BasicCraftingExtensionOracle.java`; results are in
+`tests/fixtures/basic_crafting/torch_native.tsv` and `torch_stack_limit.tsv`.
+
 RNG-002: `src/RandomExtendedOracle.java`, входы `tests/fixtures/rng/extended.tsv`.
 `python3 tools/oracle/extended_corpus.py` проверяет корпус, компиляцию,
 детерминированность, границы/ошибки и отдельную синтетическую rejection-мутацию.

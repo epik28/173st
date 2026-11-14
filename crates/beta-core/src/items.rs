@@ -18,7 +18,7 @@ pub struct ItemKind {
 impl ItemKind {
     pub fn from_native_id(id: u16) -> Result<Self, ItemError> {
         let max_stack = match id {
-            1 | 3..=5 | 17 | 35 | 58 | 72 => 64, // supported blocks and 2x2 crafting outputs
+            1 | 3..=5 | 17 | 35 | 50 | 58 | 72 => 64, // supported blocks and 2x2 crafting outputs
             // Queried through iz.c() in the pinned Beta 1.7.3 client.
             256..=359 => match id {
                 262..=266
@@ -651,6 +651,21 @@ mod tests {
             (357, 8),
             (359, 1),
         ] {
+            assert!(ItemStack::new(id, max, 0).is_ok());
+            assert!(ItemStack::new(id, max + 1, 0).is_err());
+        }
+    }
+
+    #[test]
+    fn torch_stack_limit_matches_native_crafting_oracle() {
+        for row in include_str!("../../../tests/fixtures/basic_crafting/torch_stack_limit.tsv")
+            .lines()
+            .skip(1)
+        {
+            let fields: Vec<_> = row.split('\t').collect();
+            let id: u16 = fields[0].parse().unwrap();
+            let max: u8 = fields[1].parse().unwrap();
+            assert_eq!(ItemKind::from_native_id(id).unwrap().max_stack(), max);
             assert!(ItemStack::new(id, max, 0).is_ok());
             assert!(ItemStack::new(id, max + 1, 0).is_err());
         }
