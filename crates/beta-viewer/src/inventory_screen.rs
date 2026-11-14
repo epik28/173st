@@ -292,6 +292,30 @@ pub fn crafting_vertices(
 ) -> CraftingVertices {
     let layout = crafting_layout(width, height, scale);
     let (grid, output) = screen.crafting_stacks();
+    let stacks = grid
+        .into_iter()
+        .chain([output])
+        .enumerate()
+        .filter_map(|(slot, stack)| {
+            stack.map(|stack| {
+                let rect = if slot < 4 {
+                    layout.slots[slot]
+                } else {
+                    layout.result
+                };
+                (rect, stack)
+            })
+        });
+    stack_vertices(stacks, width, height, scale)
+}
+
+/// Build icon and count vertices for stacks at arbitrary screen-space slots.
+pub fn stack_vertices(
+    stacks: impl IntoIterator<Item = (Rect, ItemStack)>,
+    width: u32,
+    height: u32,
+    scale: u32,
+) -> CraftingVertices {
     let mut cubes = Vec::new();
     let mut terrain = Vec::new();
     let mut items = Vec::new();
@@ -299,13 +323,7 @@ pub fn crafting_vertices(
         shadow: Vec::new(),
         foreground: Vec::new(),
     };
-    for (slot, stack) in grid.into_iter().chain([output]).enumerate() {
-        let Some(stack) = stack else { continue };
-        let rect = if slot < 4 {
-            layout.slots[slot]
-        } else {
-            layout.result
-        };
+    for (rect, stack) in stacks {
         match item_atlas(stack.id()) {
             Ok(ItemAtlas::Terrain) => {
                 if let Some(vertices) = cube_vertices(stack, rect, scale, (width, height)) {
@@ -1534,6 +1552,29 @@ mod tests {
         assert_eq!(inventory.stack_at(1).unwrap().unwrap().id(), 5);
         assert_eq!(inventory.stack_at(1).unwrap().unwrap().count(), 4);
         assert!(screen.crafting_stacks().0.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn mixed_planks_make_sticks_in_inventory() {
+        use super::CraftingHit;
+        let mut screen = InventoryScreen::default();
+        let mut inventory = Inventory::new();
+        inventory
+            .set_slot(0, Some(ItemStack::new(5, 1, 1).unwrap()))
+            .unwrap();
+        inventory
+            .set_slot(1, Some(ItemStack::new(5, 1, 2).unwrap()))
+            .unwrap();
+        screen.key_event(true, false, true, false, true);
+        assert!(screen.click(&mut inventory, 0, false));
+        assert!(screen.click_crafting(&mut inventory, CraftingHit::Grid(0), false));
+        assert!(screen.click(&mut inventory, 1, false));
+        assert!(screen.click_crafting(&mut inventory, CraftingHit::Grid(2), false));
+        assert!(screen.click_crafting(&mut inventory, CraftingHit::Result, false));
+        assert_eq!(
+            screen.cursor_stack(),
+            Some(ItemStack::new(280, 4, 0).unwrap())
+        );
     }
 
     #[test]

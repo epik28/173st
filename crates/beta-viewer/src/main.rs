@@ -6,6 +6,7 @@
 mod armor_runtime;
 mod backend;
 mod block_wear_runtime;
+mod crafting_table_screen;
 mod debug_inventory;
 mod door_runtime;
 mod drop_runtime;
@@ -99,6 +100,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let (gui_atlas, icons_atlas) = hud::load_atlases(&client_jar)?;
     let (inventory_atlas, items_atlas) = hud::load_inventory_atlases(&client_jar)?;
+    let crafting_atlas = hud::load_crafting_atlas(&client_jar)?;
     let font_atlas = hud::load_font_atlas(&client_jar)?;
     let (mut scene, metadata, scene_chunks, mappings) =
         loader::load_scene_for_selected_world_with_edit_data(&input, &terrain_path, &source_pins)?;
@@ -215,6 +217,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         gui_atlas,
         icons_atlas,
         inventory_atlas,
+        crafting_atlas,
         items_atlas,
         font_atlas,
         window: None,
@@ -259,6 +262,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         captured: false,
         focused: true,
         inventory_screen: inventory_screen::InventoryScreen::default(),
+        crafting_table: crafting_table_screen::CraftingTableScreen::default(),
         inventory_resume_capture: false,
         cursor_position: None,
     };
@@ -1362,6 +1366,7 @@ struct App {
     gui_atlas: image::RgbaImage,
     icons_atlas: image::RgbaImage,
     inventory_atlas: image::RgbaImage,
+    crafting_atlas: image::RgbaImage,
     items_atlas: image::RgbaImage,
     font_atlas: image::RgbaImage,
     window: Option<Arc<Window>>,
@@ -1391,6 +1396,7 @@ struct App {
     captured: bool,
     focused: bool,
     inventory_screen: inventory_screen::InventoryScreen,
+    crafting_table: crafting_table_screen::CraftingTableScreen,
     inventory_resume_capture: bool,
     cursor_position: Option<(f32, f32)>,
 }
@@ -1418,6 +1424,7 @@ struct Gpu {
     gui_bind: wgpu::BindGroup,
     icons_bind: wgpu::BindGroup,
     inventory_bind: wgpu::BindGroup,
+    crafting_bind: wgpu::BindGroup,
     items_bind: wgpu::BindGroup,
     hud_gui_vertex: wgpu::Buffer,
     hud_icons_vertex: wgpu::Buffer,
@@ -3219,6 +3226,7 @@ impl App {
         let gui_view = create_hud_view("Beta gui/gui.png", &self.gui_atlas);
         let icons_view = create_hud_view("Beta gui/icons.png", &self.icons_atlas);
         let inventory_view = create_hud_view("Beta gui/inventory.png", &self.inventory_atlas);
+        let crafting_view = create_hud_view("Beta gui/crafting.png", &self.crafting_atlas);
         let items_view = create_hud_view("Beta gui/items.png", &self.items_atlas);
         let font_view = create_hud_view("Beta font/default.png", &self.font_atlas);
         let make_hud_bind = |label, texture_view: &wgpu::TextureView| {
@@ -3244,6 +3252,7 @@ impl App {
         let gui_bind = make_hud_bind("native gui atlas bind", &gui_view);
         let icons_bind = make_hud_bind("native icons atlas bind", &icons_view);
         let inventory_bind = make_hud_bind("native inventory atlas bind", &inventory_view);
+        let crafting_bind = make_hud_bind("native crafting atlas bind", &crafting_view);
         let items_bind = make_hud_bind("native items atlas bind", &items_view);
         let font_bind = make_hud_bind("native font atlas bind", &font_view);
         let hud_gui_vertex = device.create_buffer(&wgpu::BufferDescriptor {
@@ -3266,19 +3275,19 @@ impl App {
         });
         let inventory_terrain_cubes_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native inventory terrain cube vertices"),
-            size: 41 * 36 * 28,
+            size: 46 * 36 * 28,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let inventory_terrain_icons_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native inventory terrain item vertices"),
-            size: 41 * 6 * 16,
+            size: 46 * 6 * 16,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let inventory_icons_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native inventory item screen-space vertices"),
-            size: 41 * 6 * 16,
+            size: 46 * 6 * 16,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -3327,13 +3336,13 @@ impl App {
         });
         let count_shadow_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native item count shadow vertices"),
-            size: 42 * 12 * 16,
+            size: 47 * 12 * 16,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let count_foreground_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native item count foreground vertices"),
-            size: 42 * 12 * 16,
+            size: 47 * 12 * 16,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -3378,6 +3387,7 @@ impl App {
             gui_bind,
             icons_bind,
             inventory_bind,
+            crafting_bind,
             items_bind,
             hud_gui_vertex,
             hud_icons_vertex,
@@ -3408,7 +3418,10 @@ impl App {
         self.last = now;
         if self.focused {
             let controls = controls_for_health(
-                controls_for_inventory(self.controls, self.inventory_screen.is_open()),
+                controls_for_inventory(
+                    self.controls,
+                    self.inventory_screen.is_open() || self.crafting_table.is_open(),
+                ),
                 i32::from(self.saved_health),
             );
             self.controller.accumulate(dt);
@@ -3428,7 +3441,11 @@ impl App {
                 if let Err(error) = self.tick_grass() {
                     eprintln!("beta-viewer grass ticks paused: {error}");
                 }
-                if self.mining_held && self.captured && !self.inventory_screen.is_open() {
+                if self.mining_held
+                    && self.captured
+                    && !self.inventory_screen.is_open()
+                    && !self.crafting_table.is_open()
+                {
                     self.update_aimed_target();
                     if let Some(hit) = self.aimed_hit
                         && let Some(increment) = self.mining_increment(hit)
@@ -3582,7 +3599,10 @@ impl App {
                 self.camera.yaw = -self.controller.state.yaw_degrees.to_radians();
             }
         }
-        let crack_vertices = if self.mining_held && !self.inventory_screen.is_open() {
+        let crack_vertices = if self.mining_held
+            && !self.inventory_screen.is_open()
+            && !self.crafting_table.is_open()
+        {
             self.aimed_hit
                 .filter(|hit| hit.kind == beta_core::block::BlockHitKind::FullCube)
                 .and_then(|hit| {
@@ -3665,7 +3685,7 @@ impl App {
                 bytemuck::cast_slice(&m.to_cols_array()),
             )
         }
-        let show_hud = !self.inventory_screen.is_open();
+        let show_hud = !self.inventory_screen.is_open() && !self.crafting_table.is_open();
         let heart_animation = self.fall_health.as_ref().map_or(
             hud::HeartAnimation {
                 tick: self.hud_tick,
@@ -3714,8 +3734,30 @@ impl App {
             .write_buffer(&g.hud_gui_vertex, 0, bytemuck::cast_slice(&hud_gui));
         g.queue
             .write_buffer(&g.hud_icons_vertex, 0, bytemuck::cast_slice(&hud_icons));
-        let inventory_open = self.inventory_screen.is_open();
-        let (craft_cubes, craft_terrain, craft_items, craft_counts) = if inventory_open {
+        let table_open = self.crafting_table.is_open();
+        let inventory_open = self.inventory_screen.is_open() || table_open;
+        let cursor_stack = if table_open {
+            self.crafting_table.cursor_stack()
+        } else {
+            self.inventory_screen.cursor_stack()
+        };
+        let (craft_cubes, craft_terrain, craft_items, craft_counts) = if table_open {
+            let scale = hud::gui_scale(g.config.width, g.config.height);
+            let layout =
+                crafting_table_screen::native_layout(g.config.width, g.config.height, scale);
+            let stacks = self
+                .crafting_table
+                .grid_stacks()
+                .into_iter()
+                .enumerate()
+                .filter_map(|(index, stack)| stack.map(|stack| (layout.grid[index], stack)))
+                .chain(
+                    self.crafting_table
+                        .result_stack()
+                        .map(|stack| (layout.result, stack)),
+                );
+            inventory_screen::stack_vertices(stacks, g.config.width, g.config.height, scale)
+        } else if inventory_open {
             inventory_screen::crafting_vertices(
                 &self.inventory_screen,
                 g.config.width,
@@ -3826,7 +3868,7 @@ impl App {
                         hud::gui_scale(g.config.width, g.config.height),
                     );
                     let (terrain, items, counts) = inventory_screen::cursor_vertices(
-                        self.inventory_screen.cursor_stack(),
+                        cursor_stack,
                         g.config.width,
                         g.config.height,
                         hud::gui_scale(g.config.width, g.config.height),
@@ -3848,7 +3890,7 @@ impl App {
                         );
                     }
                     let cubes = inventory_screen::cursor_cube_vertices(
-                        self.inventory_screen.cursor_stack(),
+                        cursor_stack,
                         g.config.width,
                         g.config.height,
                         hud::gui_scale(g.config.width, g.config.height),
@@ -3901,10 +3943,7 @@ impl App {
             Vec::new()
         };
         let inventory_durability_count = durability.len() as u32;
-        if inventory_open
-            && let (Some(stack), Some(mouse)) =
-                (self.inventory_screen.cursor_stack(), self.cursor_position)
-        {
+        if inventory_open && let (Some(stack), Some(mouse)) = (cursor_stack, self.cursor_position) {
             let scale = hud::gui_scale(g.config.width, g.config.height);
             let s = scale.max(1) as f32;
             inventory_screen::append_durability_vertices(
@@ -4025,7 +4064,15 @@ impl App {
                     }
                     if inventory_open {
                         p.set_pipeline(&g.hud_pipeline);
-                        p.set_bind_group(0, &g.inventory_bind, &[]);
+                        p.set_bind_group(
+                            0,
+                            if table_open {
+                                &g.crafting_bind
+                            } else {
+                                &g.inventory_bind
+                            },
+                            &[],
+                        );
                         p.set_vertex_buffer(0, g.inventory_vertex.slice(..));
                         p.draw(0..6, 0..1);
                         if inventory_cube_count > 0 {
@@ -4167,6 +4214,7 @@ impl ApplicationHandler for App {
                     self.mining_held = false;
                     self.mining.reset();
                     let _ = self.inventory_screen.focus_lost(&mut self.inventory);
+                    let _ = self.crafting_table.close(&mut self.inventory);
                     self.controls = Controls::default();
                     self.wheel_input.clear();
                     self.controller.clear_clock();
@@ -4206,7 +4254,9 @@ impl ApplicationHandler for App {
                 state: ElementState::Pressed,
                 button,
                 ..
-            } if self.focused && self.inventory_screen.is_open() => {
+            } if self.focused
+                && (self.inventory_screen.is_open() || self.crafting_table.is_open()) =>
+            {
                 let Some((x, y)) = self.cursor_position else {
                     return;
                 };
@@ -4219,6 +4269,31 @@ impl ApplicationHandler for App {
                     _ => return,
                 };
                 let scale = hud::gui_scale(g.config.width, g.config.height);
+                if self.crafting_table.is_open() {
+                    if let Some(hit) =
+                        self.crafting_table
+                            .slot_at(g.config.width, g.config.height, scale, x, y)
+                    {
+                        self.crafting_table.click_slot(hit, right);
+                    } else {
+                        let layout = crafting_table_screen::native_layout(
+                            g.config.width,
+                            g.config.height,
+                            scale,
+                        );
+                        let margin = scale.max(1) as f32;
+                        if let Some(slot) = layout.main_inventory.iter().position(|r| {
+                            x >= r.x - margin
+                                && x < r.x + r.width + margin
+                                && y >= r.y - margin
+                                && y < r.y + r.height + margin
+                        }) {
+                            self.crafting_table
+                                .click_main(&mut self.inventory, slot, right);
+                        }
+                    }
+                    return;
+                }
                 if let Some(hit) = self.inventory_screen.crafting_slot_at(
                     g.config.width,
                     g.config.height,
@@ -4240,13 +4315,29 @@ impl ApplicationHandler for App {
                 if state == ElementState::Pressed
                     && self.focused
                     && self.captured
-                    && !self.inventory_screen.is_open() =>
+                    && !self.inventory_screen.is_open()
+                    && !self.crafting_table.is_open() =>
             {
                 let breaking = match button {
                     MouseButton::Left => true,
                     MouseButton::Right => false,
                     _ => return,
                 };
+                if !breaking {
+                    self.update_aimed_target();
+                    if self.aimed_hit.is_some_and(|hit| hit.id == 58) {
+                        self.crafting_table.open();
+                        self.inventory_resume_capture = self.captured;
+                        self.captured = false;
+                        self.controls = Controls::default();
+                        self.mouse_delta.clear();
+                        if let Some(window) = &self.window {
+                            window.set_cursor_visible(true);
+                            let _ = window.set_cursor_grab(CursorGrabMode::None);
+                        }
+                        return;
+                    }
+                }
                 if breaking {
                     self.mining_held = true;
                     self.update_aimed_target();
@@ -4289,7 +4380,9 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseWheel { delta, .. }
-                if self.focused && !self.inventory_screen.is_open() =>
+                if self.focused
+                    && !self.inventory_screen.is_open()
+                    && !self.crafting_table.is_open() =>
             {
                 let step = match delta {
                     winit::event::MouseScrollDelta::LineDelta(_, y) => {
@@ -4309,6 +4402,25 @@ impl ApplicationHandler for App {
                 }
                 if let PhysicalKey::Code(code) = event.physical_key {
                     let pressed = event.state == ElementState::Pressed;
+                    if self.crafting_table.is_open() {
+                        if code == KeyCode::Escape && pressed && !event.repeat {
+                            let returned = self.crafting_table.close(&mut self.inventory);
+                            self.controls = Controls::default();
+                            self.mouse_delta.clear();
+                            if returned
+                                && self.inventory_resume_capture
+                                && let Some(window) = &self.window
+                                && window.set_cursor_grab(CursorGrabMode::Locked).is_ok()
+                            {
+                                window.set_cursor_visible(false);
+                                self.captured = true;
+                            }
+                            if returned {
+                                self.inventory_resume_capture = false;
+                            }
+                        }
+                        return;
+                    }
                     let transition = self.inventory_screen.key_event(
                         code == KeyCode::KeyE,
                         code == KeyCode::Escape,

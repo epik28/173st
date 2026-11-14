@@ -46,6 +46,7 @@ public final class BasicCraftingExtensionOracle {
         if (args.length == 2) {
             System.out.println("item_id\tmax_stack");
             System.out.printf("50\t%d%n", new iz(50, 1, 0).c());
+            System.out.printf("280\t%d%n", new iz(280, 1, 0).c());
             return;
         }
         // Keep the initialized native container while hiding only its bootstrap output.
@@ -58,6 +59,22 @@ public final class BasicCraftingExtensionOracle {
         emit("torch_reversed", new int[]{280, 0, 263, 0}, noDamage());
         emit("torch_horizontal", new int[]{263, 280, 0, 0}, noDamage());
         emit("torch_extra", new int[]{263, 0, 280, 5}, noDamage());
+        // Common utility recipes whose complete 2x2 arrangement fits the inventory grid.
+        emit("planks_to_sticks_left", new int[]{5, 0, 5, 0}, noDamage());
+        emit("planks_to_sticks_right", new int[]{0, 5, 0, 5}, noDamage());
+        emit("planks_to_sticks_horizontal", new int[]{5, 5, 0, 0}, noDamage());
+        emit("planks_to_sticks_bottom", new int[]{0, 0, 5, 5}, noDamage());
+        emit("planks_to_sticks_extra", new int[]{5, 0, 5, 5}, noDamage());
+        emit("planks_to_sticks_mixed_damage", new int[]{5, 0, 5, 0}, new int[]{0, 0, 1, 0});
+        emit("planks_to_sticks_meta0", new int[]{5, 0, 5, 0}, noDamage());
+        emit("planks_to_sticks_meta1", new int[]{5, 0, 5, 0}, new int[]{1, 0, 1, 0});
+        emit("planks_to_sticks_meta2", new int[]{5, 0, 5, 0}, new int[]{2, 0, 2, 0});
+        emit("planks_to_sticks_meta3", new int[]{5, 0, 5, 0}, new int[]{3, 0, 3, 0});
+        emit("crafting_table_meta0", new int[]{5, 5, 5, 5}, noDamage());
+        emit("crafting_table_meta1", new int[]{5, 5, 5, 5}, new int[]{1, 1, 1, 1});
+        emit("crafting_table_meta2", new int[]{5, 5, 5, 5}, new int[]{2, 2, 2, 2});
+        emit("crafting_table_meta3", new int[]{5, 5, 5, 5}, new int[]{3, 3, 3, 3});
+        emit("crafting_table_mixed", new int[]{5, 5, 5, 5}, new int[]{0, 1, 2, 3});
     }
 
 }

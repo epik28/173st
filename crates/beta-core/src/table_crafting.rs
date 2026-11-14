@@ -1,0 +1,122 @@
+//! Audited subset of 3×3 crafting-table recipes. No UI or consumption.
+
+use crate::basic_crafting::Stack;
+
+/// Find a captured tool recipe in a row-major 3×3 grid. The pattern is
+/// translated and may be reflected, as in the native shaped-recipe matcher.
+#[must_use]
+pub fn result(grid: [Option<Stack>; 9]) -> Option<Stack> {
+    if grid.iter().flatten().any(|s| {
+        s.count == 0
+            || s.damage
+                > match s.id {
+                    5 | 17 => 3,
+                    263 => 1,
+                    _ => 0,
+                }
+    }) {
+        return None;
+    }
+    let ids = grid.map(|s| s.map_or(0, |stack| stack.id));
+    for (material, outputs) in [
+        (5, [270, 268, 269, 271, 290]),
+        (4, [274, 272, 273, 275, 291]),
+    ] {
+        let patterns: [(&[u16], usize, usize); 5] = [
+            (&[material, material, material, 0, 280, 0, 0, 280, 0], 3, 3),
+            (&[material, material, 280], 1, 3),
+            (&[material, 280, 280], 1, 3),
+            (&[material, material, material, 280, 0, 280], 2, 3),
+            (&[material, material, 0, 280, 0, 280], 2, 3),
+        ];
+        for (index, (pattern, width, height)) in patterns.iter().enumerate() {
+            for y in 0..=3 - height {
+                for x in 0..=3 - width {
+                    for mirrored in [false, true] {
+                        let matches = (0..3).all(|row| {
+                            (0..3).all(|column| {
+                                let expected = if row >= y
+                                    && row < y + height
+                                    && column >= x
+                                    && column < x + width
+                                {
+                                    let local = column - x;
+                                    pattern[(row - y) * width
+                                        + if mirrored { width - 1 - local } else { local }]
+                                } else {
+                                    0
+                                };
+                                ids[row * 3 + column] == expected
+                            })
+                        });
+                        if matches {
+                            return Some(Stack {
+                                id: outputs[index],
+                                count: 1,
+                                damage: 0,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // The workbench uses the same recipe registry: a 2×2 recipe can be
+    // positioned anywhere in the larger grid, provided outside slots are empty.
+    for y in 0..=1 {
+        for x in 0..=1 {
+            if (0..3).any(|row| {
+                (0..3).any(|column| {
+                    (row < y || row >= y + 2 || column < x || column >= x + 2)
+                        && grid[row * 3 + column].is_some()
+                })
+            }) {
+                continue;
+            }
+            let input = [
+                grid[y * 3 + x],
+                grid[y * 3 + x + 1],
+                grid[(y + 1) * 3 + x],
+                grid[(y + 1) * 3 + x + 1],
+            ];
+            if let Some(result) = crate::basic_crafting::result(input) {
+                return Some(result);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_recipes_match_original_client() {
+        for line in include_str!("../../../tests/fixtures/table_crafting/native.tsv")
+            .lines()
+            .skip(1)
+        {
+            let fields: Vec<_> = line.split('\t').collect();
+            let ids: Vec<u16> = fields[1].split(',').map(|s| s.parse().unwrap()).collect();
+            let grid = std::array::from_fn(|i| {
+                (ids[i] != 0).then_some(Stack {
+                    id: ids[i],
+                    count: 1,
+                    damage: if fields[0] == "wood_pickaxe_mixed" && i < 3 {
+                        i as u16
+                    } else if fields[0] == "torch_charcoal_right" && i == 5 {
+                        1
+                    } else {
+                        0
+                    },
+                })
+            });
+            let actual = result(grid).map_or_else(
+                || "-".to_string(),
+                |s| format!("{}:{}:{}", s.id, s.count, s.damage),
+            );
+            assert_eq!(actual, fields[2], "{}", fields[0]);
+        }
+    }
+}

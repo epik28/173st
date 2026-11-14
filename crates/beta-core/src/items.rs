@@ -89,6 +89,7 @@ impl ItemKind {
     pub const fn max_stack_data(self) -> u16 {
         match self.id {
             17 | 35 | 351 => 15,
+            5 => 3,
             263 => 1,
             _ => self.max_damage(),
         }
@@ -646,6 +647,7 @@ mod tests {
         for (id, max) in [
             (256, 1),
             (262, 64),
+            (280, 64),
             (332, 16),
             (344, 16),
             (357, 8),
@@ -654,6 +656,14 @@ mod tests {
             assert!(ItemStack::new(id, max, 0).is_ok());
             assert!(ItemStack::new(id, max + 1, 0).is_err());
         }
+    }
+
+    #[test]
+    fn plank_metadata_variants_match_native_2x2_recipes() {
+        for damage in 0..=3 {
+            assert!(ItemStack::new(5, 1, damage).is_ok());
+        }
+        assert!(ItemStack::new(5, 1, 4).is_err());
     }
 
     #[test]

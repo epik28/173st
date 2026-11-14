@@ -9,6 +9,8 @@ pub const GUI_SHA256: &str = "e223bea0b5004a3b5497607c6d529daf840396526a46eff75c
 pub const ICONS_SHA256: &str = "8b5a8cfd44b933559c36aecaa722165ad048f1e942f1eeae616554124d6dac43";
 pub const INVENTORY_SHA256: &str =
     "53dd5bde88588215b1700aee4a7dd70a3049e7e53f914982774ebdc26d6862b0";
+pub const CRAFTING_SHA256: &str =
+    "d6cf2562367d3bea1bb69410d5bfdc5501ee624ce2a5302718091e503684868f";
 pub const ITEMS_SHA256: &str = "545699e0c5f655c1e1876bb9f2fa5d93c4fd514dae3802d1cea43ae0003343f3";
 pub const FONT_SHA256: &str = "6ded9b9e06a61beaa61bf8542c46b5d690d45fdaf42e6539afcbc02e4c7a6408";
 pub const MENU_BACKGROUND_SHA256: &str =
@@ -49,6 +51,14 @@ pub fn load_font_atlas(client_jar: &Path) -> Result<image::RgbaImage, Box<dyn Er
     verify_hash(&jar, CLIENT_JAR_SHA256, "pinned client JAR")?;
     let bytes = extract_zip_resource(&jar, "font/default.png")?;
     decode_atlas_sized(&bytes, FONT_SHA256, "font/default.png", (128, 128))
+}
+
+/// Read the crafting-table panel directly from the pinned local client JAR.
+pub fn load_crafting_atlas(client_jar: &Path) -> Result<image::RgbaImage, Box<dyn Error>> {
+    let jar = fs::read(client_jar)?;
+    verify_hash(&jar, CLIENT_JAR_SHA256, "pinned client JAR")?;
+    let bytes = extract_zip_resource(&jar, "gui/crafting.png")?;
+    decode_atlas(&bytes, CRAFTING_SHA256, "gui/crafting.png")
 }
 
 /// Load the original menu resources from the pinned JAR without extracting

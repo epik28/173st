@@ -9,14 +9,14 @@ pub struct Stack {
     pub damage: u16,
 }
 
-/// Find one of the recipes captured in `basic_crafting/native.tsv`.
+/// Find one of the bounded recipes captured in `basic_crafting/*.tsv`.
 /// Slots are row-major. Additional ingredients prevent a match.
 #[must_use]
 pub fn result(slots: [Option<Stack>; 4]) -> Option<Stack> {
     if slots.iter().flatten().any(|stack| {
         stack.count == 0
             || (stack.id == 17 && stack.damage > 3)
-            || (stack.id == 5 && stack.damage != 0)
+            || (stack.id == 5 && stack.damage > 3)
     }) {
         return None;
     }
@@ -99,6 +99,22 @@ mod tests {
     #[test]
     fn torch_recipes_match_native_oracle_inputs_and_outputs() {
         let fixture = include_str!("../../../tests/fixtures/basic_crafting/torch_native.tsv");
+        for line in fixture.lines().skip(1) {
+            let fields: Vec<_> = line.split('\t').collect();
+            let slots: [Option<Stack>; 4] = fields[1]
+                .split(',')
+                .map(parse_stack)
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap();
+            let expected = parse_stack(fields[2]);
+            assert_eq!(result(slots), expected, "{}", fields[0]);
+        }
+    }
+
+    #[test]
+    fn utility_recipes_match_extension_oracle_inputs_and_outputs() {
+        let fixture = include_str!("../../../tests/fixtures/basic_crafting/utility_native.tsv");
         for line in fixture.lines().skip(1) {
             let fields: Vec<_> = line.split('\t').collect();
             let slots: [Option<Stack>; 4] = fields[1]
