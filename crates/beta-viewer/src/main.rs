@@ -1479,6 +1479,9 @@ fn create_gpu_chunk_mesh(
 }
 
 fn interaction_shape(mappings: &[BlockMapping], id: u8, metadata: u8) -> RayShape {
+    if matches!(id, 53 | 67) && metadata < 4 {
+        return RayShape::Stairs;
+    }
     if matches!(id, 64 | 71) && metadata <= 15 {
         return RayShape::Door;
     }

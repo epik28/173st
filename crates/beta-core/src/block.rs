@@ -34,6 +34,7 @@ pub enum RayShape {
     LowerSlab,
     Farmland,
     Door,
+    Stairs,
     TallGrass,
     Liquid,
     Unsupported,
@@ -211,6 +212,7 @@ pub enum BlockHitKind {
     LowerSlab,
     Farmland,
     Door,
+    Stairs,
     TallGrass,
     Liquid,
 }
@@ -911,6 +913,7 @@ impl BlockScene {
                                     RayShape::LowerSlab => BlockHitKind::LowerSlab,
                                     RayShape::Farmland => BlockHitKind::Farmland,
                                     RayShape::Door => BlockHitKind::Door,
+                                    RayShape::Stairs => BlockHitKind::Stairs,
                                     RayShape::TallGrass => BlockHitKind::TallGrass,
                                     RayShape::Liquid => BlockHitKind::Liquid,
                                     RayShape::Unsupported => unreachable!("returned above"),
@@ -943,7 +946,7 @@ impl BlockScene {
         hit: BlockHit,
         supported: &S,
     ) -> Result<BlockEdit, BlockError> {
-        if hit.kind != BlockHitKind::FullCube {
+        if hit.kind != BlockHitKind::FullCube && hit.kind != BlockHitKind::Stairs {
             return Err(BlockError::HitNotEditable);
         }
         let current = self
@@ -952,7 +955,11 @@ impl BlockScene {
         if current.id != hit.id || current.metadata != hit.metadata || current.id == 0 {
             return Err(BlockError::StaleHit);
         }
-        if !supported.is_full_cube(current.id, current.metadata) {
+        if !(supported.is_full_cube(current.id, current.metadata)
+            || hit.kind == BlockHitKind::Stairs
+                && matches!(current.id, 53 | 67)
+                && current.metadata < 4)
+        {
             return Err(BlockError::HitNotEditable);
         }
         let mut air = current;
@@ -1259,6 +1266,55 @@ mod tests {
         scene
             .raycast(start, direction, &|id, _meta| CUBES[id as usize])
             .unwrap()
+    }
+
+    #[test]
+    fn stairs_native_ray_and_break_use_full_selection_cube() {
+        let rays = [
+            ([-1.0, 0.75, 0.25], [2.0, 0.75, 0.25]),
+            ([-1.0, 0.25, 0.25], [2.0, 0.25, 0.25]),
+            ([0.25, 2.0, 0.25], [0.25, -1.0, 0.25]),
+            ([0.75, 0.75, -1.0], [0.75, 0.75, 2.0]),
+            ([0.5, 0.5, 0.5], [2.0, 0.5, 0.5]),
+        ];
+        for line in include_str!("../../../tests/fixtures/stairs_ray/native.tsv").lines() {
+            let f: Vec<_> = line.split('\t').collect();
+            let id: u8 = f[0].parse().unwrap();
+            let meta: u8 = f[1].parse().unwrap();
+            let ray: usize = f[2].parse().unwrap();
+            let mut world = scene(
+                BlockSceneBounds::new(0, 0, 1, 1).unwrap(),
+                vec![BlockSceneChunk {
+                    x: 0,
+                    z: 0,
+                    data: chunk_with(&[(0, 0, 0, id, meta)]),
+                }],
+            );
+            let (a, b) = rays[ray];
+            let (a, b) = (Vec3::new(a[0], a[1], a[2]), Vec3::new(b[0], b[1], b[2]));
+            let hit = world
+                .raycast_segment_with_shapes(a, b, false, &|id, m| {
+                    if matches!(id, 53 | 67) && m < 4 {
+                        RayShape::Stairs
+                    } else {
+                        RayShape::Unsupported
+                    }
+                })
+                .unwrap();
+            let RayResult::Hit(hit) = hit else {
+                panic!("expected stair hit for {line}")
+            };
+            assert_eq!(hit.face, f[3].parse().unwrap(), "{line}");
+            let p: Vec<f64> = f[4..7].iter().map(|x| x.parse().unwrap()).collect();
+            assert_eq!(
+                [hit.position.x, hit.position.y, hit.position.z],
+                [p[0], p[1], p[2]],
+                "{line}"
+            );
+            let edit = world.break_block(hit, &|_, _| false).unwrap();
+            assert_eq!(edit.changed, (0, 0, 0));
+            assert_eq!(world.block(0, 0, 0).unwrap().unwrap().id, 0);
+        }
     }
 
     #[test]
