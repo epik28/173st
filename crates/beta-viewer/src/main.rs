@@ -232,6 +232,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         water_runtime: WaterRuntime::default(),
         safe_spawn,
         controls: Controls::default(),
+        dropped_items: beta_core::item_entities::ItemEntities::default(),
+        drop_rng: beta_core::java_random::JavaRandom::new(metadata.seed),
+        drop_visual_rng: beta_core::java_random::JavaRandom::new(metadata.seed.wrapping_add(1)),
         inventory: debug_inventory::choose(
             saved_inventory.inventory,
             std::env::var_os("BETA_DEBUG_INVENTORY").is_some_and(|value| value == "1"),
@@ -1316,6 +1319,9 @@ struct App {
     safe_spawn: [f64; 3],
     controls: Controls,
     inventory: Inventory,
+    dropped_items: beta_core::item_entities::ItemEntities,
+    drop_rng: beta_core::java_random::JavaRandom,
+    drop_visual_rng: beta_core::java_random::JavaRandom,
     saved_health: i16,
     fall_health: Option<armor_runtime::ArmorRuntime>,
     difficulty: u8,
@@ -2318,6 +2324,7 @@ impl App {
                 .set_slot(usize::from(self.inventory.selected_hotbar()), replacement)?;
         }
         if breaking {
+            self.spawn_supported_drop(hit);
             block_wear_runtime::wear_selected_tool(&mut self.inventory, hit.id.into());
         }
         self.water_runtime = next_water_runtime;
@@ -2389,6 +2396,127 @@ impl App {
             water_seed_event_count
         );
         Ok(edit)
+    }
+
+    fn spawn_supported_drop(&mut self, hit: BlockHit) {
+        if !matches!(hit.id, 1 | 2 | 3 | 4 | 17 | 35) {
+            return;
+        }
+        let tool = self.inventory.selected_stack().map(|stack| stack.id());
+        if !beta_core::mining::properties(hit.id, tool).is_some_and(|p| p.can_harvest) {
+            return;
+        }
+        let Some(drop) = beta_core::block_drop::deterministic(hit.id, hit.metadata) else {
+            return;
+        };
+        let Ok(stack) = beta_core::items::ItemStack::new(drop.item_id, 1, u16::from(drop.damage))
+        else {
+            return;
+        };
+        if !self.mappings.iter().any(|m| {
+            u16::from(m.key.id) == drop.item_id
+                && m.key.metadata == drop.damage
+                && m.is_renderable_cube()
+        }) {
+            return;
+        }
+        for _ in 0..drop.count {
+            let random = std::array::from_fn(|_| self.drop_visual_rng.next_double());
+            let item = beta_core::item_entities::spawn_block_drop(
+                stack,
+                [hit.x, hit.y, hit.z],
+                &mut self.drop_rng,
+                random,
+            );
+            self.dropped_items.spawn(item);
+        }
+    }
+
+    fn tick_dropped_items(&mut self) {
+        self.dropped_items.pickup(
+            &mut self.inventory,
+            self.controller.state.bbox,
+            self.saved_health > 0,
+        );
+        let mut index = 0;
+        while let Some(item) = self.dropped_items.items().get(index) {
+            let motion = &item.entity.motion;
+            let query = motion
+                .bbox
+                .swept(
+                    motion.velocity[0],
+                    motion.velocity[1] - 0.04,
+                    motion.velocity[2],
+                )
+                .expanded(0.1, 0.1, 0.1);
+            let Ok(colliders) = self.scene.colliders_in(query) else {
+                index += 1;
+                continue;
+            };
+            let [x, _, z] = motion.position;
+            let bx = x.floor() as i32;
+            let by = (motion.bbox.min[1].floor() as i32) - 1;
+            let bz = z.floor() as i32;
+            let surface = self
+                .block_scene
+                .block(bx, by, bz)
+                .ok()
+                .flatten()
+                .and_then(|block| match block.id {
+                    0 => None,
+                    79 => Some(0.98),
+                    _ => Some(0.6),
+                });
+            if self.dropped_items.tick_one(index, &colliders, surface) {
+                index += 1;
+            }
+        }
+    }
+
+    fn dropped_item_vertices(&self) -> Vec<dropped_item_mesh::Vertex> {
+        let mut vertices = Vec::new();
+        for item in self.dropped_items.items() {
+            let Some(mapping) = self.mappings.iter().find(|m| {
+                u16::from(m.key.id) == item.stack.id()
+                    && u16::from(m.key.metadata) == item.stack.damage()
+                    && m.is_renderable_cube()
+            }) else {
+                continue;
+            };
+            let pos = item.entity.motion.position;
+            let light = self
+                .block_scene
+                .block(
+                    pos[0].floor() as i32,
+                    pos[1].floor() as i32,
+                    pos[2].floor() as i32,
+                )
+                .ok()
+                .flatten()
+                .and_then(|s| {
+                    sample_brightness(
+                        s.block_light,
+                        s.sky_light,
+                        self.sky_subtraction,
+                        0,
+                        self.light_dimension,
+                    )
+                    .ok()
+                })
+                .unwrap_or(1.0);
+            if let Some(cube) = dropped_item_mesh::cube(
+                mapping.tiles,
+                pos.map(|v| v as f32),
+                item.entity.tick.age,
+                0.0,
+                item.entity.phase,
+                item.stack.count(),
+                light,
+            ) {
+                vertices.extend(cube);
+            }
+        }
+        vertices
     }
 
     fn init(&mut self, el: &ActiveEventLoop) -> Result<(), Box<dyn std::error::Error>> {
@@ -3027,6 +3155,7 @@ impl App {
             }
             while self.controller.ticks_due() > 0 {
                 self.entity_ticks = self.entity_ticks.wrapping_add(1);
+                self.tick_dropped_items();
                 if self.mining_held && self.captured && !self.inventory_screen.is_open() {
                     self.update_aimed_target();
                     if let Some(hit) = self.aimed_hit
@@ -3213,7 +3342,16 @@ impl App {
         } else {
             None
         };
+        let dropped_vertices = self.dropped_item_vertices();
         let Some(g) = self.gpu.as_mut() else { return };
+        let dropped_buffer = (!dropped_vertices.is_empty()).then(|| {
+            g.device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("temporary dropped-item vertices"),
+                    contents: bytemuck::cast_slice(&dropped_vertices),
+                    usage: wgpu::BufferUsages::VERTEX,
+                })
+        });
         if let Some(vertices) = &crack_vertices {
             g.queue
                 .write_buffer(&g.crack_vertex, 0, bytemuck::cast_slice(vertices));
@@ -3528,6 +3666,10 @@ impl App {
                         p.set_vertex_buffer(0, chunk.vertex.slice(..));
                         p.set_index_buffer(chunk.index.slice(..), wgpu::IndexFormat::Uint32);
                         p.draw_indexed(0..chunk.index_count, 0, 0..1);
+                    }
+                    if let Some(buffer) = &dropped_buffer {
+                        p.set_vertex_buffer(0, buffer.slice(..));
+                        p.draw(0..dropped_vertices.len() as u32, 0..1);
                     }
                     if crack_vertices.is_some() {
                         p.set_pipeline(&g.crack_pipeline);
