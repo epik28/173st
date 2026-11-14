@@ -320,12 +320,12 @@ fn cube_vertices(
         .enumerate()
         .collect();
     // The legacy pass had a depth buffer. The HUD pass intentionally does not,
-    // so submit the far faces first.  `transform_position`'s Z is sufficient
-    // for a convex cube under the recorded fixed transform.
+    // so submit the far faces first. In eye space, more negative Z is farther.
+    // `transform_position`'s Z is sufficient for this convex cube.
     faces.sort_by(|(_, a), (_, b)| {
         let az = a.iter().map(|v| v.position[2]).sum::<f64>();
         let bz = b.iter().map(|v| v.position[2]).sum::<f64>();
-        bz.total_cmp(&az)
+        az.total_cmp(&bz)
     });
     let shade = |face: usize| match face {
         1 => [1.0, 1.0, 1.0], // upper face
@@ -1114,6 +1114,38 @@ mod tests {
         }));
         assert!(item_icon_uv(1, 1).is_err());
         assert!(native_vertices(&inventory, 1280, 720, 3).is_ok());
+    }
+
+    #[test]
+    fn block_cube_top_face_projects_above_its_bottom_face() {
+        let mut inventory = Inventory::new();
+        inventory
+            .set_slot(0, Some(ItemStack::new(1, 1, 0).unwrap()))
+            .unwrap();
+        let vertices = native_vertices(&inventory, 1280, 720, 3).unwrap();
+        let cubes = &vertices.terrain_cubes;
+        assert_eq!(cubes.len(), 36);
+
+        // Face lighting marks the native +Y face white. Its screen-space
+        // centroid must be above the darkest (-Y) face after projection.
+        let mean_y = |face: &[[f32; 7]]| {
+            face.iter().map(|vertex| vertex[1]).sum::<f32>() / face.len() as f32
+        };
+        let mut top_y = Vec::new();
+        let mut bottom_y = Vec::new();
+        for face in cubes.chunks_exact(6) {
+            if face.iter().all(|vertex| vertex[4..] == [1.0, 1.0, 1.0]) {
+                top_y.extend_from_slice(face);
+            } else if face.iter().all(|vertex| vertex[4..] == [0.6, 0.6, 0.6]) {
+                bottom_y.extend_from_slice(face);
+            }
+        }
+        assert_eq!(top_y.len(), 6);
+        assert_eq!(bottom_y.len(), 18);
+        // NDC Y grows upward, so the projected top has the larger value.
+        assert!(mean_y(&top_y) > mean_y(&bottom_y));
+        let painter_order: Vec<_> = cubes.chunks_exact(6).map(|face| face[0][4]).collect();
+        assert_eq!(painter_order, [0.6, 0.6, 0.6, 1.0, 0.8, 0.8]);
     }
 
     #[test]
