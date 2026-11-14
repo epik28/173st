@@ -74,11 +74,7 @@ mod tests {
             })
         }
         fn opacity(&self, block: u8) -> u8 {
-            if matches!(block, 1..=3) {
-                255
-            } else {
-                0
-            }
+            if matches!(block, 1..=3) { 255 } else { 0 }
         }
     }
     #[test]

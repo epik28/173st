@@ -91,11 +91,7 @@ mod tests {
             Ok(15)
         }
         fn opacity(&self, id: u8) -> u8 {
-            if id == 0 {
-                0
-            } else {
-                255
-            }
+            if id == 0 { 0 } else { 255 }
         }
     }
     impl RandomBlockWorld for World {
