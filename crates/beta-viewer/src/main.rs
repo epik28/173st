@@ -2075,7 +2075,35 @@ impl App {
         } else {
             None
         };
-        let edit = if breaking {
+        let edit = if breaking && matches!(hit.id, 64 | 71) {
+            let clicked_pos = (hit.x, hit.y, hit.z);
+            let other_y = if hit.metadata & 8 != 0 {
+                hit.y.checked_sub(1)
+            } else {
+                hit.y.checked_add(1)
+            }
+            .ok_or("door neighbor coordinate overflow")?;
+            let other_pos = (hit.x, other_y, hit.z);
+            let clicked = next_block_scene
+                .block(clicked_pos.0, clicked_pos.1, clicked_pos.2)?
+                .ok_or("door target is unloaded")?;
+            if clicked.id != hit.id || clicked.metadata != hit.metadata {
+                return Err("door target changed".into());
+            }
+            let other = next_block_scene
+                .block(other_pos.0, other_pos.1, other_pos.2)?
+                .ok_or("door neighbor is unloaded")?;
+            let (air, adjacent) = door_runtime::destroy(clicked, Some(other));
+            let mut updates = vec![(clicked_pos, air)];
+            if let Some(state) = adjacent
+                && state != other
+            {
+                updates.push((other_pos, state));
+            }
+            next_block_scene
+                .apply_block_states(&updates)?
+                .ok_or("door was not changed")?
+        } else if breaking {
             next_block_scene.break_block(hit, &supported)?
         } else if door {
             let lower_y = if hit.metadata & 8 != 0 {
