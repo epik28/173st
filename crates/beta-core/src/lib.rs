@@ -24,6 +24,7 @@ pub mod item_tick;
 pub mod items;
 pub mod java_compat;
 pub mod java_random;
+pub mod leaf_decay;
 pub mod light;
 pub mod math;
 pub mod mining;
