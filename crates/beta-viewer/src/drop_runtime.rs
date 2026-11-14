@@ -20,7 +20,7 @@ pub fn spawn(
     is_renderable: impl FnOnce(u16, u8) -> bool,
 ) {
     let (id, metadata) = state;
-    if !matches!(id, 1 | 2 | 3 | 4 | 17 | 35)
+    if !matches!(id, 1..=5 | 17 | 35 | 58)
         || !mining::properties(id, tool).is_some_and(|p| p.can_harvest)
     {
         return;
@@ -44,6 +44,25 @@ pub fn spawn(
 mod tests {
     use super::*;
     use beta_core::{geometry::Aabb, items::Inventory};
+
+    #[test]
+    fn crafted_planks_and_table_can_be_recovered_after_breaking() {
+        for id in [5, 58] {
+            let mut entities = ItemEntities::default();
+            let (mut rng, mut visual_rng) = (JavaRandom::new(42), JavaRandom::new(43));
+            spawn(
+                &mut entities,
+                [0, 10, 0],
+                (id, 0),
+                None,
+                &mut rng,
+                &mut visual_rng,
+                |item, data| item == u16::from(id) && data == 0,
+            );
+            assert_eq!(entities.items().len(), 1);
+            assert_eq!(entities.items()[0].stack.id(), u16::from(id));
+        }
+    }
 
     #[test]
     fn mined_stone_spawns_then_is_pickable_after_delay() {

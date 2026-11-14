@@ -3213,19 +3213,19 @@ impl App {
         });
         let inventory_terrain_cubes_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native inventory terrain cube vertices"),
-            size: 36 * 36 * 28,
+            size: 41 * 36 * 28,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let inventory_terrain_icons_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native inventory terrain item vertices"),
-            size: 36 * 6 * 16,
+            size: 41 * 6 * 16,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let inventory_icons_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native inventory item screen-space vertices"),
-            size: 36 * 6 * 16,
+            size: 41 * 6 * 16,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -3274,13 +3274,13 @@ impl App {
         });
         let count_shadow_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native item count shadow vertices"),
-            size: 37 * 12 * 16,
+            size: 42 * 12 * 16,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let count_foreground_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native item count foreground vertices"),
-            size: 37 * 12 * 16,
+            size: 42 * 12 * 16,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -3662,6 +3662,24 @@ impl App {
         g.queue
             .write_buffer(&g.hud_icons_vertex, 0, bytemuck::cast_slice(&hud_icons));
         let inventory_open = self.inventory_screen.is_open();
+        let (craft_cubes, craft_terrain, craft_items, craft_counts) = if inventory_open {
+            inventory_screen::crafting_vertices(
+                &self.inventory_screen,
+                g.config.width,
+                g.config.height,
+                hud::gui_scale(g.config.width, g.config.height),
+            )
+        } else {
+            (
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                inventory_screen::CountVertices {
+                    shadow: Vec::new(),
+                    foreground: Vec::new(),
+                },
+            )
+        };
         let (inventory_cube_count, inventory_terrain_count, inventory_icon_count) =
             if inventory_open {
                 match inventory_screen::native_vertices(
@@ -3670,7 +3688,10 @@ impl App {
                     g.config.height,
                     hud::gui_scale(g.config.width, g.config.height),
                 ) {
-                    Ok(vertices) => {
+                    Ok(mut vertices) => {
+                        vertices.terrain_cubes.extend(craft_cubes);
+                        vertices.terrain_items.extend(craft_terrain);
+                        vertices.items.extend(craft_items);
                         g.queue.write_buffer(
                             &g.inventory_vertex,
                             0,
@@ -3871,6 +3892,8 @@ impl App {
                 );
             }
             let mut counts = counts;
+            counts.shadow.extend(craft_counts.shadow);
+            counts.foreground.extend(craft_counts.foreground);
             counts.shadow.extend(cursor_counts.shadow);
             counts.foreground.extend(cursor_counts.foreground);
             if !counts.shadow.is_empty() {
@@ -4137,23 +4160,28 @@ impl ApplicationHandler for App {
                 let Some(g) = self.gpu.as_ref() else {
                     return;
                 };
-                let Some(slot) = self.inventory_screen.slot_at(
-                    g.config.width,
-                    g.config.height,
-                    hud::gui_scale(g.config.width, g.config.height),
-                    x,
-                    y,
-                ) else {
-                    return;
-                };
                 let right = match button {
                     MouseButton::Left => false,
                     MouseButton::Right => true,
                     _ => return,
                 };
-                let _ = self
-                    .inventory_screen
-                    .click(&mut self.inventory, slot, right);
+                let scale = hud::gui_scale(g.config.width, g.config.height);
+                if let Some(hit) = self.inventory_screen.crafting_slot_at(
+                    g.config.width,
+                    g.config.height,
+                    scale,
+                    x,
+                    y,
+                ) {
+                    self.inventory_screen
+                        .click_crafting(&mut self.inventory, hit, right);
+                } else if let Some(slot) =
+                    self.inventory_screen
+                        .slot_at(g.config.width, g.config.height, scale, x, y)
+                {
+                    self.inventory_screen
+                        .click(&mut self.inventory, slot, right);
+                }
             }
             WindowEvent::MouseInput { state, button, .. }
                 if state == ElementState::Pressed

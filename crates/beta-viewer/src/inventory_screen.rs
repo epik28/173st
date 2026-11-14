@@ -13,6 +13,18 @@ pub struct InventoryLayout {
     pub slots: [Rect; MAIN_SLOT_COUNT],
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CraftingLayout {
+    pub slots: [Rect; 4],
+    pub result: Rect,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CraftingHit {
+    Grid(usize),
+    Result,
+}
+
 pub struct InventoryVertices {
     pub panel: Vec<[f32; 4]>,
     /// Perspective-free projection of the native full-cube item branch.  The
@@ -248,6 +260,82 @@ pub fn native_layout(width: u32, height: u32, scale: u32) -> InventoryLayout {
     InventoryLayout { panel, slots }
 }
 
+/// Native 2×2 player crafting grid and output slot, in physical viewport pixels.
+pub fn crafting_layout(width: u32, height: u32, scale: u32) -> CraftingLayout {
+    let panel = native_layout(width, height, scale).panel;
+    let s = scale.max(1) as f32;
+    let at = |x: f32, y: f32| Rect {
+        x: panel.x + x * s,
+        y: panel.y + y * s,
+        width: 16.0 * s,
+        height: 16.0 * s,
+    };
+    CraftingLayout {
+        slots: [
+            at(88.0, 26.0),
+            at(106.0, 26.0),
+            at(88.0, 44.0),
+            at(106.0, 44.0),
+        ],
+        result: at(144.0, 36.0),
+    }
+}
+
+pub type CraftingVertices = (Vec<[f32; 7]>, Vec<[f32; 4]>, Vec<[f32; 4]>, CountVertices);
+
+/// Render the four stored ingredients and current recipe result in slot order.
+pub fn crafting_vertices(
+    screen: &InventoryScreen,
+    width: u32,
+    height: u32,
+    scale: u32,
+) -> CraftingVertices {
+    let layout = crafting_layout(width, height, scale);
+    let (grid, output) = screen.crafting_stacks();
+    let mut cubes = Vec::new();
+    let mut terrain = Vec::new();
+    let mut items = Vec::new();
+    let mut counts = CountVertices {
+        shadow: Vec::new(),
+        foreground: Vec::new(),
+    };
+    for (slot, stack) in grid.into_iter().chain([output]).enumerate() {
+        let Some(stack) = stack else { continue };
+        let rect = if slot < 4 {
+            layout.slots[slot]
+        } else {
+            layout.result
+        };
+        match item_atlas(stack.id()) {
+            Ok(ItemAtlas::Terrain) => {
+                if let Some(vertices) = cube_vertices(stack, rect, scale, (width, height)) {
+                    cubes.extend(vertices);
+                } else if let Ok(uv) = item_icon_uv(stack.id(), stack.damage()) {
+                    terrain.extend(quad_vertices(rect, uv, (width, height)));
+                }
+            }
+            Ok(ItemAtlas::Items) => {
+                if let Ok(uv) = item_icon_uv(stack.id(), stack.damage()) {
+                    items.extend(quad_vertices(rect, uv, (width, height)));
+                }
+            }
+            Err(_) => continue,
+        }
+        if stack.count() > 1 {
+            let glyphs = count_quads(
+                stack.count(),
+                rect.x,
+                rect.y,
+                scale.max(1) as f32,
+                (width, height),
+            );
+            counts.shadow.extend(glyphs.shadow);
+            counts.foreground.extend(glyphs.foreground);
+        }
+    }
+    (cubes, terrain, items, counts)
+}
+
 /// Return the audited 16x16 item-atlas tile for a supported stack identity.
 pub fn item_icon_uv(id: u16, damage: u16) -> Result<Rect, &'static str> {
     let stack = ItemStack::new(id, 1, damage)
@@ -265,6 +353,10 @@ pub fn item_icon_uv(id: u16, damage: u16) -> Result<Rect, &'static str> {
         1 => 1,
         3 => 2,
         4 => 16,
+        // Temporary flat sprites for planks, crafting table, and pressure plate.
+        5 => 4,
+        58 => 43,
+        72 => 4,
         // Current block icons are flat; use the verified side texture until
         // the native three-dimensional item rendering path is available.
         17 | 35 => stack.variant_block_face_tiles().unwrap()[2] as u8,
@@ -286,7 +378,7 @@ pub fn item_icon_uv(id: u16, damage: u16) -> Result<Rect, &'static str> {
 
 pub fn item_atlas(id: u16) -> Result<ItemAtlas, &'static str> {
     match id {
-        1 | 3 | 4 | 17 | 35 => Ok(ItemAtlas::Terrain),
+        1 | 3 | 4 | 5 | 17 | 35 | 58 | 72 => Ok(ItemAtlas::Terrain),
         345 | 347 => Err("contextual inventory icon"),
         256..=359 => Ok(ItemAtlas::Items),
         _ => Err("unsupported inventory item ID"),
@@ -310,6 +402,8 @@ fn cube_vertices(
         1 => [1; 6],
         3 => [2; 6],
         4 => [16; 6],
+        5 => [4; 6],
+        58 => [4, 43, 60, 59, 60, 59],
         17 | 35 => stack.variant_block_face_tiles()?,
         _ => return None,
     };
@@ -568,6 +662,7 @@ pub fn cursor_cube_vertices(
 pub struct InventoryScreen {
     open: bool,
     cursor: Option<beta_core::items::ItemStack>,
+    crafting: [Option<ItemStack>; 4],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -585,6 +680,155 @@ impl InventoryScreen {
 
     pub(crate) const fn cursor_stack(&self) -> Option<ItemStack> {
         self.cursor
+    }
+
+    pub fn crafting_stacks(&self) -> ([Option<ItemStack>; 4], Option<ItemStack>) {
+        (
+            self.crafting,
+            beta_core::basic_crafting::result(self.crafting.map(|s| {
+                s.map(|s| beta_core::basic_crafting::Stack {
+                    id: s.id(),
+                    count: s.count(),
+                    damage: s.damage(),
+                })
+            }))
+            .and_then(|s| ItemStack::new(s.id, s.count, s.damage).ok()),
+        )
+    }
+
+    pub fn crafting_slot_at(
+        &self,
+        width: u32,
+        height: u32,
+        scale: u32,
+        x: f32,
+        y: f32,
+    ) -> Option<CraftingHit> {
+        if !self.open {
+            return None;
+        }
+        let layout = crafting_layout(width, height, scale);
+        let contains = |r: Rect| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+        layout
+            .slots
+            .iter()
+            .position(|r| contains(*r))
+            .map(CraftingHit::Grid)
+            .or_else(|| contains(layout.result).then_some(CraftingHit::Result))
+    }
+
+    pub fn click_crafting(
+        &mut self,
+        _inventory: &mut Inventory,
+        hit: CraftingHit,
+        right: bool,
+    ) -> bool {
+        if !self.open {
+            return false;
+        }
+        if hit == CraftingHit::Result {
+            return self.take_crafting_result();
+        }
+        let CraftingHit::Grid(slot) = hit else {
+            unreachable!()
+        };
+        if slot >= 4 {
+            return false;
+        }
+        let target = self.crafting[slot];
+        if right {
+            if self.cursor.is_none() {
+                let Some(mut held) = target else {
+                    return false;
+                };
+                let amount = held.count().div_ceil(2);
+                self.cursor = held.split(amount).ok();
+                self.crafting[slot] = (held.count() > 0).then_some(held);
+                return self.cursor.is_some();
+            }
+            let mut held = self.cursor.take().unwrap();
+            match target {
+                None => {
+                    let placed = held.split(1).ok();
+                    self.crafting[slot] = placed;
+                }
+                Some(target) if same_kind(target, held) && target.count() < target.max_stack() => {
+                    let _ = held.split(1);
+                    self.crafting[slot] =
+                        ItemStack::new(target.id(), target.count() + 1, target.damage()).ok();
+                }
+                Some(_) => {}
+            }
+            if held.count() > 0 {
+                self.cursor = Some(held);
+            }
+            return true;
+        }
+        let cursor = self.cursor.take();
+        match (cursor, target) {
+            (None, Some(stack)) => {
+                self.crafting[slot] = None;
+                self.cursor = Some(stack);
+            }
+            (Some(stack), None) => self.crafting[slot] = Some(stack),
+            (Some(mut held), Some(target)) if same_kind(held, target) => {
+                let moved = held
+                    .max_stack()
+                    .saturating_sub(target.count())
+                    .min(held.count());
+                if moved > 0 {
+                    let _ = held.split(moved);
+                    self.crafting[slot] =
+                        ItemStack::new(target.id(), target.count() + moved, target.damage()).ok();
+                }
+                if held.count() > 0 {
+                    self.cursor = Some(held);
+                }
+            }
+            (Some(held), Some(target)) if held.count() <= target.max_stack() => {
+                self.crafting[slot] = Some(held);
+                self.cursor = Some(target);
+            }
+            (held, _) => self.cursor = held,
+        }
+        true
+    }
+
+    fn take_crafting_result(&mut self) -> bool {
+        let Some(result) = self.crafting_stacks().1 else {
+            return false;
+        };
+        // The compact core exposes recipes, not native mouse-button crafting
+        // semantics. Always grant the full output to avoid losing ingredients.
+        let amount = result.count();
+        let held = match self.cursor {
+            None => None,
+            Some(stack)
+                if same_kind(stack, result) && stack.count() + amount <= stack.max_stack() =>
+            {
+                Some(stack)
+            }
+            _ => return false,
+        };
+        let cursor = ItemStack::new(
+            result.id(),
+            held.map_or(amount, |s| s.count() + amount),
+            result.damage(),
+        )
+        .ok();
+        let Some(cursor) = cursor else {
+            return false;
+        };
+        self.cursor = Some(cursor);
+        for ingredient in &mut self.crafting {
+            if let Some(stack) = ingredient.as_mut() {
+                let _ = stack.split(1);
+                if stack.count() == 0 {
+                    *ingredient = None;
+                }
+            }
+        }
+        true
     }
 
     pub fn slot_at(&self, width: u32, height: u32, scale: u32, x: f32, y: f32) -> Option<usize> {
@@ -684,6 +928,17 @@ impl InventoryScreen {
     }
 
     pub fn return_cursor(&mut self, inventory: &mut Inventory) -> bool {
+        for slot in 0..self.crafting.len() {
+            if let Some(stack) = self.crafting[slot] {
+                let mut incoming = Some(stack);
+                if !matches!(inventory.insert(&mut incoming), Ok(true)) {
+                    self.crafting[slot] = incoming;
+                    self.open = true;
+                    return false;
+                }
+                self.crafting[slot] = None;
+            }
+        }
         if let Some(cursor) = self.cursor.take() {
             let mut incoming = Some(cursor);
             if !matches!(inventory.insert(&mut incoming), Ok(true)) {
@@ -728,6 +983,10 @@ impl InventoryScreen {
         self.return_cursor(inventory);
         was_open
     }
+}
+
+fn same_kind(a: ItemStack, b: ItemStack) -> bool {
+    a.id() == b.id() && a.damage() == b.damage()
 }
 
 #[cfg(test)]
@@ -1240,6 +1499,68 @@ mod tests {
     }
 
     #[test]
+    fn basic_crafting_consumes_one_recipe_and_closes_without_losing_ingredients() {
+        use super::{CraftingHit, crafting_layout, crafting_vertices};
+        let mut screen = InventoryScreen::default();
+        let mut inventory = Inventory::new();
+        inventory
+            .set_slot(0, Some(ItemStack::new(17, 2, 0).unwrap()))
+            .unwrap();
+        screen.key_event(true, false, true, false, true);
+        assert!(screen.click(&mut inventory, 0, false));
+        assert!(screen.click_crafting(&mut inventory, CraftingHit::Grid(0), false));
+        let (grid, output) = screen.crafting_stacks();
+        assert_eq!(grid[0].unwrap().count(), 2);
+        assert_eq!(output.unwrap().id(), 5);
+        assert_eq!(output.unwrap().count(), 4);
+        let (cubes, terrain, items, counts) = crafting_vertices(&screen, 1280, 720, 3);
+        assert_eq!(cubes.len(), 72);
+        assert!(terrain.is_empty());
+        assert!(items.is_empty());
+        assert_eq!(counts.foreground.len(), 12);
+        let layout = crafting_layout(1280, 720, 3);
+        assert_eq!(
+            screen.crafting_slot_at(1280, 720, 3, layout.slots[0].x, layout.slots[0].y),
+            Some(CraftingHit::Grid(0))
+        );
+        assert!(screen.click_crafting(&mut inventory, CraftingHit::Result, true));
+        assert_eq!(screen.cursor_stack().unwrap().id(), 5);
+        assert_eq!(screen.cursor_stack().unwrap().count(), 4);
+        assert_eq!(screen.crafting_stacks().0[0].unwrap().count(), 1);
+        assert!(screen.return_cursor(&mut inventory));
+        assert_eq!(inventory.stack_at(0).unwrap().unwrap().id(), 17);
+        assert_eq!(inventory.stack_at(0).unwrap().unwrap().count(), 1);
+        assert_eq!(inventory.stack_at(1).unwrap().unwrap().id(), 5);
+        assert_eq!(inventory.stack_at(1).unwrap().unwrap().count(), 4);
+        assert!(screen.crafting_stacks().0.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn crafting_result_requires_cursor_capacity_and_close_retains_items_if_full() {
+        use super::CraftingHit;
+        let mut screen = InventoryScreen::default();
+        let mut inventory = Inventory::new();
+        inventory
+            .set_slot(0, Some(ItemStack::new(17, 1, 0).unwrap()))
+            .unwrap();
+        screen.open = true;
+        screen.crafting[0] = Some(ItemStack::new(17, 1, 0).unwrap());
+        screen.cursor = Some(ItemStack::new(4, 1, 0).unwrap());
+        assert!(!screen.click_crafting(&mut inventory, CraftingHit::Result, false));
+        assert_eq!(screen.crafting[0].unwrap().count(), 1);
+
+        let mut full = Inventory::new();
+        for slot in 0..MAIN_SLOT_COUNT {
+            full.set_slot(slot, Some(ItemStack::new(3, 64, 0).unwrap()))
+                .unwrap();
+        }
+        screen.cursor = None;
+        assert!(!screen.return_cursor(&mut full));
+        assert!(screen.is_open());
+        assert_eq!(screen.crafting[0].unwrap().id(), 17);
+    }
+
+    #[test]
     fn hitboxes_are_native_eighteen_pixels_and_closed_screen_is_gated() {
         let mut screen = InventoryScreen::default();
         assert_eq!(screen.slot_at(1280, 720, 3, 640.0, 500.0), None);
@@ -1364,6 +1685,7 @@ mod tests {
                 screen = InventoryScreen {
                     open: true,
                     cursor: None,
+                    crafting: [None; 4],
                 };
                 inventory = Inventory::new();
                 for (slot, value) in row[4]

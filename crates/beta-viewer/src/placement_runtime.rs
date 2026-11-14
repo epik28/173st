@@ -4,7 +4,7 @@ use beta_core::items::{Inventory, ItemStack};
 pub fn selected_block(inventory: &Inventory) -> Option<(u8, u8)> {
     let stack = inventory.selected_stack()?;
     match (stack.id(), stack.damage()) {
-        (id @ (1 | 3 | 4), 0) => Some((id as u8, 0)),
+        (id @ (1 | 3..=5 | 58), 0) => Some((id as u8, 0)),
         (17, data @ 0..=2) | (35, data @ 0..=15) => Some((stack.id() as u8, data as u8)),
         _ => None,
     }
@@ -41,6 +41,8 @@ mod tests {
             (3, 17, 2),
             (4, 35, 14),
             (5, 270, 0),
+            (7, 5, 0),
+            (8, 58, 0),
         ] {
             inventory
                 .set_slot(
@@ -57,6 +59,8 @@ mod tests {
             (4, Some((35, 14))),
             (5, None),
             (6, None),
+            (7, Some((5, 0))),
+            (8, Some((58, 0))),
         ] {
             inventory.select_hotbar(slot).unwrap();
             assert_eq!(selected_block(&inventory), expected);
