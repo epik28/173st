@@ -24,6 +24,7 @@ mod plant;
 pub use plant::tall_grass_biome_coords;
 mod cactus;
 mod crops;
+mod door;
 mod farmland;
 mod fence;
 mod ladder;
@@ -885,6 +886,19 @@ impl Scene {
                                         false,
                                     )?;
                                 }
+                                continue;
+                            }
+                            if matches!(block.id, 64 | 71) {
+                                let source_minimum = emission_minimum
+                                    .as_deref_mut()
+                                    .map_or(0, |minimum| minimum(block.id));
+                                door::append(
+                                    &mut mesh,
+                                    [wx, i32::from(y), wz],
+                                    block,
+                                    source_minimum,
+                                    limits,
+                                )?;
                                 continue;
                             }
                             if matches!(block.id, 70 | 72) {
