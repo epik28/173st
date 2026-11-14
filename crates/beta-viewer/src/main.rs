@@ -7,13 +7,15 @@ mod armor_runtime;
 mod backend;
 mod block_wear_runtime;
 mod door_runtime;
+#[allow(dead_code)]
+mod dropped_item_mesh;
 mod drowning_runtime;
 mod fire_runtime;
 mod food_runtime;
 mod hoe_runtime;
 mod hotbar_input;
 mod hud;
-#[cfg(test)]
+#[allow(dead_code)]
 mod inventory_cube;
 mod inventory_screen;
 mod menu;
