@@ -32,6 +32,7 @@ mod pressure_plate;
 mod rail;
 mod slab;
 mod snow;
+mod stairs;
 mod torch;
 
 pub const CHUNK_WIDTH: usize = 16;
@@ -447,6 +448,14 @@ impl Scene {
                         if bounds.intersects(area) {
                             result.push(bounds);
                         }
+                        continue;
+                    }
+                    if y >= y0 && matches!(block.id, 53 | 67) {
+                        result.extend(
+                            stairs::collision(block.metadata, x as i32, y, z as i32)
+                                .into_iter()
+                                .filter(|bounds| bounds.intersects(area)),
+                        );
                         continue;
                     }
                     if y >= y0 && matches!(block.id, 64 | 71) {
@@ -893,6 +902,32 @@ impl Scene {
                                         false,
                                     )?;
                                 }
+                                continue;
+                            }
+                            if matches!(block.id, 53 | 67) {
+                                let mut opaque = [false; 6];
+                                for face in 0..6_u8 {
+                                    let (dx, dy, dz) = face_delta(face)?;
+                                    let neighbor =
+                                        self.block(wx + dx, i32::from(y) + dy, wz + dz)?;
+                                    let above =
+                                        self.block(wx + dx, i32::from(y) + dy + 1, wz + dz)?.id;
+                                    opaque[usize::from(face)] = self.is_supported_cube(
+                                        neighbor.id,
+                                        neighbor.metadata,
+                                        above,
+                                    );
+                                }
+                                let minimum =
+                                    emission_minimum.as_deref_mut().map_or(0, |f| f(block.id));
+                                stairs::append(
+                                    &mut mesh,
+                                    [wx, i32::from(y), wz],
+                                    block,
+                                    opaque,
+                                    minimum,
+                                    limits,
+                                )?;
                                 continue;
                             }
                             if matches!(block.id, 64 | 71) {
@@ -2399,6 +2434,24 @@ mod tests {
             let expected: bool = fields[1].parse().unwrap();
             let query = Aabb::new([edge - 0.25, 1.1, 0.25], [edge, 1.9, 0.75]);
             assert_eq!(scene.web_contact(query).unwrap(), expected, "edge={edge}");
+        }
+    }
+
+    #[test]
+    fn staircase_scene_exposes_two_native_colliders() {
+        for id in [53, 67] {
+            for meta in 0..4 {
+                let scene = blocks_scene(&[(0, 1, 0, id, meta)], vec![]);
+                let area = Aabb::new([0.0, 1.0, 0.0], [1.0, 2.0, 1.0]);
+                assert_eq!(
+                    scene.colliders_in(area).unwrap(),
+                    stairs::collision(meta, 0, 1, 0)
+                );
+                assert_eq!(
+                    scene.mesh(MeshLimits::default()).unwrap().vertices.len(),
+                    72
+                );
+            }
         }
     }
 
