@@ -7,6 +7,33 @@
 
 pub const SELECTIONS_PER_CHUNK: usize = 80;
 
+/// Original `yy.hashCode()`. This is not the final Java HashMap bucket hash;
+/// the JVM's own HashMap spreads and organizes it according to its version.
+pub fn native_chunk_hash(x: i32, z: i32) -> i32 {
+    let x_sign = if x < 0 { i32::MIN } else { 0 };
+    let z_sign = if z < 0 { 0x8000 } else { 0 };
+    x_sign | ((x & 0x7fff) << 16) | z_sign | (z & 0x7fff)
+}
+
+/// Candidate chunks in first-insertion order, with duplicates removed. The
+/// actual native HashSet iteration order differs and depends on the JVM; never
+/// use this vector as the random-tick execution order without an ordering layer.
+pub fn active_chunk_candidates(players: &[(i32, i32)]) -> Vec<(i32, i32)> {
+    let mut seen = std::collections::HashSet::new();
+    let mut result = Vec::new();
+    for &(x, z) in players {
+        for dx in -9_i32..=9 {
+            for dz in -9_i32..=9 {
+                let pos = (x.wrapping_add(dx), z.wrapping_add(dz));
+                if seen.insert(pos) {
+                    result.push(pos);
+                }
+            }
+        }
+    }
+    result
+}
+
 /// Resumable per-chunk selection cursor. Callers must perform all native
 /// cave/weather steps first and supply chunks in the native active-set order.
 /// The visitor reads the current block and performs its full callback before
@@ -199,5 +226,44 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn active_chunk_membership_matches_native_hashset_across_clears() {
+        use std::collections::HashSet;
+        let phases: [&[(i32, i32)]; 6] = [
+            &[(0, 0)],
+            &[(-20, 19), (-10, 20)],
+            &[(12, -30)],
+            &[(32767, -32768), (32768, 32767)],
+            &[],
+            &[(-1, -1), (-1, -1)],
+        ];
+        let fixture = include_str!("../../../tests/fixtures/active_chunk_set/native_jdk17.tsv");
+        for (phase, players) in phases.iter().enumerate() {
+            let reference: HashSet<_> = fixture
+                .lines()
+                .skip(1)
+                .map(|row| {
+                    row.split('\t')
+                        .map(|v| v.parse::<i32>().unwrap())
+                        .collect::<Vec<_>>()
+                })
+                .filter(|row| row[0] == phase as i32)
+                .map(|row| (row[2], row[3]))
+                .collect();
+            let candidates = active_chunk_candidates(players);
+            let actual: HashSet<_> = candidates.iter().copied().collect();
+            assert_eq!(candidates.len(), actual.len());
+            assert_eq!(actual, reference, "phase {phase}");
+        }
+    }
+
+    #[test]
+    fn native_chunk_hash_has_expected_sign_and_truncation() {
+        assert_eq!(native_chunk_hash(0, 0), 0);
+        assert_eq!(native_chunk_hash(-1, -1), -1);
+        assert_eq!(native_chunk_hash(32768, 65536), 0);
+        assert_eq!(native_chunk_hash(1, 2), 0x00010002);
     }
 }
