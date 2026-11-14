@@ -11,7 +11,10 @@ javac -cp ../.local/minecraft/client-b1.7.3.jar -d /tmp tools/oracle/src/TableCr
 java -cp /tmp:../.local/minecraft/client-b1.7.3.jar TableCraftingOracle ../.local/minecraft/client-b1.7.3.jar
 ```
 
-Only the listed cases are captured. GUI layout, clicking, consumption,
+The corpus includes the initial tool/utility subset and additional recipes
+whose input and output IDs are already supported by `beta-core`: iron tools,
+bread, paper, and a bow. Negative examples cover extra ingredients, a wrong
+paper orientation, and a missing bow string. GUI layout, clicking, consumption,
 container items and other recipes are not covered.
 For `wood_pickaxe_mixed`, the three plank metadata values are 0, 1 and 2;
 for `torch_charcoal_right` the coal has metadata 1. All other entries have

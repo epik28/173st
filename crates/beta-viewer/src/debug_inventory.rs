@@ -31,6 +31,10 @@ pub fn choose(saved: Inventory, enabled: bool) -> Inventory {
         (320, 1, 0),
         (357, 8, 0),
         (263, 16, 0),
+        (265, 16, 0),
+        (296, 16, 0),
+        (338, 16, 0),
+        (287, 16, 0),
     ];
     for (slot, &(id, count, damage)) in stacks.iter().enumerate() {
         inventory
@@ -61,6 +65,9 @@ mod tests {
             assert_eq!(debug.stack_at(slot).unwrap().unwrap().id(), id);
         }
         assert_eq!(debug.stack_at(20).unwrap().unwrap().id(), 263);
-        assert_eq!(debug.stack_at(21).unwrap(), None);
+        for (slot, id) in [(21, 265), (22, 296), (23, 338), (24, 287)] {
+            assert_eq!(debug.stack_at(slot).unwrap().unwrap().id(), id);
+        }
+        assert_eq!(debug.stack_at(25).unwrap(), None);
     }
 }

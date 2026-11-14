@@ -21,6 +21,7 @@ pub fn result(grid: [Option<Stack>; 9]) -> Option<Stack> {
     for (material, outputs) in [
         (5, [270, 268, 269, 271, 290]),
         (4, [274, 272, 273, 275, 291]),
+        (265, [257, 267, 256, 258, 292]),
     ] {
         let patterns: [(&[u16], usize, usize); 5] = [
             (&[material, material, material, 0, 280, 0, 0, 280, 0], 3, 3),
@@ -56,6 +57,44 @@ pub fn result(grid: [Option<Stack>; 9]) -> Option<Stack> {
                                 damage: 0,
                             });
                         }
+                    }
+                }
+            }
+        }
+    }
+    // Other common shaped recipes whose ingredients and outputs are in the
+    // supported item registry. Match only exact shapes, translated and (for
+    // symmetric recipes) reflected like the native shaped-recipe matcher.
+    for (pattern, width, height, output, count) in [
+        (&[296, 296, 296][..], 3, 1, 297, 1), // bread
+        (&[338, 338, 338][..], 3, 1, 339, 3), // paper
+        (&[0, 280, 287, 280, 0, 287, 0, 280, 287][..], 3, 3, 261, 1), // bow
+    ] {
+        for y in 0..=3 - height {
+            for x in 0..=3 - width {
+                for mirrored in [false, true] {
+                    let matches = (0..3).all(|row| {
+                        (0..3).all(|column| {
+                            let expected = if row >= y
+                                && row < y + height
+                                && column >= x
+                                && column < x + width
+                            {
+                                let local = column - x;
+                                pattern[(row - y) * width
+                                    + if mirrored { width - 1 - local } else { local }]
+                            } else {
+                                0
+                            };
+                            ids[row * 3 + column] == expected
+                        })
+                    });
+                    if matches {
+                        return Some(Stack {
+                            id: output,
+                            count,
+                            damage: 0,
+                        });
                     }
                 }
             }

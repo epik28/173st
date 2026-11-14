@@ -55,5 +55,19 @@ public final class TableCraftingOracle {
         emit("torch_bottom_right", new int[]{0,0,0,0,0,263,0,0,280});
         emit("torch_charcoal_right", new int[]{0,0,0,0,0,263,0,0,280}, new int[]{0,0,0,0,0,1,0,0,0});
         emit("sticks_extra", new int[]{5,0,0,5,0,0,0,0,3});
+        // Additional recipes selected because both their ingredients and output
+        // are represented by beta-core's supported ItemStack registry.
+        emit("iron_pickaxe", new int[]{265,265,265,0,280,0,0,280,0});
+        emit("iron_sword", new int[]{0,265,0,0,265,0,0,280,0});
+        emit("iron_shovel", new int[]{0,265,0,0,280,0,0,280,0});
+        emit("iron_axe", new int[]{265,265,0,265,280,0,0,280,0});
+        emit("iron_hoe", new int[]{265,265,0,0,280,0,0,280,0});
+        emit("bread", new int[]{296,296,296,0,0,0,0,0,0});
+        emit("paper", new int[]{338,338,338,0,0,0,0,0,0});
+        emit("bow", new int[]{0,280,287,280,0,287,0,280,287});
+        emit("iron_pickaxe_extra", new int[]{265,265,265,1,280,0,0,280,0});
+        emit("bread_extra", new int[]{296,296,296,1,0,0,0,0,0});
+        emit("paper_vertical", new int[]{338,0,0,338,0,0,338,0,0});
+        emit("bow_missing_string", new int[]{0,280,287,280,0,287,0,280,0});
     }
 }
