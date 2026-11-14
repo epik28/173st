@@ -2,6 +2,7 @@
 
 use std::error::Error;
 use std::fmt;
+use std::sync::Arc;
 
 /// Length of the block IDs array in bytes (16 * 128 * 16).
 pub const BLOCKS_LEN: usize = 32_768;
@@ -72,10 +73,10 @@ pub fn block_index(x: u8, y: u8, z: u8) -> Result<usize, ChunkError> {
 /// Does not perform NBT serialization, light spreading ticks, or world generation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChunkData {
-    blocks: Vec<u8>,
-    data: Vec<u8>,
-    block_light: Vec<u8>,
-    sky_light: Vec<u8>,
+    blocks: Arc<Vec<u8>>,
+    data: Arc<Vec<u8>>,
+    block_light: Arc<Vec<u8>>,
+    sky_light: Arc<Vec<u8>>,
 }
 
 impl Default for ChunkData {
@@ -91,10 +92,10 @@ impl ChunkData {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            blocks: vec![0; BLOCKS_LEN],
-            data: vec![0; NIBBLES_LEN],
-            block_light: vec![0; NIBBLES_LEN],
-            sky_light: vec![0; NIBBLES_LEN],
+            blocks: Arc::new(vec![0; BLOCKS_LEN]),
+            data: Arc::new(vec![0; NIBBLES_LEN]),
+            block_light: Arc::new(vec![0; NIBBLES_LEN]),
+            sky_light: Arc::new(vec![0; NIBBLES_LEN]),
         }
     }
 
@@ -117,10 +118,10 @@ impl ChunkData {
         }
 
         Ok(Self {
-            blocks,
-            data,
-            block_light,
-            sky_light,
+            blocks: Arc::new(blocks),
+            data: Arc::new(data),
+            block_light: Arc::new(block_light),
+            sky_light: Arc::new(sky_light),
         })
     }
 
@@ -168,20 +169,24 @@ impl ChunkData {
             return Err(ChunkError::InvalidNibble);
         }
 
-        self.blocks[idx] = value.id;
-
         let byte_idx = idx >> 1;
-        if (idx & 1) == 0 {
-            // Even index: lower 4 bits
-            self.data[byte_idx] = (self.data[byte_idx] & 0xF0) | value.metadata;
-            self.block_light[byte_idx] = (self.block_light[byte_idx] & 0xF0) | value.block_light;
-            self.sky_light[byte_idx] = (self.sky_light[byte_idx] & 0xF0) | value.sky_light;
-        } else {
-            // Odd index: upper 4 bits
-            self.data[byte_idx] = (self.data[byte_idx] & 0x0F) | (value.metadata << 4);
-            self.block_light[byte_idx] =
-                (self.block_light[byte_idx] & 0x0F) | (value.block_light << 4);
-            self.sky_light[byte_idx] = (self.sky_light[byte_idx] & 0x0F) | (value.sky_light << 4);
+        if self.blocks[idx] != value.id {
+            Arc::make_mut(&mut self.blocks)[idx] = value.id;
+        }
+        for (array, nibble) in [
+            (&mut self.data, value.metadata),
+            (&mut self.block_light, value.block_light),
+            (&mut self.sky_light, value.sky_light),
+        ] {
+            let previous = array[byte_idx];
+            let next = if idx & 1 == 0 {
+                (previous & 0xf0) | nibble
+            } else {
+                (previous & 0x0f) | (nibble << 4)
+            };
+            if previous != next {
+                Arc::make_mut(array)[byte_idx] = next;
+            }
         }
 
         Ok(())
@@ -199,6 +204,46 @@ impl ChunkData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloned_chunk_preserves_original_on_each_kind_of_edit() {
+        let original = ChunkData::new();
+        let mut edited = original.clone();
+        assert!(Arc::ptr_eq(&original.blocks, &edited.blocks));
+        assert!(Arc::ptr_eq(&original.sky_light, &edited.sky_light));
+        edited
+            .set(
+                0,
+                0,
+                0,
+                BlockData {
+                    id: 1,
+                    metadata: 0,
+                    block_light: 0,
+                    sky_light: 0,
+                },
+            )
+            .unwrap();
+        assert!(!Arc::ptr_eq(&original.blocks, &edited.blocks));
+        assert!(Arc::ptr_eq(&original.sky_light, &edited.sky_light));
+        edited
+            .set(
+                0,
+                1,
+                0,
+                BlockData {
+                    id: 0,
+                    metadata: 2,
+                    block_light: 3,
+                    sky_light: 4,
+                },
+            )
+            .unwrap();
+        assert_eq!(original.get(0, 0, 0).unwrap(), BlockData::default());
+        assert_eq!(original.get(0, 1, 0).unwrap(), BlockData::default());
+        assert_eq!(edited.get(0, 0, 0).unwrap().id, 1);
+        assert_eq!(edited.get(0, 1, 0).unwrap().sky_light, 4);
+    }
 
     #[test]
     fn test_split_block_coord_standard_and_bounds() {

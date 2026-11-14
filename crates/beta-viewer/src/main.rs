@@ -357,6 +357,53 @@ fn join_fluid_cache(cache: &BTreeMap<(i32, i32), FluidMesh>) -> FluidMesh {
     }
 }
 
+/// Rebuilds the combined fluid mesh while borrowing unchanged chunk geometry.
+/// The final vertex vector still has to be replaced for GPU upload, but this
+/// avoids a temporary cloned fluid cache and preserves the established order.
+fn join_fluid_cache_with_updates(
+    cache: &ChunkFluidMeshCache,
+    dirty: &[(i32, i32)],
+    replacements: &[((i32, i32), Option<FluidMesh>)],
+) -> FluidMesh {
+    let mut keys: Vec<_> = cache.keys().copied().collect();
+    for (key, mesh) in replacements {
+        if mesh.is_some() && !cache.contains_key(key) {
+            keys.push(*key);
+        }
+    }
+    keys.sort_by_key(|(x, z)| (*z, *x));
+    keys.dedup();
+    let capacity = keys
+        .iter()
+        .map(|key| {
+            if dirty.contains(key) {
+                replacements
+                    .iter()
+                    .find(|(replacement_key, _)| replacement_key == key)
+                    .and_then(|(_, mesh)| mesh.as_ref())
+                    .map_or(0, |mesh| mesh.vertices.len())
+            } else {
+                cache.get(key).map_or(0, |mesh| mesh.vertices.len())
+            }
+        })
+        .sum();
+    let mut vertices = Vec::with_capacity(capacity);
+    for key in keys {
+        let mesh = if dirty.contains(&key) {
+            replacements
+                .iter()
+                .find(|(replacement_key, _)| *replacement_key == key)
+                .and_then(|(_, mesh)| mesh.as_ref())
+        } else {
+            cache.get(&key)
+        };
+        if let Some(mesh) = mesh {
+            vertices.extend_from_slice(&mesh.vertices);
+        }
+    }
+    FluidMesh { vertices }
+}
+
 fn ordered_chunk_meshes<T>(cache: &BTreeMap<(i32, i32), T>) -> Vec<(&(i32, i32), &T)> {
     let mut chunks: Vec<_> = cache.iter().collect();
     chunks.sort_by_key(|((x, z), _)| (*z, *x));
@@ -2093,8 +2140,8 @@ impl App {
                 next_scene.replace_chunk(chunk.clone())?;
             }
         }
-        let mut next_chunk_meshes = self.chunk_meshes.clone();
-        let mut next_chunk_fluid_meshes = self.chunk_fluid_meshes.clone();
+        let mut opaque_replacements = Vec::with_capacity(dirty.len());
+        let mut fluid_replacements = Vec::with_capacity(dirty.len());
         let scene = &next_scene;
         for &(x, z) in dirty {
             let selected = [(x, z)];
@@ -2117,25 +2164,33 @@ impl App {
                 },
                 beta_core::light::emission_level,
             )?;
-            if mesh.vertices.is_empty() && mesh.unsupported_blocks == 0 {
-                next_chunk_meshes.remove(&(x, z));
-            } else {
-                next_chunk_meshes.insert((x, z), mesh);
-            }
+            let opaque =
+                (!(mesh.vertices.is_empty() && mesh.unsupported_blocks == 0)).then_some(mesh);
             let fluid = scene.fluid_mesh_chunks(beta_view::MeshLimits::default(), &selected)?;
-            if fluid.vertices.is_empty() {
-                next_chunk_fluid_meshes.remove(&(x, z));
+            let fluid = (!fluid.vertices.is_empty()).then_some(fluid);
+            opaque_replacements.push(((x, z), opaque));
+            fluid_replacements.push(((x, z), fluid));
+        }
+        let next_fluid_mesh =
+            join_fluid_cache_with_updates(&self.chunk_fluid_meshes, dirty, &fluid_replacements);
+        self.upload_dirty_meshes(dirty, &opaque_replacements, &next_fluid_mesh)?;
+        for (key, mesh) in opaque_replacements {
+            if let Some(mesh) = mesh {
+                self.chunk_meshes.insert(key, mesh);
             } else {
-                next_chunk_fluid_meshes.insert((x, z), fluid);
+                self.chunk_meshes.remove(&key);
             }
         }
-        let next_fluid_mesh = join_fluid_cache(&next_chunk_fluid_meshes);
-        self.upload_dirty_meshes(dirty, &next_chunk_meshes, &next_fluid_mesh)?;
+        for (key, mesh) in fluid_replacements {
+            if let Some(mesh) = mesh {
+                self.chunk_fluid_meshes.insert(key, mesh);
+            } else {
+                self.chunk_fluid_meshes.remove(&key);
+            }
+        }
         self.scene = next_scene;
         self.scene_chunks = next_scene_chunks;
         self.block_scene = next_block_scene;
-        self.chunk_meshes = next_chunk_meshes;
-        self.chunk_fluid_meshes = next_chunk_fluid_meshes;
         (self.visible_faces, self.unsupported_blocks) = chunk_mesh_stats(&self.chunk_meshes);
         self.fluid_mesh = next_fluid_mesh;
         Ok(())
@@ -2144,31 +2199,29 @@ impl App {
     fn upload_dirty_meshes(
         &mut self,
         dirty: &[(i32, i32)],
-        chunk_meshes: &BTreeMap<(i32, i32), Mesh>,
+        replacements: &[((i32, i32), Option<Mesh>)],
         fluid_mesh: &FluidMesh,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let chunk_updates: Vec<_> = dirty
-            .iter()
-            .map(|key| (*key, chunk_meshes.get(key).cloned()))
-            .collect();
+        debug_assert_eq!(dirty.len(), replacements.len());
         let Some(gpu) = self.gpu.as_mut() else {
             return Ok(());
         };
         // Prepare all replacement GPU data first. Any fallible mesh/layout
         // validation leaves the currently published GPU state untouched.
-        let mut prepared_chunks = Vec::with_capacity(chunk_updates.len());
-        for (key, mesh) in chunk_updates {
-            let prepared = if let Some(mesh) = mesh.filter(|mesh| !mesh.indices.is_empty()) {
+        let mut prepared_chunks = Vec::with_capacity(replacements.len());
+        for (key, mesh) in replacements {
+            let prepared = if let Some(mesh) = mesh.as_ref().filter(|mesh| !mesh.indices.is_empty())
+            {
                 Some(create_gpu_chunk_mesh(
                     &gpu.device,
-                    &mesh,
+                    mesh,
                     self.sky_subtraction,
                     self.light_dimension,
                 )?)
             } else {
                 None
             };
-            prepared_chunks.push((key, prepared));
+            prepared_chunks.push((*key, prepared));
         }
         let (fluid_vertex, fluid_index, fluid_vertex_count) =
             prepare_fluid_gpu_buffers(&gpu.device, &fluid_mesh.vertices)?;
@@ -4402,6 +4455,8 @@ impl ApplicationHandler for App {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     #[test]
     fn options_select_native_default_and_peaceful_difficulty() {
         assert_eq!(super::difficulty_from_options("music:1.0\n").unwrap(), 2);
@@ -4411,10 +4466,11 @@ mod tests {
         assert!(super::difficulty_from_options("difficulty:bad\n").is_err());
     }
     use super::{
-        LightDimension, Vertex, build_atlas_mips, captured_horizontal_water_edit,
-        captured_seed_action_for_edit, fluid_frame_upload_bytes, interaction_shape,
-        local_world_manifest_path, native_packed_vertex_color, preferred_surface_format,
-        saved_vertex_brightness, sort_fluid_quad_indices, srgb_to_linear, sync_edited_blocks,
+        ChunkFluidMeshCache, FluidMesh, LightDimension, Vertex, build_atlas_mips,
+        captured_horizontal_water_edit, captured_seed_action_for_edit, fluid_frame_upload_bytes,
+        interaction_shape, local_world_manifest_path, native_packed_vertex_color,
+        preferred_surface_format, saved_vertex_brightness, sort_fluid_quad_indices, srgb_to_linear,
+        sync_edited_blocks,
     };
     use beta_core::{
         block::{BlockEdit, BlockScene, BlockSceneBounds, BlockSceneChunk, RayShape},
@@ -4422,6 +4478,130 @@ mod tests {
     };
     use beta_view::{BlockMapping, BlockStateKey, SceneChunk};
     use beta_viewer::water_runtime::{CapturedSeedAction, WaterRuntime};
+
+    #[test]
+    fn fluid_cache_updates_match_full_join_order_and_removals() {
+        let vertex = |x| beta_view::fluid::Vertex {
+            position: [x, 0.0, 0.0],
+            uv: [0.0, 0.0],
+            color: 0,
+        };
+        let cache: ChunkFluidMeshCache = BTreeMap::from([
+            (
+                (0, 0),
+                FluidMesh {
+                    vertices: vec![vertex(1.0)],
+                },
+            ),
+            (
+                (1, 0),
+                FluidMesh {
+                    vertices: vec![vertex(2.0), vertex(3.0)],
+                },
+            ),
+            (
+                (0, 1),
+                FluidMesh {
+                    vertices: vec![vertex(4.0)],
+                },
+            ),
+        ]);
+        let replacements = [
+            (
+                (1, 0),
+                Some(FluidMesh {
+                    vertices: vec![vertex(5.0)],
+                }),
+            ),
+            ((0, 1), None),
+            (
+                (2, 0),
+                Some(FluidMesh {
+                    vertices: vec![vertex(6.0)],
+                }),
+            ),
+        ];
+        let result =
+            super::join_fluid_cache_with_updates(&cache, &[(1, 0), (0, 1), (2, 0)], &replacements);
+        assert_eq!(
+            result
+                .vertices
+                .iter()
+                .map(|v| v.position[0])
+                .collect::<Vec<_>>(),
+            [1.0, 5.0, 6.0]
+        );
+        assert_eq!(
+            super::join_fluid_cache(&cache)
+                .vertices
+                .iter()
+                .map(|v| v.position[0])
+                .collect::<Vec<_>>(),
+            [1.0, 2.0, 3.0, 4.0]
+        );
+    }
+
+    #[test]
+    #[ignore = "manual CPU benchmark for fluid cache update strategy"]
+    fn benchmark_fluid_cache_update_strategy() {
+        use std::time::Instant;
+
+        let vertices: Vec<_> = (0..8192)
+            .map(|i| beta_view::fluid::Vertex {
+                position: [i as f32, 0.0, 0.0],
+                uv: [0.0, 0.0],
+                color: 0,
+            })
+            .collect();
+        let cache: ChunkFluidMeshCache = (0..25)
+            .map(|i| {
+                (
+                    (i % 5, i / 5),
+                    FluidMesh {
+                        vertices: vertices.clone(),
+                    },
+                )
+            })
+            .collect();
+        let replacement = vec![vertex_for_benchmark(9000.0); 8192];
+        let updates = [(
+            (2, 2),
+            Some(FluidMesh {
+                vertices: replacement,
+            }),
+        )];
+        let dirty = [(2, 2)];
+        let rounds = 100;
+        let start = Instant::now();
+        let mut baseline_count = 0;
+        for _ in 0..rounds {
+            let mut cloned = cache.clone();
+            cloned.insert((2, 2), updates[0].1.as_ref().unwrap().clone());
+            baseline_count += super::join_fluid_cache(&cloned).vertices.len();
+        }
+        let baseline = start.elapsed();
+        let start = Instant::now();
+        let mut updated_count = 0;
+        for _ in 0..rounds {
+            updated_count += super::join_fluid_cache_with_updates(&cache, &dirty, &updates)
+                .vertices
+                .len();
+        }
+        let optimized = start.elapsed();
+        assert_eq!(baseline_count, updated_count);
+        eprintln!(
+            "fluid cache benchmark: baseline={baseline:?}, updated={optimized:?}, rounds={rounds}, vertices/round={}",
+            baseline_count / rounds
+        );
+    }
+
+    fn vertex_for_benchmark(x: f32) -> beta_view::fluid::Vertex {
+        beta_view::fluid::Vertex {
+            position: [x, 0.0, 0.0],
+            uv: [0.0, 0.0],
+            color: 0,
+        }
+    }
 
     fn block_scene_with(states: &[(i32, i32, i32, u8)]) -> BlockScene {
         let mut data = ChunkData::new();
