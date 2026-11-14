@@ -19,6 +19,7 @@ pub mod farmland_tick;
 pub mod fire_tick;
 pub mod food;
 pub mod geometry;
+pub mod item_entities;
 pub mod item_pickup;
 pub mod item_tick;
 pub mod items;
