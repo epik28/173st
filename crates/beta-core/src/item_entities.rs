@@ -45,31 +45,37 @@ impl ItemEntities {
         &self.items
     }
 
-    /// Advance one dry-world tick. The collision query returns nearby boxes and
-    /// the surface slipperiness for this entity; the pickup query decides if the
-    /// player collision dispatch should run, without imposing a hitbox guess.
-    pub fn tick(
-        &mut self,
-        inventory: &mut Inventory,
-        mut collision: impl FnMut(&DroppedItem) -> (Vec<Aabb>, Option<f32>),
-        mut player_touches: impl FnMut(&DroppedItem) -> bool,
-    ) {
+    /// Tick one entity in the world's entity-list order. Returns false when
+    /// the entity has expired and was removed (later indices then shift).
+    pub fn tick_one(&mut self, index: usize, boxes: &[Aabb], slipperiness: Option<f32>) -> bool {
+        let item = &mut self.items[index];
+        item.entity.dry_tick(boxes, slipperiness);
+        if item.entity.tick.removed {
+            self.items.remove(index);
+            false
+        } else {
+            true
+        }
+    }
+
+    /// Dispatch player collisions when the player's own entity tick runs.
+    /// Beta expands the player's box by one block horizontally, not vertically.
+    pub fn pickup(&mut self, inventory: &mut Inventory, player_box: Aabb, player_alive: bool) {
+        if !player_alive {
+            return;
+        }
+        let query = player_box.expanded(1.0, 0.0, 1.0);
         for item in &mut self.items {
-            let (boxes, slipperiness) = collision(item);
-            item.entity.dry_tick(&boxes, slipperiness);
-            if !item.entity.tick.removed && player_touches(item) {
-                let result = item_pickup::collide(
-                    inventory,
-                    item.stack,
-                    item.entity.tick.pickup_delay,
-                    false,
-                );
-                if let Some(remaining) = result.remaining {
-                    item.stack = remaining;
-                }
-                if result.removed {
-                    item.entity.tick.removed = true;
-                }
+            if !query.intersects(item.entity.motion.bbox) {
+                continue;
+            }
+            let result =
+                item_pickup::collide(inventory, item.stack, item.entity.tick.pickup_delay, false);
+            if let Some(remaining) = result.remaining {
+                item.stack = remaining;
+            }
+            if result.removed {
+                item.entity.tick.removed = true;
             }
         }
         self.items.retain(|item| !item.entity.tick.removed);
@@ -83,8 +89,8 @@ mod tests {
     fn stack(id: u16, count: u8) -> ItemStack {
         ItemStack::new(id, count, 0).unwrap()
     }
-    fn no_blocks(_: &DroppedItem) -> (Vec<Aabb>, Option<f32>) {
-        (Vec::new(), None)
+    fn player_box() -> Aabb {
+        Aabb::new([-0.3, 9.0, -0.3], [0.3, 11.0, 0.3])
     }
 
     #[test]
@@ -97,10 +103,12 @@ mod tests {
             [0.5; 4],
             2,
         ));
-        items.tick(&mut inv, no_blocks, |_| true);
+        items.tick_one(0, &[], None);
+        items.pickup(&mut inv, player_box(), true);
         assert_eq!(items.items()[0].entity.tick.pickup_delay, 1);
         assert_eq!(inv.stack_at(0).unwrap(), None);
-        items.tick(&mut inv, no_blocks, |_| true);
+        items.tick_one(0, &[], None);
+        items.pickup(&mut inv, player_box(), true);
         assert!(items.items().is_empty());
         assert_eq!(inv.stack_at(0).unwrap(), Some(stack(4, 3)));
     }
@@ -119,9 +127,30 @@ mod tests {
             [0.5; 4],
             0,
         ));
-        items.tick(&mut inv, no_blocks, |_| true);
+        items.tick_one(0, &[], None);
+        items.pickup(&mut inv, player_box(), true);
         assert_eq!(inv.stack_at(0).unwrap(), Some(stack(4, 64)));
         assert_eq!(items.items()[0].stack, stack(4, 3));
+    }
+
+    #[test]
+    fn pickup_order_and_expanded_player_bounds() {
+        let mut inv = Inventory::new();
+        let mut items = ItemEntities::default();
+        items.spawn(DroppedItem::spawn(
+            stack(4, 1),
+            [1.0, 10.0, 0.0],
+            [0.5; 4],
+            1,
+        ));
+        items.pickup(&mut inv, player_box(), true);
+        assert_eq!(items.items().len(), 1);
+        items.tick_one(0, &[], None);
+        items.pickup(&mut inv, player_box(), false);
+        assert_eq!(items.items().len(), 1);
+        items.pickup(&mut inv, player_box(), true);
+        assert!(items.items().is_empty());
+        assert_eq!(inv.stack_at(0).unwrap(), Some(stack(4, 1)));
     }
 
     #[test]
@@ -131,7 +160,8 @@ mod tests {
         let mut item = DroppedItem::spawn(stack(4, 1), [0.0, 10.0, 0.0], [0.5; 4], 0);
         item.entity.tick.age = 5999;
         items.spawn(item);
-        items.tick(&mut inv, no_blocks, |_| true);
+        items.tick_one(0, &[], None);
+        items.pickup(&mut inv, player_box(), true);
         assert!(items.items().is_empty());
         assert_eq!(inv.stack_at(0).unwrap(), None);
     }
