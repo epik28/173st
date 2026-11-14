@@ -1,0 +1,105 @@
+//! Limited block drops available in the current viewer.
+use beta_core::{
+    block_drop,
+    item_entities::{ItemEntities, spawn_block_drop},
+    items::ItemStack,
+    java_random::JavaRandom,
+    mining,
+};
+
+/// Spawn audited cube drops after a block has actually been removed. The
+/// caller supplies a renderability check so unsupported invisible drops are
+/// not introduced into this temporary viewer.
+pub fn spawn(
+    entities: &mut ItemEntities,
+    block: [i32; 3],
+    state: (u8, u8),
+    tool: Option<u16>,
+    rng: &mut JavaRandom,
+    visual_rng: &mut JavaRandom,
+    is_renderable: impl FnOnce(u16, u8) -> bool,
+) {
+    let (id, metadata) = state;
+    if !matches!(id, 1 | 2 | 3 | 4 | 17 | 35)
+        || !mining::properties(id, tool).is_some_and(|p| p.can_harvest)
+    {
+        return;
+    }
+    let Some(drop) = block_drop::deterministic(id, metadata) else {
+        return;
+    };
+    let Ok(stack) = ItemStack::new(drop.item_id, 1, u16::from(drop.damage)) else {
+        return;
+    };
+    if !is_renderable(drop.item_id, drop.damage) {
+        return;
+    }
+    for _ in 0..drop.count {
+        let random = std::array::from_fn(|_| visual_rng.next_double());
+        entities.spawn(spawn_block_drop(stack, block, rng, random));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use beta_core::{geometry::Aabb, items::Inventory};
+
+    #[test]
+    fn mined_stone_spawns_then_is_pickable_after_delay() {
+        let mut items = ItemEntities::default();
+        let mut inventory = Inventory::new();
+        let (mut rng, mut visual_rng) = (JavaRandom::new(42), JavaRandom::new(43));
+        spawn(
+            &mut items,
+            [0, 10, 0],
+            (1, 0),
+            Some(270),
+            &mut rng,
+            &mut visual_rng,
+            |id, data| (id, data) == (4, 0),
+        );
+        assert_eq!(items.items().len(), 1);
+        assert_eq!(items.items()[0].stack.id(), 4);
+        assert_eq!(items.items()[0].entity.tick.pickup_delay, 10);
+        let player_box = Aabb::new([-2.0, 0.0, -2.0], [2.0, 20.0, 2.0]);
+        for expected in (1..=10).rev() {
+            items.pickup(&mut inventory, player_box, true);
+            assert_eq!(items.items()[0].entity.tick.pickup_delay, expected);
+            assert_eq!(inventory.stack_at(0).unwrap(), None);
+            items.tick_one(0, &[], None);
+        }
+        items.pickup(&mut inventory, player_box, true);
+        assert!(items.items().is_empty());
+        assert_eq!(
+            inventory.stack_at(0).unwrap(),
+            Some(ItemStack::new(4, 1, 0).unwrap())
+        );
+    }
+
+    #[test]
+    fn bare_hand_stone_and_unrenderable_drops_do_not_spawn() {
+        let mut items = ItemEntities::default();
+        let (mut rng, mut visual_rng) = (JavaRandom::new(42), JavaRandom::new(43));
+        spawn(
+            &mut items,
+            [0, 10, 0],
+            (1, 0),
+            None,
+            &mut rng,
+            &mut visual_rng,
+            |_, _| true,
+        );
+        assert!(items.items().is_empty());
+        spawn(
+            &mut items,
+            [0, 10, 0],
+            (1, 0),
+            Some(270),
+            &mut rng,
+            &mut visual_rng,
+            |_, _| false,
+        );
+        assert!(items.items().is_empty());
+    }
+}

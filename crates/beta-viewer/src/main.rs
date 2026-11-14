@@ -8,6 +8,7 @@ mod backend;
 mod block_wear_runtime;
 mod debug_inventory;
 mod door_runtime;
+mod drop_runtime;
 #[allow(dead_code)]
 mod dropped_item_mesh;
 mod drowning_runtime;
@@ -2399,37 +2400,22 @@ impl App {
     }
 
     fn spawn_supported_drop(&mut self, hit: BlockHit) {
-        if !matches!(hit.id, 1 | 2 | 3 | 4 | 17 | 35) {
-            return;
-        }
-        let tool = self.inventory.selected_stack().map(|stack| stack.id());
-        if !beta_core::mining::properties(hit.id, tool).is_some_and(|p| p.can_harvest) {
-            return;
-        }
-        let Some(drop) = beta_core::block_drop::deterministic(hit.id, hit.metadata) else {
-            return;
-        };
-        let Ok(stack) = beta_core::items::ItemStack::new(drop.item_id, 1, u16::from(drop.damage))
-        else {
-            return;
-        };
-        if !self.mappings.iter().any(|m| {
-            u16::from(m.key.id) == drop.item_id
-                && m.key.metadata == drop.damage
-                && m.is_renderable_cube()
-        }) {
-            return;
-        }
-        for _ in 0..drop.count {
-            let random = std::array::from_fn(|_| self.drop_visual_rng.next_double());
-            let item = beta_core::item_entities::spawn_block_drop(
-                stack,
-                [hit.x, hit.y, hit.z],
-                &mut self.drop_rng,
-                random,
-            );
-            self.dropped_items.spawn(item);
-        }
+        let mappings = &self.mappings;
+        drop_runtime::spawn(
+            &mut self.dropped_items,
+            [hit.x, hit.y, hit.z],
+            (hit.id, hit.metadata),
+            self.inventory.selected_stack().map(|stack| stack.id()),
+            &mut self.drop_rng,
+            &mut self.drop_visual_rng,
+            |id, metadata| {
+                mappings.iter().any(|m| {
+                    u16::from(m.key.id) == id
+                        && m.key.metadata == metadata
+                        && m.is_renderable_cube()
+                })
+            },
+        );
     }
 
     fn tick_dropped_items(&mut self) {
