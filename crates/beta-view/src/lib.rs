@@ -13,7 +13,7 @@
 use std::{collections::BTreeMap, error::Error, fmt};
 
 use beta_core::{
-    chunk::{ChunkData, ChunkError},
+    chunk::{BlockData, ChunkData, ChunkError},
     geometry::Aabb,
     motion::{MAX_WATER_MOTION_CELLS, WaterMotionCell, WaterMotionError, WaterMotionPos},
 };
@@ -702,6 +702,23 @@ impl Scene {
         Ok(data.get((x & 15) as u8, y as u8, (z & 15) as u8)?)
     }
 
+    // fd.n delegates to the non-recursive light query on five neighbors for
+    // slabs, stairs and farmland.  These can store zero light inside even when
+    // their exposed surface is illuminated by the sky.
+    fn render_light(&self, x: i32, y: i32, z: i32) -> Result<BlockData, ViewError> {
+        let mut sample = self.block(x, y, z)?;
+        if matches!(sample.id, 44 | 53 | 60 | 67) {
+            sample.block_light = 0;
+            sample.sky_light = 0;
+            for (dx, dy, dz) in [(0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)] {
+                let neighbor = self.block(x + dx, y + dy, z + dz)?;
+                sample.block_light = sample.block_light.max(neighbor.block_light);
+                sample.sky_light = sample.sky_light.max(neighbor.sky_light);
+            }
+        }
+        Ok(sample)
+    }
+
     fn mapping_for(&self, id: u8, metadata: u8, above_id: u8) -> Option<&BlockMapping> {
         self.mappings
             .get(&BlockStateKey {
@@ -1042,6 +1059,7 @@ impl Scene {
                                 continue;
                             }
                             if block.id == 60 {
+                                let lit_block = self.render_light(wx, i32::from(y), wz)?;
                                 let source_minimum = emission_minimum
                                     .as_deref_mut()
                                     .map_or(0, |minimum| minimum(block.id));
@@ -1064,7 +1082,7 @@ impl Scene {
                                     farmland::append_face(
                                         &mut mesh,
                                         [wx, i32::from(y), wz],
-                                        block,
+                                        lit_block,
                                         neighbor,
                                         face,
                                         source_minimum,
@@ -1209,6 +1227,11 @@ impl Scene {
                             for face in 0..6_u8 {
                                 let (dx, dy, dz) = face_delta(face)?;
                                 let neighbor = self.block(wx + dx, i32::from(y) + dy, wz + dz)?;
+                                let lit_neighbor = if matches!(neighbor.id, 44 | 53 | 60 | 67) {
+                                    self.render_light(wx + dx, i32::from(y) + dy, wz + dz)?
+                                } else {
+                                    neighbor
+                                };
                                 let neighbor_above =
                                     self.block(wx + dx, i32::from(y) + dy + 1, wz + dz)?.id;
                                 if !(self.fancy_leaves && neighbor.id == 18)
@@ -1249,8 +1272,8 @@ impl Scene {
                                     [wx, i32::from(y), wz],
                                     face,
                                     tile,
-                                    neighbor.block_light,
-                                    neighbor.sky_light,
+                                    lit_neighbor.block_light,
+                                    lit_neighbor.sky_light,
                                     face_tint,
                                     source_minimum,
                                     false,
@@ -1269,8 +1292,8 @@ impl Scene {
                                         [wx, i32::from(y), wz],
                                         face,
                                         38,
-                                        neighbor.block_light,
-                                        neighbor.sky_light,
+                                        lit_neighbor.block_light,
+                                        lit_neighbor.sky_light,
                                         block_tint.unwrap_or([1.0; 3]),
                                         source_minimum,
                                         true,
@@ -1658,6 +1681,99 @@ fn partial_block_collision(id: u8, x: i32, y: i32, z: i32) -> Aabb {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn partial_block_light_matches_native_world_query() {
+        for row in include_str!("../../../tests/fixtures/special_light/native.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+        {
+            let values: Vec<u8> = row.split('\t').map(|s| s.parse().unwrap()).collect();
+            let mut data = ChunkData::new();
+            data.set(
+                8,
+                64,
+                8,
+                BlockData {
+                    id: values[0],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            data.set(
+                8,
+                65,
+                8,
+                BlockData {
+                    sky_light: 15,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            data.set(
+                9,
+                64,
+                8,
+                BlockData {
+                    block_light: 10,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let scene = Scene::new(
+                SceneBounds::new(0, 0, 1, 1).unwrap(),
+                vec![SceneChunk { x: 0, z: 0, data }],
+                vec![],
+            )
+            .unwrap();
+            let light = scene.render_light(8, 64, 8).unwrap();
+            assert_eq!(
+                light
+                    .block_light
+                    .max(light.sky_light.saturating_sub(values[1])),
+                values[2],
+                "{row}"
+            );
+        }
+    }
+
+    #[test]
+    fn farmland_top_uses_above_light_when_its_own_light_is_zero() {
+        let mut data = ChunkData::new();
+        data.set(
+            8,
+            64,
+            8,
+            BlockData {
+                id: 60,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        data.set(
+            8,
+            65,
+            8,
+            BlockData {
+                sky_light: 15,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let scene = Scene::new(
+            SceneBounds::new(0, 0, 1, 1).unwrap(),
+            vec![SceneChunk { x: 0, z: 0, data }],
+            vec![],
+        )
+        .unwrap();
+        let mesh = scene.mesh(MeshLimits::default()).unwrap();
+        let top: Vec<_> = mesh
+            .vertices
+            .iter()
+            .filter(|v| v.position[1] == 64.9375)
+            .collect();
+        assert!(top.iter().any(|v| v.sky_light == 15));
+    }
 
     fn mapping(id: u8) -> BlockMapping {
         BlockMapping {

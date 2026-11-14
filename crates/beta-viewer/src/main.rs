@@ -23,6 +23,7 @@ mod inventory_screen;
 mod menu;
 mod mining_overlay;
 mod mining_runtime;
+mod placement_runtime;
 mod saved_player;
 mod seed_runtime;
 
@@ -2094,6 +2095,14 @@ impl App {
         } else {
             None
         };
+        let placement = if !breaking && !door && hoe.is_none() && planting.is_none() {
+            Some(
+                placement_runtime::selected_block(&self.inventory)
+                    .ok_or("selected item is not a supported placeable block")?,
+            )
+        } else {
+            None
+        };
         let edit = if breaking && matches!(hit.id, 64 | 71) {
             let clicked_pos = (hit.x, hit.y, hit.z);
             let other_y = if hit.metadata & 8 != 0 {
@@ -2179,9 +2188,11 @@ impl App {
                 .apply_block_states(&[((hit.x, hit.y, hit.z), target)])?
                 .ok_or("hoe target was not changed")?
         } else if hit.id == 31 && hit.metadata == 0 {
-            next_block_scene.place_from_tallgrass_hit(hit, 1, 0)?
+            let (id, metadata) = placement.ok_or("missing selected block")?;
+            next_block_scene.place_from_tallgrass_hit(hit, id, metadata)?
         } else {
-            next_block_scene.place_block(hit, 1, 0, &supported)?
+            let (id, metadata) = placement.ok_or("missing selected block")?;
+            next_block_scene.place_block(hit, id, metadata, &supported)?
         };
         let (x, y, z) = edit.changed;
         let before_changed = self.block_scene.block(x, y, z)?;
@@ -2323,6 +2334,9 @@ impl App {
         if let Some(replacement) = planting {
             self.inventory
                 .set_slot(usize::from(self.inventory.selected_hotbar()), replacement)?;
+        }
+        if placement.is_some() {
+            placement_runtime::consume_selected(&mut self.inventory);
         }
         if breaking {
             self.spawn_supported_drop(hit);
@@ -3575,7 +3589,7 @@ impl App {
                 g.config.width,
                 g.config.height,
                 hud::gui_scale(g.config.width, g.config.height),
-                inventory_open,
+                !inventory_open,
             );
             if !counts.shadow.is_empty() {
                 g.queue.write_buffer(

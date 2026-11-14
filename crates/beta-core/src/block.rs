@@ -1008,7 +1008,9 @@ impl BlockScene {
         if id == 0 {
             return Err(BlockError::InvalidBlockId);
         }
-        if metadata != 0 || !supported.is_full_cube(id, metadata) {
+        if !(metadata == 0 || id == 17 && metadata <= 2 || id == 35)
+            || !supported.is_full_cube(id, metadata)
+        {
             return Err(BlockError::UnsupportedPlacement { id, metadata });
         }
         let current = self
@@ -1856,6 +1858,30 @@ mod tests {
             ray(Vec3::new(0.5, 10.5, 0.5), Vec3::new(1.0, 1.0, 0.0), &world),
             RayResult::Miss | RayResult::Hit(_)
         ));
+    }
+
+    #[test]
+    fn places_supported_inventory_block_variants() {
+        for (id, metadata) in [(1, 0), (3, 0), (4, 0), (17, 2), (35, 14)] {
+            let data = chunk_with(&[(1, 10, 1, 1, 0)]);
+            let mut world = scene(
+                BlockSceneBounds::new(0, 0, 1, 1).unwrap(),
+                vec![BlockSceneChunk { x: 0, z: 0, data }],
+            );
+            let hit = BlockHit {
+                x: 1,
+                y: 10,
+                z: 1,
+                face: 1,
+                position: Vec3::new(1.5, 11.0, 1.5),
+                kind: BlockHitKind::FullCube,
+                id: 1,
+                metadata: 0,
+            };
+            world.place_block(hit, id, metadata, &|_, _| true).unwrap();
+            let placed = world.block(1, 11, 1).unwrap().unwrap();
+            assert_eq!((placed.id, placed.metadata), (id, metadata));
+        }
     }
 
     #[test]

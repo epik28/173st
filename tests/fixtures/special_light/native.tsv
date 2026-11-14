@@ -1,0 +1,19 @@
+# id sky_subtraction native_combined_light; center=0; above sky=15; east block=10
+0	0	0
+0	5	0
+0	15	0
+2	0	0
+2	5	0
+2	15	0
+44	0	15
+44	5	10
+44	15	10
+53	0	15
+53	5	10
+53	15	10
+60	0	15
+60	5	10
+60	15	10
+67	0	15
+67	5	10
+67	15	10
