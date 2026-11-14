@@ -56,6 +56,8 @@ python3 tools/prepare_assets.py
 cargo run --locked --offline -p beta-viewer
 ```
 
+For manual testing, launch with `BETA_DEBUG_INVENTORY=1 cargo run --locked --offline -p beta-viewer` to use a temporary inventory containing supported blocks, tools, seeds and food. Press E to access the extra slots. This does not modify the save; omit the variable to load the saved inventory normally.
+
 The optional `[renderer]` setting `backend = "auto"`, `"vulkan"`, or
 `"opengl"` in `config/local.toml` selects the graphics backend for both menu
 and game. Auto is the default; explicitly selected backends require a compatible

@@ -6,6 +6,7 @@
 mod armor_runtime;
 mod backend;
 mod block_wear_runtime;
+mod debug_inventory;
 mod door_runtime;
 #[allow(dead_code)]
 mod dropped_item_mesh;
@@ -231,7 +232,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         water_runtime: WaterRuntime::default(),
         safe_spawn,
         controls: Controls::default(),
-        inventory: saved_inventory.inventory,
+        inventory: debug_inventory::choose(
+            saved_inventory.inventory,
+            std::env::var_os("BETA_DEBUG_INVENTORY").is_some_and(|value| value == "1"),
+        ),
         saved_health,
         fall_health,
         difficulty,
