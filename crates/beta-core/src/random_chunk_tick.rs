@@ -49,17 +49,28 @@ mod tests {
 
     #[test]
     fn native_world_loop_positions_and_final_state() {
+        check_fixture(
+            include_str!("../../../tests/fixtures/random_chunk_tick/native.tsv"),
+            false,
+        );
+        check_fixture(
+            include_str!("../../../tests/fixtures/random_chunk_tick/cave.tsv"),
+            true,
+        );
+    }
+
+    fn check_fixture(fixture: &str, cave_active: bool) {
         let mut generator = RandomChunkTicks::new(0);
         let mut case = None;
         let mut count = 0;
-        for row in include_str!("../../../tests/fixtures/random_chunk_tick/native.tsv")
-            .lines()
-            .skip(1)
-        {
+        for row in fixture.lines().skip(1) {
             let fields: Vec<i32> = row.split('\t').map(|s| s.parse().unwrap()).collect();
             let key = (fields[0], fields[1], fields[2]);
             if case != Some(key) {
                 generator = RandomChunkTicks::new(key.0);
+                if cave_active {
+                    generator.next_position(key.1, key.2);
+                }
                 case = Some(key);
                 assert_eq!(fields[3], 0);
             }
