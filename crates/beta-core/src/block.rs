@@ -951,7 +951,10 @@ impl BlockScene {
     ) -> Result<BlockEdit, BlockError> {
         if !matches!(
             hit.kind,
-            BlockHitKind::FullCube | BlockHitKind::Stairs | BlockHitKind::Cactus
+            BlockHitKind::FullCube
+                | BlockHitKind::Stairs
+                | BlockHitKind::Cactus
+                | BlockHitKind::TallGrass
         ) {
             return Err(BlockError::HitNotEditable);
         }
@@ -965,7 +968,8 @@ impl BlockScene {
             || hit.kind == BlockHitKind::Stairs
                 && matches!(current.id, 53 | 67)
                 && current.metadata < 4
-            || hit.kind == BlockHitKind::Cactus && current.id == 81)
+            || hit.kind == BlockHitKind::Cactus && current.id == 81
+            || hit.kind == BlockHitKind::TallGrass && current.id == 31 && current.metadata <= 2)
         {
             return Err(BlockError::HitNotEditable);
         }
@@ -2012,6 +2016,37 @@ mod tests {
         assert_eq!(world.revision(), 1);
         assert_eq!(world.block(1, 10, 1).unwrap(), Some(first));
         assert_eq!(world.block(2, 10, 1).unwrap(), Some(second));
+    }
+
+    #[test]
+    fn tallgrass_break_removes_supported_variants_and_rejects_stale_hits() {
+        for metadata in 0..=2 {
+            let mut world = scene(
+                BlockSceneBounds::new(0, 0, 1, 1).unwrap(),
+                vec![BlockSceneChunk {
+                    x: 0,
+                    z: 0,
+                    data: chunk_with(&[(1, 10, 1, 31, metadata)]),
+                }],
+            );
+            let hit = BlockHit {
+                x: 1,
+                y: 10,
+                z: 1,
+                face: 1,
+                position: Vec3::new(1.5, 10.8, 1.5),
+                kind: BlockHitKind::TallGrass,
+                id: 31,
+                metadata,
+            };
+            let supported = |_: u8, _: u8| false;
+            world.break_block(hit, &supported).unwrap();
+            assert_eq!(world.block(1, 10, 1).unwrap().unwrap().id, 0);
+            assert!(matches!(
+                world.break_block(hit, &supported),
+                Err(BlockError::StaleHit)
+            ));
+        }
     }
 
     #[test]
