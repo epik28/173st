@@ -298,13 +298,13 @@ impl Scene {
         Ok(())
     }
 
-    /// Builds a separate, bounded liquid mesh for water and lava blocks in the scene.
+    /// Builds a separate, bounded transparent mesh for water blocks in the scene.
     /// The ordinary cube mesh remains unchanged and continues to own the opaque pass.
     pub fn fluid_mesh(&self, limits: MeshLimits) -> Result<fluid::Mesh, ViewError> {
         self.fluid_mesh_selected(limits, None)
     }
 
-    /// Builds liquid geometry only for selected chunks while sampling neighbors
+    /// Builds water geometry only for selected chunks while sampling neighbors
     /// from the complete scene.
     pub fn fluid_mesh_chunks(
         &self,
@@ -347,32 +347,12 @@ impl Scene {
                     for local_z in 0..16_u8 {
                         for y in 0..128_u8 {
                             let block = chunk.get(local_x, y, local_z)?;
-                            if !matches!(block.id, 8..=11) {
+                            if !matches!(block.id, 8 | 9) {
                                 continue;
                             }
                             let x = x0 + i32::from(chunk_x) * 16 + i32::from(local_x);
                             let z = z0 + i32::from(chunk_z) * 16 + i32::from(local_z);
-                            let cell = |dx: i32, dy: i32, dz: i32| -> Result<Option<fluid::FluidCell>, ViewError> {
-                                let b = self.block(x + dx, i32::from(y) + dy, z + dz)?;
-                                Ok((b.id != 0).then_some(fluid::FluidCell { id: b.id, metadata: b.metadata }))
-                            };
-                            let neighborhood = fluid::FluidNeighborhood {
-                                center: fluid::FluidCell {
-                                    id: block.id,
-                                    metadata: block.metadata,
-                                },
-                                below: cell(0, -1, 0)?,
-                                above: cell(0, 1, 0)?,
-                                east: cell(1, 0, 0)?,
-                                west: cell(-1, 0, 0)?,
-                                north: cell(0, 0, -1)?,
-                                south: cell(0, 0, 1)?,
-                                north_east: cell(1, 0, -1)?,
-                                north_west: cell(-1, 0, -1)?,
-                                south_east: cell(1, 0, 1)?,
-                                south_west: cell(-1, 0, 1)?,
-                            };
-                            let water = fluid::mesh(x, i32::from(y), z, neighborhood)?;
+                            let water = self.liquid_at(x, i32::from(y), z, block)?;
                             if mesh.vertices.len().saturating_add(water.vertices.len())
                                 > vertex_limit
                             {
@@ -388,6 +368,43 @@ impl Scene {
             }
         }
         Ok(mesh)
+    }
+
+    fn liquid_at(
+        &self,
+        x: i32,
+        y: i32,
+        z: i32,
+        block: beta_core::chunk::BlockData,
+    ) -> Result<fluid::Mesh, ViewError> {
+        let cell = |dx: i32, dy: i32, dz: i32| -> Result<Option<fluid::FluidCell>, ViewError> {
+            let b = self.block(x + dx, y + dy, z + dz)?;
+            Ok((b.id != 0).then_some(fluid::FluidCell {
+                id: b.id,
+                metadata: b.metadata,
+            }))
+        };
+        fluid::mesh(
+            x,
+            y,
+            z,
+            fluid::FluidNeighborhood {
+                center: fluid::FluidCell {
+                    id: block.id,
+                    metadata: block.metadata,
+                },
+                below: cell(0, -1, 0)?,
+                above: cell(0, 1, 0)?,
+                east: cell(1, 0, 0)?,
+                west: cell(-1, 0, 0)?,
+                north: cell(0, 0, -1)?,
+                south: cell(0, 0, 1)?,
+                north_east: cell(1, 0, -1)?,
+                north_west: cell(-1, 0, -1)?,
+                south_east: cell(1, 0, 1)?,
+                south_west: cell(-1, 0, 1)?,
+            },
+        )
     }
 
     /// Enables native fancy leaf cube rendering and full-cube leaf collision.
@@ -782,11 +799,39 @@ impl Scene {
                             if block.id == 0 {
                                 continue;
                             }
-                            if matches!(block.id, 8..=11) {
+                            if matches!(block.id, 8 | 9) {
                                 continue;
                             }
                             let wx = x0 + i32::from(chunk_x) * 16 + i32::from(local_x);
                             let wz = z0 + i32::from(chunk_z) * 16 + i32::from(local_z);
+                            if matches!(block.id, 10 | 11) {
+                                let lava = self.liquid_at(wx, i32::from(y), wz, block)?;
+                                let count = lava.vertices.len();
+                                if mesh.vertices.len().saturating_add(count) > vertex_limit
+                                    || mesh.indices.len().saturating_add(count) > index_limit
+                                {
+                                    return Err(ViewError::MeshLimitExceeded {
+                                        vertices: mesh.vertices.len() + count,
+                                        indices: mesh.indices.len() + count,
+                                    });
+                                }
+                                for v in lava.vertices {
+                                    let shade = f32::from((v.color & 0xff) as u8) / 255.0;
+                                    mesh.vertices.push(Vertex {
+                                        position: v.position,
+                                        uv: v.uv,
+                                        block_light: 15,
+                                        sky_light: 0,
+                                        minimum_light: 15,
+                                        shade,
+                                        tint: [1.0; 3],
+                                        tint_after_light: false,
+                                    });
+                                    mesh.indices.push((mesh.vertices.len() - 1) as u32);
+                                }
+                                mesh.visible_faces += count / 6;
+                                continue;
+                            }
                             if block.id == 65 {
                                 let source_minimum = emission_minimum
                                     .as_deref_mut()
@@ -2290,18 +2335,20 @@ mod tests {
     }
 
     #[test]
-    fn scene_emits_lava_in_liquid_pass() {
-        let scene = blocks_scene(&[(0, 64, 0, 10, 0), (1, 64, 0, 11, 0)], vec![]);
-        let mesh = scene.fluid_mesh(MeshLimits::default()).unwrap();
-        assert!(!mesh.vertices.is_empty());
-        assert!(mesh.vertices.iter().all(|v| v.uv[1] >= 0.875));
-        assert_eq!(
-            scene
-                .mesh(MeshLimits::default())
-                .unwrap()
-                .unsupported_blocks,
-            0
+    fn scene_sends_lava_to_depth_writing_opaque_pass_and_water_to_translucent() {
+        let scene = blocks_scene(&[(0, 64, 0, 10, 0), (2, 64, 0, 9, 0)], vec![]);
+        let solid = scene.mesh(MeshLimits::default()).unwrap();
+        let water = scene.fluid_mesh(MeshLimits::default()).unwrap();
+        assert!(!solid.vertices.is_empty());
+        assert!(
+            solid
+                .vertices
+                .iter()
+                .all(|v| v.uv[1] >= 0.875 && v.minimum_light == 15)
         );
+        assert!(!water.vertices.is_empty());
+        assert!(water.vertices.iter().all(|v| v.uv[1] < 0.875));
+        assert_eq!(solid.unsupported_blocks, 0);
     }
 
     #[test]
