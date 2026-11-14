@@ -11,6 +11,7 @@ pub mod block;
 pub mod block_drop;
 pub mod block_wear;
 pub mod chunk;
+pub mod column_growth;
 pub mod crop_growth;
 pub mod drowning;
 pub mod fall_damage;
