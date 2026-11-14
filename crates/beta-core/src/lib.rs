@@ -26,6 +26,7 @@ pub mod mining;
 pub mod motion;
 pub mod nbt;
 pub mod peaceful_regen;
+pub mod random_chunk_tick;
 pub mod region;
 pub mod water;
 pub mod world;
