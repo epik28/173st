@@ -15,6 +15,9 @@ pub struct InventoryLayout {
 
 pub struct InventoryVertices {
     pub panel: Vec<[f32; 4]>,
+    /// Perspective-free projection of the native full-cube item branch.  The
+    /// final three values are directional lighting baked per face.
+    pub terrain_cubes: Vec<[f32; 7]>,
     pub terrain_items: Vec<[f32; 4]>,
     pub items: Vec<[f32; 4]>,
 }
@@ -261,6 +264,7 @@ pub fn item_icon_uv(id: u16, damage: u16) -> Result<Rect, &'static str> {
     let tile = match id {
         1 => 1,
         3 => 2,
+        4 => 16,
         // Current block icons are flat; use the verified side texture until
         // the native three-dimensional item rendering path is available.
         17 | 35 => stack.variant_block_face_tiles().unwrap()[2] as u8,
@@ -282,11 +286,73 @@ pub fn item_icon_uv(id: u16, damage: u16) -> Result<Rect, &'static str> {
 
 pub fn item_atlas(id: u16) -> Result<ItemAtlas, &'static str> {
     match id {
-        1 | 3 | 17 | 35 => Ok(ItemAtlas::Terrain),
+        1 | 3 | 4 | 17 | 35 => Ok(ItemAtlas::Terrain),
         345 | 347 => Err("contextual inventory icon"),
         256..=359 => Ok(ItemAtlas::Items),
         _ => Err("unsupported inventory item ID"),
     }
+}
+
+/// The native GUI item renderer takes the full-cube branch for the supported
+/// block IDs.  Its model vertices and rotations are captured by
+/// `inventory_cube`; this produces its ordered screen-space triangles.  We
+/// retain a separate stream because normal HUD sprites have no per-face light.
+///
+/// This is deliberately only used for full cube items. Tools, food and other
+/// sprite items stay on their native items-atlas path.
+fn cube_vertices(
+    stack: ItemStack,
+    slot: Rect,
+    scale: u32,
+    viewport: (u32, u32),
+) -> Option<Vec<[f32; 7]>> {
+    let tiles = match stack.id() {
+        1 => [1; 6],
+        3 => [2; 6],
+        4 => [16; 6],
+        17 | 35 => stack.variant_block_face_tiles()?,
+        _ => return None,
+    };
+    let s = f64::from(scale.max(1));
+    let origin = [f64::from(slot.x) / s, f64::from(slot.y) / s];
+    let mut faces: Vec<_> = crate::inventory_cube::gui_quads(tiles, origin)?
+        .into_iter()
+        .enumerate()
+        .collect();
+    // The legacy pass had a depth buffer. The HUD pass intentionally does not,
+    // so submit the far faces first.  `transform_position`'s Z is sufficient
+    // for a convex cube under the recorded fixed transform.
+    faces.sort_by(|(_, a), (_, b)| {
+        let az = a.iter().map(|v| v.position[2]).sum::<f64>();
+        let bz = b.iter().map(|v| v.position[2]).sum::<f64>();
+        bz.total_cmp(&az)
+    });
+    let shade = |face: usize| match face {
+        1 => [1.0, 1.0, 1.0], // upper face
+        3 | 5 => [0.8, 0.8, 0.8],
+        _ => [0.6, 0.6, 0.6],
+    };
+    let width = viewport.0 as f32;
+    let height = viewport.1 as f32;
+    let mut result = Vec::with_capacity(36);
+    for (face, quad) in faces {
+        let color = shade(face);
+        for corner in [0, 1, 2, 0, 2, 3] {
+            let v = quad[corner];
+            let x = (v.position[0] * s) as f32;
+            let y = (v.position[1] * s) as f32;
+            result.push([
+                x / width * 2.0 - 1.0,
+                1.0 - y / height * 2.0,
+                v.uv[0] as f32,
+                v.uv[1] as f32,
+                color[0],
+                color[1],
+                color[2],
+            ]);
+        }
+    }
+    Some(result)
 }
 
 /// Build the background quad and icon quads for the current inventory. Empty
@@ -308,6 +374,7 @@ pub fn native_vertices(
         },
         (width, height),
     );
+    let mut terrain_cubes = Vec::with_capacity(MAIN_SLOT_COUNT * 36);
     let mut terrain_items = Vec::with_capacity(MAIN_SLOT_COUNT * 6);
     let mut items = Vec::with_capacity(MAIN_SLOT_COUNT * 6);
     for slot in 0..MAIN_SLOT_COUNT {
@@ -315,15 +382,24 @@ pub fn native_vertices(
             .stack_at(slot)
             .map_err(|_| "invalid inventory slot")?
         {
-            let Ok(uv) = item_icon_uv(stack.id(), stack.damage()) else {
-                continue;
-            };
             match item_atlas(stack.id()) {
                 Ok(ItemAtlas::Terrain) => {
-                    terrain_items.extend(quad_vertices(layout.slots[slot], uv, (width, height)))
+                    if let Some(cube) =
+                        cube_vertices(stack, layout.slots[slot], scale, (width, height))
+                    {
+                        terrain_cubes.extend(cube);
+                    } else if let Ok(uv) = item_icon_uv(stack.id(), stack.damage()) {
+                        terrain_items.extend(quad_vertices(
+                            layout.slots[slot],
+                            uv,
+                            (width, height),
+                        ));
+                    }
                 }
                 Ok(ItemAtlas::Items) => {
-                    items.extend(quad_vertices(layout.slots[slot], uv, (width, height)))
+                    if let Ok(uv) = item_icon_uv(stack.id(), stack.damage()) {
+                        items.extend(quad_vertices(layout.slots[slot], uv, (width, height)));
+                    }
                 }
                 Err(_) => continue,
             }
@@ -331,6 +407,7 @@ pub fn native_vertices(
     }
     Ok(InventoryVertices {
         panel: panel.to_vec(),
+        terrain_cubes,
         terrain_items,
         items,
     })
@@ -351,9 +428,6 @@ pub fn hotbar_vertices(
         let Ok(Some(stack)) = inventory.stack_at(slot) else {
             continue;
         };
-        let Ok(uv) = item_icon_uv(stack.id(), stack.damage()) else {
-            continue;
-        };
         let rect = Rect {
             x: layout.hotbar.x + (3 + slot * 20) as f32 * layout.scale as f32,
             y: layout.hotbar.y + 3.0 * layout.scale as f32,
@@ -361,12 +435,50 @@ pub fn hotbar_vertices(
             height: 16.0 * layout.scale as f32,
         };
         match item_atlas(stack.id()) {
-            Ok(ItemAtlas::Terrain) => terrain.extend(quad_vertices(rect, uv, (width, height))),
-            Ok(ItemAtlas::Items) => items.extend(quad_vertices(rect, uv, (width, height))),
+            Ok(ItemAtlas::Terrain)
+                if cube_vertices(stack, rect, scale, (width, height)).is_some() => {}
+            Ok(ItemAtlas::Terrain) => {
+                if let Ok(uv) = item_icon_uv(stack.id(), stack.damage()) {
+                    terrain.extend(quad_vertices(rect, uv, (width, height)));
+                }
+            }
+            Ok(ItemAtlas::Items) => {
+                if let Ok(uv) = item_icon_uv(stack.id(), stack.damage()) {
+                    items.extend(quad_vertices(rect, uv, (width, height)));
+                }
+            }
             Err(_) => {}
         }
     }
     (terrain, items)
+}
+
+/// Full-cube hotbar icons, kept separate from flat terrain sprites so that the
+/// caller can bind the per-face-lighting pipeline just for these vertices.
+pub fn hotbar_cube_vertices(
+    inventory: &Inventory,
+    width: u32,
+    height: u32,
+    scale: u32,
+) -> Vec<[f32; 7]> {
+    let layout = super::hud::layout_with_selection(width, height, scale, 0);
+    let s = scale.max(1) as f32;
+    let mut cubes = Vec::with_capacity(9 * 36);
+    for slot in 0..9 {
+        let Ok(Some(stack)) = inventory.stack_at(slot) else {
+            continue;
+        };
+        let rect = Rect {
+            x: layout.hotbar.x + (3 + slot * 20) as f32 * s,
+            y: layout.hotbar.y + 3.0 * s,
+            width: 16.0 * s,
+            height: 16.0 * s,
+        };
+        if let Some(cube) = cube_vertices(stack, rect, scale, (width, height)) {
+            cubes.extend(cube);
+        }
+    }
+    cubes
 }
 
 pub fn cursor_vertices(
@@ -408,6 +520,7 @@ pub fn cursor_vertices(
     let mut terrain = Vec::new();
     let mut items = Vec::new();
     match item_atlas(stack.id()) {
+        Ok(ItemAtlas::Terrain) if cube_vertices(stack, rect, scale, (width, height)).is_some() => {}
         Ok(ItemAtlas::Terrain) => terrain.extend(quad),
         Ok(ItemAtlas::Items) => items.extend(quad),
         Err(_) => {}
@@ -421,6 +534,34 @@ pub fn cursor_vertices(
         }
     };
     (terrain, items, counts)
+}
+
+/// Full-cube projection for the item currently carried by the inventory cursor.
+/// The matching count remains in `cursor_vertices`, so dragging a stack keeps
+/// the normal native count overlay and hit-testing semantics.
+pub fn cursor_cube_vertices(
+    cursor: Option<ItemStack>,
+    width: u32,
+    height: u32,
+    scale: u32,
+    mouse: (f32, f32),
+) -> Vec<[f32; 7]> {
+    let Some(stack) = cursor else {
+        return Vec::new();
+    };
+    let s = scale.max(1) as f32;
+    cube_vertices(
+        stack,
+        Rect {
+            x: mouse.0 - 8.0 * s,
+            y: mouse.1 - 8.0 * s,
+            width: 16.0 * s,
+            height: 16.0 * s,
+        },
+        scale,
+        (width, height),
+    )
+    .unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -593,8 +734,9 @@ impl InventoryScreen {
 mod tests {
     use super::{InventoryScreen, Transition};
     use super::{
-        ItemAtlas, MAIN_SLOT_COUNT, Rect, count_vertices, cursor_vertices, hotbar_vertices,
-        item_atlas, item_icon_uv, native_layout, native_vertices,
+        ItemAtlas, MAIN_SLOT_COUNT, Rect, count_vertices, cursor_cube_vertices, cursor_vertices,
+        hotbar_cube_vertices, hotbar_vertices, item_atlas, item_icon_uv, native_layout,
+        native_vertices,
     };
     use beta_core::items::{Inventory, ItemStack};
 
@@ -888,10 +1030,18 @@ mod tests {
             mouse,
             (376.0, 111.0),
         );
+        let cubes =
+            cursor_cube_vertices(Some(ItemStack::new(1, 64, 0).unwrap()), 1280, 720, 3, mouse);
         let screen_x = |v: [f32; 4]| (v[0] + 1.0) * 1280.0 / 2.0;
         let screen_y = |v: [f32; 4]| (1.0 - v[1]) * 720.0 / 2.0;
-        assert!((screen_x(terrain[0]) - (mouse.0 - 24.0)).abs() < 0.01);
-        assert!((screen_y(terrain[0]) - (mouse.1 - 24.0)).abs() < 0.01);
+        assert!(terrain.is_empty());
+        assert_eq!(cubes.len(), 36);
+        let cube_x: Vec<_> = cubes.iter().map(|v| (v[0] + 1.0) * 1280.0 / 2.0).collect();
+        let cube_y: Vec<_> = cubes.iter().map(|v| (1.0 - v[1]) * 720.0 / 2.0).collect();
+        assert!(cube_x.iter().copied().fold(f32::INFINITY, f32::min) >= mouse.0 - 24.1);
+        assert!(cube_x.iter().copied().fold(f32::NEG_INFINITY, f32::max) <= mouse.0 + 24.1);
+        assert!(cube_y.iter().copied().fold(f32::INFINITY, f32::min) >= mouse.1 - 24.1);
+        assert!(cube_y.iter().copied().fold(f32::NEG_INFINITY, f32::max) <= mouse.1 + 24.1);
         assert!((screen_x(counts.foreground[0]) - (mouse.0 - 9.0)).abs() < 0.01);
         assert!((screen_y(counts.foreground[0]) - (mouse.1 + 3.0)).abs() < 0.01);
     }
@@ -922,7 +1072,7 @@ mod tests {
     }
 
     #[test]
-    fn all_four_supported_item_ids_render_their_native_tiles_in_slot_order() {
+    fn block_stacks_use_cube_geometry_while_items_keep_native_sprite_tiles() {
         let mut inventory = Inventory::new();
         for (slot, id, uv) in [
             (0, 1, (16.0, 0.0)),
@@ -944,17 +1094,24 @@ mod tests {
             );
         }
         let vertices = native_vertices(&inventory, 1280, 720, 3).unwrap();
-        assert_eq!(vertices.terrain_items.len(), 2 * 6);
+        assert!(vertices.terrain_items.is_empty());
+        assert_eq!(vertices.terrain_cubes.len(), 2 * 36);
         assert_eq!(vertices.items.len(), 2 * 6);
-        for (batch, expected) in [
-            (&vertices.terrain_items, [(16.0, 0.0), (32.0, 0.0)]),
-            (&vertices.items, [(224.0, 0.0), (32.0, 64.0)]),
-        ] {
+        for (batch, expected) in [(&vertices.items, [(224.0, 0.0), (32.0, 64.0)])] {
             for (quad, expected) in expected.into_iter().enumerate() {
                 assert_eq!(batch[quad * 6][2], expected.0 / 256.0);
                 assert_eq!(batch[quad * 6][3], expected.1 / 256.0);
             }
         }
+        assert!(vertices.terrain_cubes.iter().all(|vertex| {
+            (-1.0..=1.0).contains(&vertex[0])
+                && (-1.0..=1.0).contains(&vertex[1])
+                && (0.0..=1.0).contains(&vertex[2])
+                && (0.0..=1.0).contains(&vertex[3])
+                && (0.6..=1.0).contains(&vertex[4])
+                && (0.6..=1.0).contains(&vertex[5])
+                && (0.6..=1.0).contains(&vertex[6])
+        }));
         assert!(item_icon_uv(1, 1).is_err());
         assert!(native_vertices(&inventory, 1280, 720, 3).is_ok());
     }
@@ -972,12 +1129,12 @@ mod tests {
             .set_slot(8, Some(ItemStack::new(3, 1, 0).unwrap()))
             .unwrap();
         let (terrain, items) = hotbar_vertices(&inventory, 1280, 720, 3);
-        assert_eq!(terrain.len(), 2 * 6);
+        let cubes = hotbar_cube_vertices(&inventory, 1280, 720, 3);
+        assert!(terrain.is_empty());
+        assert_eq!(cubes.len(), 2 * 36);
         assert_eq!(items.len(), 6);
-        assert_eq!(terrain[0][2], 16.0 / 256.0);
-        assert_eq!(terrain[6][2], 32.0 / 256.0);
         assert_eq!(items[0][2], 32.0 / 256.0);
-        assert!(terrain[0][0] < terrain[6][0]);
+        assert!(cubes[0][0] < cubes[36][0]);
     }
 
     #[test]
@@ -1094,11 +1251,20 @@ mod tests {
             (700.0, 500.0),
             (600.0, 400.0),
         );
-        assert_eq!(terrain.len(), 6);
+        let cubes = cursor_cube_vertices(
+            Some(ItemStack::new(1, 2, 0).unwrap()),
+            1280,
+            720,
+            3,
+            (700.0, 500.0),
+        );
+        assert!(terrain.is_empty());
+        assert_eq!(cubes.len(), 36);
         assert!(items.is_empty());
-        assert_eq!(terrain[0][2], 16.0 / 256.0);
-        assert_eq!(terrain[0][0], (676.0 / 1280.0) * 2.0 - 1.0);
-        assert_eq!(terrain[0][1], 1.0 - (476.0 / 720.0) * 2.0);
+        assert!(cubes.iter().all(|vertex| {
+            (16.0 / 256.0..32.0 / 256.0).contains(&vertex[2])
+                && (0.0..16.0 / 256.0).contains(&vertex[3])
+        }));
         assert_eq!(counts.shadow.len(), 6);
         assert_eq!(counts.foreground.len(), 6);
         let (_, items, counts) = cursor_vertices(

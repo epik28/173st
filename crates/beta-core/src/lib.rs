@@ -6,6 +6,7 @@
 pub mod armor_damage;
 pub mod armor_equipment;
 pub mod attack_item;
+pub mod basic_crafting;
 pub mod biome;
 pub mod block;
 pub mod block_drop;

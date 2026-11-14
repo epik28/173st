@@ -14,6 +14,7 @@ mod dropped_item_mesh;
 mod drowning_runtime;
 mod fire_runtime;
 mod food_runtime;
+mod grass_runtime;
 mod hoe_runtime;
 mod hotbar_input;
 mod hud;
@@ -27,6 +28,7 @@ mod placement_runtime;
 mod saved_player;
 mod seed_runtime;
 
+use beta_core::grass_tick::GrassWorld;
 use beta_core::{
     biome::{Climate, ClimateSampler, foliage_color, grass_color},
     block::{
@@ -232,6 +234,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         scene,
         controller: MotionController::new(MotionState::new(start_position)),
         water_runtime: WaterRuntime::default(),
+        grass_runtime: grass_runtime::GrassRuntime::new(metadata.seed),
+        grass_rng: beta_core::java_random::JavaRandom::new(metadata.seed),
         safe_spawn,
         controls: Controls::default(),
         dropped_items: beta_core::item_entities::ItemEntities::default(),
@@ -1318,6 +1322,8 @@ struct App {
     camera: Camera,
     controller: MotionController,
     water_runtime: WaterRuntime,
+    grass_runtime: grass_runtime::GrassRuntime,
+    grass_rng: beta_core::java_random::JavaRandom,
     safe_spawn: [f64; 3],
     controls: Controls,
     inventory: Inventory,
@@ -1352,6 +1358,7 @@ struct Gpu {
     crack_vertex: wgpu::Buffer,
     fluid_pipeline: wgpu::RenderPipeline,
     hud_pipeline: wgpu::RenderPipeline,
+    hud_cube_pipeline: wgpu::RenderPipeline,
     hud_shadow_pipeline: wgpu::RenderPipeline,
     durability_pipeline: wgpu::RenderPipeline,
     chunk_meshes: BTreeMap<(i32, i32), GpuChunkMesh>,
@@ -1368,11 +1375,14 @@ struct Gpu {
     hud_gui_vertex: wgpu::Buffer,
     hud_icons_vertex: wgpu::Buffer,
     inventory_vertex: wgpu::Buffer,
+    inventory_terrain_cubes_vertex: wgpu::Buffer,
     inventory_terrain_icons_vertex: wgpu::Buffer,
     inventory_icons_vertex: wgpu::Buffer,
+    cursor_terrain_cubes_vertex: wgpu::Buffer,
     cursor_terrain_vertex: wgpu::Buffer,
     cursor_items_vertex: wgpu::Buffer,
     hotbar_terrain_vertex: wgpu::Buffer,
+    hotbar_terrain_cubes_vertex: wgpu::Buffer,
     hotbar_items_vertex: wgpu::Buffer,
     durability_vertex: wgpu::Buffer,
     count_shadow_vertex: wgpu::Buffer,
@@ -1629,6 +1639,40 @@ fn sync_edited_blocks(
     Ok(())
 }
 
+/// Read-only adapter for the already-loaded disposable viewer scene. It does
+/// not expose writes, so random callbacks cannot mutate an original save.
+struct GrassScene<'a> {
+    scene: &'a BlockScene,
+    sky_subtraction: u8,
+}
+
+impl beta_core::grass_tick::GrassWorld for GrassScene<'_> {
+    type Error = String;
+
+    fn block(&self, x: i32, y: i32, z: i32) -> Result<u8, Self::Error> {
+        self.scene
+            .block(x, y, z)
+            .map_err(|error| error.to_string())?
+            .map(|block| block.id)
+            .ok_or_else(|| format!("grass tick read unloaded cell ({x},{y},{z})"))
+    }
+
+    fn light(&self, x: i32, y: i32, z: i32) -> Result<u8, Self::Error> {
+        let block = self
+            .scene
+            .block(x, y, z)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| format!("grass tick read unloaded light ({x},{y},{z})"))?;
+        Ok(block
+            .block_light
+            .max(block.sky_light.saturating_sub(self.sky_subtraction)))
+    }
+
+    fn opacity(&self, block: u8) -> u8 {
+        beta_core::light::opacity_level(block)
+    }
+}
+
 #[cfg(test)]
 fn srgb_to_linear(channel: f32) -> f32 {
     if channel <= 0.04045 {
@@ -1657,6 +1701,118 @@ fn depth(device: &wgpu::Device, size: PhysicalSize<u32>) -> wgpu::TextureView {
         .create_view(&Default::default())
 }
 impl App {
+    /// Execute a bounded, explicitly limited grass-only random pass. Native
+    /// active-chunk order and the serialized world RNG are unavailable in a
+    /// copied viewer scene; see `grass_runtime` for why this is not advertised
+    /// as a complete World tick.
+    fn tick_grass(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        let chunks: Vec<_> = self
+            .scene_chunks
+            .iter()
+            .map(|chunk| (chunk.x, chunk.z))
+            .collect();
+        let selected = self.grass_runtime.select(&chunks);
+        let bounds = self.block_scene.bounds();
+        let min_x = bounds.min_chunk_x * 16 + 1;
+        let min_z = bounds.min_chunk_z * 16 + 1;
+        let max_x = (bounds.min_chunk_x + i32::from(bounds.width)) * 16 - 2;
+        let max_z = (bounds.min_chunk_z + i32::from(bounds.depth)) * 16 - 2;
+        // Publish at most one natural transition per client tick. This keeps
+        // the render/edit path bounded. Stop at the first change rather than
+        // evaluating later candidates against a stale scene. This remains a
+        // deliberately incomplete random-tick scheduler (see module docs).
+        // `select` has already advanced coordinate selection for the full
+        // pass; callbacks after this first edit are deliberately skipped, so
+        // their world-RNG draws are not claimed native.
+        let edit = {
+            let world = GrassScene {
+                scene: &self.block_scene,
+                sky_subtraction: self.sky_subtraction,
+            };
+            let mut first = None;
+            for position in selected {
+                // A grass callback can read up to three cells below or one
+                // cell above its source. Keep those reads inside the loaded
+                // 0..128 storage instead of treating an unloaded edge as air.
+                if !(3..=124).contains(&position.1)
+                    || !(min_x..=max_x).contains(&position.0)
+                    || !(min_z..=max_z).contains(&position.2)
+                    || world.block(position.0, position.1, position.2)? != 2
+                {
+                    continue;
+                }
+                if let Some(change) =
+                    beta_core::grass_tick::tick(&world, position, &mut self.grass_rng)?
+                {
+                    first = Some(change);
+                    break;
+                }
+            }
+            first
+        };
+        if let Some(change) = edit {
+            self.publish_natural_block(change.position, change.block)?;
+        }
+        Ok(())
+    }
+
+    fn publish_natural_block(
+        &mut self,
+        position: (i32, i32, i32),
+        id: u8,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let current = self
+            .block_scene
+            .block(position.0, position.1, position.2)?
+            .ok_or("natural tick targeted an unloaded cell")?;
+        if current.id == id {
+            return Ok(());
+        }
+        let mut next_block_scene = self.block_scene.clone();
+        let mut next = current;
+        next.id = id;
+        next.metadata = 0;
+        let edit = next_block_scene
+            .apply_block_states(&[(position, next)])?
+            .ok_or("natural tick did not change its target")?;
+        let mut next_scene_chunks = self.scene_chunks.clone();
+        let changed: Vec<_> = std::iter::once(edit.changed)
+            .chain(edit.additional_changed.iter().copied())
+            .collect();
+        sync_edited_blocks(&next_block_scene, &mut next_scene_chunks, &changed)?;
+        let mut dirty = edit.dirty_chunks;
+        for changed in &changed {
+            let relight = next_block_scene.relight(
+                *changed,
+                beta_core::block::MAX_RELIGHT_CELLS,
+                |block, _metadata| {
+                    (
+                        beta_core::light::opacity_level(block),
+                        beta_core::light::emission_level(block),
+                    )
+                },
+            )?;
+            dirty.extend(relight.dirty_chunks);
+            for &((x, y, z), block_light, sky_light) in &relight.light_updates {
+                let (cx, lx) = split_block_coord(x);
+                let (cz, lz) = split_block_coord(z);
+                let chunk = next_scene_chunks
+                    .iter_mut()
+                    .find(|chunk| chunk.x == cx && chunk.z == cz)
+                    .ok_or("natural relight targeted a chunk outside the loaded scene")?;
+                let mut state = chunk.data.get(lx, y as u8, lz)?;
+                state.block_light = block_light;
+                state.sky_light = sky_light;
+                chunk.data.set(lx, y as u8, lz, state)?;
+            }
+        }
+        dirty.sort_unstable();
+        dirty.dedup();
+        self.rebuild_dirty_chunks(&dirty, next_block_scene, next_scene_chunks)?;
+        self.aimed_hit = None;
+        Ok(())
+    }
+
     fn water_step_cells(&self) -> BTreeMap<WaterPos, WaterCell> {
         let next_time = self.water_runtime.world_time().saturating_add(1);
         let mut positions = std::collections::BTreeSet::new();
@@ -2854,6 +3010,44 @@ impl App {
             multiview_mask: None,
             cache: None,
         });
+        let hud_cube_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("screen-space native inventory cube pipeline"),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_hud_cube"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: 28,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0=>Float32x2,1=>Float32x2,2=>Float32x3],
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_hud_cube"),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &output_srgb_constant,
+                    ..Default::default()
+                },
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
         let hud_shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("screen-space native HUD count shadow pipeline"),
             layout: Some(&pl),
@@ -3017,6 +3211,12 @@ impl App {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let inventory_terrain_cubes_vertex = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("native inventory terrain cube vertices"),
+            size: 36 * 36 * 28,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let inventory_terrain_icons_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native inventory terrain item vertices"),
             size: 36 * 6 * 16,
@@ -3035,6 +3235,12 @@ impl App {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let cursor_terrain_cubes_vertex = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("native inventory cursor terrain cube vertices"),
+            size: 36 * 28,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let cursor_items_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native inventory cursor item vertices"),
             size: 6 * 16,
@@ -3044,6 +3250,12 @@ impl App {
         let hotbar_terrain_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native hotbar terrain item vertices"),
             size: 9 * 6 * 16,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let hotbar_terrain_cubes_vertex = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("native hotbar terrain cube vertices"),
+            size: 9 * 36 * 28,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -3100,6 +3312,7 @@ impl App {
             crack_vertex,
             fluid_pipeline,
             hud_pipeline,
+            hud_cube_pipeline,
             hud_shadow_pipeline,
             durability_pipeline,
             chunk_meshes: gpu_chunk_meshes,
@@ -3116,11 +3329,14 @@ impl App {
             hud_gui_vertex,
             hud_icons_vertex,
             inventory_vertex,
+            inventory_terrain_cubes_vertex,
             inventory_terrain_icons_vertex,
             inventory_icons_vertex,
+            cursor_terrain_cubes_vertex,
             cursor_terrain_vertex,
             cursor_items_vertex,
             hotbar_terrain_vertex,
+            hotbar_terrain_cubes_vertex,
             hotbar_items_vertex,
             durability_vertex,
             count_shadow_vertex,
@@ -3156,6 +3372,9 @@ impl App {
             while self.controller.ticks_due() > 0 {
                 self.entity_ticks = self.entity_ticks.wrapping_add(1);
                 self.tick_dropped_items();
+                if let Err(error) = self.tick_grass() {
+                    eprintln!("beta-viewer grass ticks paused: {error}");
+                }
                 if self.mining_held && self.captured && !self.inventory_screen.is_open() {
                     self.update_aimed_target();
                     if let Some(hit) = self.aimed_hit
@@ -3443,47 +3662,56 @@ impl App {
         g.queue
             .write_buffer(&g.hud_icons_vertex, 0, bytemuck::cast_slice(&hud_icons));
         let inventory_open = self.inventory_screen.is_open();
-        let (inventory_terrain_count, inventory_icon_count) = if inventory_open {
-            match inventory_screen::native_vertices(
-                &self.inventory,
-                g.config.width,
-                g.config.height,
-                hud::gui_scale(g.config.width, g.config.height),
-            ) {
-                Ok(vertices) => {
-                    g.queue.write_buffer(
-                        &g.inventory_vertex,
-                        0,
-                        bytemuck::cast_slice(&vertices.panel),
-                    );
-                    if !vertices.items.is_empty() {
+        let (inventory_cube_count, inventory_terrain_count, inventory_icon_count) =
+            if inventory_open {
+                match inventory_screen::native_vertices(
+                    &self.inventory,
+                    g.config.width,
+                    g.config.height,
+                    hud::gui_scale(g.config.width, g.config.height),
+                ) {
+                    Ok(vertices) => {
                         g.queue.write_buffer(
-                            &g.inventory_icons_vertex,
+                            &g.inventory_vertex,
                             0,
-                            bytemuck::cast_slice(&vertices.items),
+                            bytemuck::cast_slice(&vertices.panel),
                         );
+                        if !vertices.terrain_cubes.is_empty() {
+                            g.queue.write_buffer(
+                                &g.inventory_terrain_cubes_vertex,
+                                0,
+                                bytemuck::cast_slice(&vertices.terrain_cubes),
+                            );
+                        }
+                        if !vertices.items.is_empty() {
+                            g.queue.write_buffer(
+                                &g.inventory_icons_vertex,
+                                0,
+                                bytemuck::cast_slice(&vertices.items),
+                            );
+                        }
+                        if !vertices.terrain_items.is_empty() {
+                            g.queue.write_buffer(
+                                &g.inventory_terrain_icons_vertex,
+                                0,
+                                bytemuck::cast_slice(&vertices.terrain_items),
+                            );
+                        }
+                        (
+                            vertices.terrain_cubes.len() as u32,
+                            vertices.terrain_items.len() as u32,
+                            vertices.items.len() as u32,
+                        )
                     }
-                    if !vertices.terrain_items.is_empty() {
-                        g.queue.write_buffer(
-                            &g.inventory_terrain_icons_vertex,
-                            0,
-                            bytemuck::cast_slice(&vertices.terrain_items),
-                        );
+                    Err(error) => {
+                        eprintln!("beta-viewer inventory render rejected: {error}");
+                        (0, 0, 0)
                     }
-                    (
-                        vertices.terrain_items.len() as u32,
-                        vertices.items.len() as u32,
-                    )
                 }
-                Err(error) => {
-                    eprintln!("beta-viewer inventory render rejected: {error}");
-                    (0, 0)
-                }
-            }
-        } else {
-            (0, 0)
-        };
-        let (hotbar_terrain_count, hotbar_items_count) = if show_hud {
+            } else {
+                (0, 0, 0)
+            };
+        let (hotbar_cube_count, hotbar_terrain_count, hotbar_items_count) = if show_hud {
             let (terrain, items) = inventory_screen::hotbar_vertices(
                 &self.inventory,
                 g.config.width,
@@ -3498,39 +3726,87 @@ impl App {
                 g.queue
                     .write_buffer(&g.hotbar_items_vertex, 0, bytemuck::cast_slice(&items));
             }
-            (terrain.len() as u32, items.len() as u32)
+            let cubes = inventory_screen::hotbar_cube_vertices(
+                &self.inventory,
+                g.config.width,
+                g.config.height,
+                hud::gui_scale(g.config.width, g.config.height),
+            );
+            if !cubes.is_empty() {
+                g.queue.write_buffer(
+                    &g.hotbar_terrain_cubes_vertex,
+                    0,
+                    bytemuck::cast_slice(&cubes),
+                );
+            }
+            (cubes.len() as u32, terrain.len() as u32, items.len() as u32)
         } else {
-            (0, 0)
+            (0, 0, 0)
         };
-        let (cursor_terrain_count, cursor_items_count, cursor_counts) = if inventory_open {
-            if let Some(mouse) = self.cursor_position {
-                let layout = inventory_screen::native_layout(
-                    g.config.width,
-                    g.config.height,
-                    hud::gui_scale(g.config.width, g.config.height),
-                );
-                let (terrain, items, counts) = inventory_screen::cursor_vertices(
-                    self.inventory_screen.cursor_stack(),
-                    g.config.width,
-                    g.config.height,
-                    hud::gui_scale(g.config.width, g.config.height),
-                    mouse,
-                    (layout.panel.x, layout.panel.y),
-                );
-                if !terrain.is_empty() {
-                    g.queue.write_buffer(
-                        &g.cursor_terrain_vertex,
-                        0,
-                        bytemuck::cast_slice(&terrain),
+        let (cursor_cube_count, cursor_terrain_count, cursor_items_count, cursor_counts) =
+            if inventory_open {
+                if let Some(mouse) = self.cursor_position {
+                    let layout = inventory_screen::native_layout(
+                        g.config.width,
+                        g.config.height,
+                        hud::gui_scale(g.config.width, g.config.height),
                     );
+                    let (terrain, items, counts) = inventory_screen::cursor_vertices(
+                        self.inventory_screen.cursor_stack(),
+                        g.config.width,
+                        g.config.height,
+                        hud::gui_scale(g.config.width, g.config.height),
+                        mouse,
+                        (layout.panel.x, layout.panel.y),
+                    );
+                    if !terrain.is_empty() {
+                        g.queue.write_buffer(
+                            &g.cursor_terrain_vertex,
+                            0,
+                            bytemuck::cast_slice(&terrain),
+                        );
+                    }
+                    if !items.is_empty() {
+                        g.queue.write_buffer(
+                            &g.cursor_items_vertex,
+                            0,
+                            bytemuck::cast_slice(&items),
+                        );
+                    }
+                    let cubes = inventory_screen::cursor_cube_vertices(
+                        self.inventory_screen.cursor_stack(),
+                        g.config.width,
+                        g.config.height,
+                        hud::gui_scale(g.config.width, g.config.height),
+                        mouse,
+                    );
+                    if !cubes.is_empty() {
+                        g.queue.write_buffer(
+                            &g.cursor_terrain_cubes_vertex,
+                            0,
+                            bytemuck::cast_slice(&cubes),
+                        );
+                    }
+                    (
+                        cubes.len() as u32,
+                        terrain.len() as u32,
+                        items.len() as u32,
+                        counts,
+                    )
+                } else {
+                    (
+                        0,
+                        0,
+                        0,
+                        inventory_screen::CountVertices {
+                            shadow: Vec::new(),
+                            foreground: Vec::new(),
+                        },
+                    )
                 }
-                if !items.is_empty() {
-                    g.queue
-                        .write_buffer(&g.cursor_items_vertex, 0, bytemuck::cast_slice(&items));
-                }
-                (terrain.len() as u32, items.len() as u32, counts)
             } else {
                 (
+                    0,
                     0,
                     0,
                     inventory_screen::CountVertices {
@@ -3538,17 +3814,7 @@ impl App {
                         foreground: Vec::new(),
                     },
                 )
-            }
-        } else {
-            (
-                0,
-                0,
-                inventory_screen::CountVertices {
-                    shadow: Vec::new(),
-                    foreground: Vec::new(),
-                },
-            )
-        };
+            };
         let mut durability = if inventory_open || show_hud {
             inventory_screen::durability_vertices(
                 &self.inventory,
@@ -3686,6 +3952,13 @@ impl App {
                         p.set_bind_group(0, &g.inventory_bind, &[]);
                         p.set_vertex_buffer(0, g.inventory_vertex.slice(..));
                         p.draw(0..6, 0..1);
+                        if inventory_cube_count > 0 {
+                            p.set_pipeline(&g.hud_cube_pipeline);
+                            p.set_bind_group(0, &g.bind, &[]);
+                            p.set_vertex_buffer(0, g.inventory_terrain_cubes_vertex.slice(..));
+                            p.draw(0..inventory_cube_count, 0..1);
+                            p.set_pipeline(&g.hud_pipeline);
+                        }
                         if inventory_terrain_count > 0 {
                             p.set_bind_group(0, &g.bind, &[]);
                             p.set_vertex_buffer(0, g.inventory_terrain_icons_vertex.slice(..));
@@ -3700,6 +3973,13 @@ impl App {
                             p.set_pipeline(&g.durability_pipeline);
                             p.set_vertex_buffer(0, g.durability_vertex.slice(..));
                             p.draw(0..inventory_durability_count, 0..1);
+                            p.set_pipeline(&g.hud_pipeline);
+                        }
+                        if cursor_cube_count > 0 {
+                            p.set_pipeline(&g.hud_cube_pipeline);
+                            p.set_bind_group(0, &g.bind, &[]);
+                            p.set_vertex_buffer(0, g.cursor_terrain_cubes_vertex.slice(..));
+                            p.draw(0..cursor_cube_count, 0..1);
                             p.set_pipeline(&g.hud_pipeline);
                         }
                         if cursor_terrain_count > 0 {
@@ -3734,6 +4014,13 @@ impl App {
                         p.set_bind_group(0, &g.icons_bind, &[]);
                         p.set_vertex_buffer(0, g.hud_icons_vertex.slice(..));
                         p.draw(0..hud_icon_count, 0..1);
+                        if hotbar_cube_count > 0 {
+                            p.set_pipeline(&g.hud_cube_pipeline);
+                            p.set_bind_group(0, &g.bind, &[]);
+                            p.set_vertex_buffer(0, g.hotbar_terrain_cubes_vertex.slice(..));
+                            p.draw(0..hotbar_cube_count, 0..1);
+                            p.set_pipeline(&g.hud_pipeline);
+                        }
                         if hotbar_terrain_count > 0 {
                             p.set_bind_group(0, &g.bind, &[]);
                             p.set_vertex_buffer(0, g.hotbar_terrain_vertex.slice(..));
