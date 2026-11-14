@@ -7,6 +7,47 @@
 
 pub const SELECTIONS_PER_CHUNK: usize = 80;
 
+/// Resumable per-chunk selection cursor. Callers must perform all native
+/// cave/weather steps first and supply chunks in the native active-set order.
+/// The visitor reads the current block and performs its full callback before
+/// the next selection. `world_random` is shared across every visitor call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChunkTickCursor {
+    chunk_x: i32,
+    chunk_z: i32,
+    remaining: usize,
+}
+
+impl ChunkTickCursor {
+    pub const fn new(chunk_x: i32, chunk_z: i32) -> Self {
+        Self {
+            chunk_x,
+            chunk_z,
+            remaining: SELECTIONS_PER_CHUNK,
+        }
+    }
+
+    pub const fn remaining(&self) -> usize {
+        self.remaining
+    }
+
+    /// On error the selected position has been consumed. The visitor owns the
+    /// atomicity of any mutation and random draws it performed before failing.
+    pub fn run<R, E>(
+        &mut self,
+        generator: &mut RandomChunkTicks,
+        world_random: &mut R,
+        mut visit: impl FnMut(i32, i32, i32, &mut R) -> Result<(), E>,
+    ) -> Result<(), E> {
+        while self.remaining != 0 {
+            let (x, y, z) = generator.next_position(self.chunk_x, self.chunk_z);
+            self.remaining -= 1;
+            visit(x, y, z, world_random)?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RandomChunkTicks {
     state: i32,
@@ -96,5 +137,67 @@ mod tests {
         let expected: Vec<_> = (0..80).map(|_| second.next_position(-2, 3)).collect();
         assert_eq!(positions, expected);
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn dispatches_active_blocks_in_native_order_and_shares_world_random() {
+        let fixture = include_str!("../../../tests/fixtures/random_tick_dispatch/native.tsv");
+        for state in [0, 1, -1, 123456789, i32::MIN, i32::MAX] {
+            let rows: Vec<Vec<i32>> = fixture
+                .lines()
+                .skip(1)
+                .map(|row| row.split('\t').map(|v| v.parse().unwrap()).collect())
+                .filter(|f: &Vec<i32>| f[0] == state)
+                .collect();
+            let mut actual = Vec::new();
+            let mut draws = 0_i32;
+            let mut generator = RandomChunkTicks::new(state);
+            let mut cursor = ChunkTickCursor::new(-2, 3);
+            cursor
+                .run(&mut generator, &mut draws, |x, y, z, draws| {
+                    // The native synthetic chunk contains active ID 200 at x % 3 == 0,
+                    // inert ID 201 at x % 3 == 1 and air at x % 3 == 2.
+                    if (x + 32) % 3 == 0 {
+                        actual.push((x, y, z, (*draws * 7) % 37));
+                        *draws += 1;
+                    }
+                    Ok::<(), ()>(())
+                })
+                .unwrap();
+            assert_eq!(cursor.remaining(), 0);
+            assert_eq!(rows.len(), actual.len());
+            for (row, result) in rows.iter().zip(actual) {
+                assert_eq!(result, (row[2], row[3], row[4], row[5]));
+                assert_eq!((generator.state(), draws), (row[6], row[7]));
+            }
+        }
+    }
+
+    #[test]
+    fn cursor_continues_after_a_failed_callback_without_repeating_a_selection() {
+        let mut expected = RandomChunkTicks::new(1);
+        let mut actual = expected;
+        let mut cursor = ChunkTickCursor::new(0, 0);
+        let mut rng = ();
+        let mut calls = Vec::new();
+        let failed = cursor.run(&mut actual, &mut rng, |x, y, z, _| {
+            calls.push((x, y, z));
+            Err(())
+        });
+        assert_eq!(failed, Err(()));
+        assert_eq!(cursor.remaining(), 79);
+        cursor
+            .run(&mut actual, &mut rng, |x, y, z, _| {
+                calls.push((x, y, z));
+                Ok::<(), ()>(())
+            })
+            .unwrap();
+        assert_eq!(
+            calls,
+            (0..80)
+                .map(|_| expected.next_position(0, 0))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(actual, expected);
     }
 }
