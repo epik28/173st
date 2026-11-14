@@ -17,6 +17,7 @@ pub mod fall_damage;
 pub mod fire_tick;
 pub mod food;
 pub mod geometry;
+pub mod item_pickup;
 pub mod items;
 pub mod java_compat;
 pub mod java_random;
