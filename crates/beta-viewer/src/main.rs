@@ -408,6 +408,33 @@ fn join_fluid_cache_with_updates(
     FluidMesh { vertices }
 }
 
+/// Reuse the published fluid buffers only if every rebuilt fluid chunk is
+/// byte-for-byte identical to its cached mesh, including vertex colors.
+fn fluid_cache_changed(
+    cache: &ChunkFluidMeshCache,
+    replacements: &[((i32, i32), Option<FluidMesh>)],
+) -> bool {
+    replacements
+        .iter()
+        .any(|(key, mesh)| match (cache.get(key), mesh) {
+            (None, None) => false,
+            (Some(old), Some(new)) if old.vertices.len() == new.vertices.len() => {
+                old.vertices.iter().zip(&new.vertices).any(|(a, b)| {
+                    a.color != b.color
+                        || a.position
+                            .iter()
+                            .zip(b.position)
+                            .any(|(x, y)| x.to_bits() != y.to_bits())
+                        || a.uv
+                            .iter()
+                            .zip(b.uv)
+                            .any(|(x, y)| x.to_bits() != y.to_bits())
+                })
+            }
+            _ => true,
+        })
+}
+
 fn ordered_chunk_meshes<T>(cache: &BTreeMap<(i32, i32), T>) -> Vec<(&(i32, i32), &T)> {
     let mut chunks: Vec<_> = cache.iter().collect();
     chunks.sort_by_key(|((x, z), _)| (*z, *x));
@@ -436,6 +463,9 @@ fn build_chunk_mesh_cache(
                 beta_view::MeshLimits::default(),
                 &selected,
                 |id, metadata, block_x, block_z| {
+                    if !matches!(id, 2 | 18 | 31) {
+                        return 0x00ff_ffff;
+                    }
                     let climate = *climate_cache
                         .entry((block_x, block_z))
                         .or_insert_with(|| climate_sampler.sample(block_x, block_z));
@@ -2138,6 +2168,8 @@ impl App {
         next_block_scene: BlockScene,
         next_scene_chunks: Vec<SceneChunk>,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        let trace = std::env::var_os("BETA_TRACE_EDIT_TIMING").is_some();
+        let rebuild_start = trace.then(Instant::now);
         let mut next_scene = self.scene.clone();
         for &(x, z) in dirty {
             if let Some(chunk) = next_scene_chunks
@@ -2150,6 +2182,7 @@ impl App {
         let mut opaque_replacements = Vec::with_capacity(dirty.len());
         let mut fluid_replacements = Vec::with_capacity(dirty.len());
         let scene = &next_scene;
+        let mesh_start = trace.then(Instant::now);
         for &(x, z) in dirty {
             let selected = [(x, z)];
             let mut climate_sampler = ClimateSampler::new(self.biome_seed);
@@ -2158,6 +2191,9 @@ impl App {
                 beta_view::MeshLimits::default(),
                 &selected,
                 |id, metadata, block_x, block_z| {
+                    if !matches!(id, 2 | 18 | 31) {
+                        return 0x00ff_ffff;
+                    }
                     let climate = *climate_cache
                         .entry((block_x, block_z))
                         .or_insert_with(|| climate_sampler.sample(block_x, block_z));
@@ -2178,9 +2214,14 @@ impl App {
             opaque_replacements.push(((x, z), opaque));
             fluid_replacements.push(((x, z), fluid));
         }
-        let next_fluid_mesh =
-            join_fluid_cache_with_updates(&self.chunk_fluid_meshes, dirty, &fluid_replacements);
-        self.upload_dirty_meshes(dirty, &opaque_replacements, &next_fluid_mesh)?;
+        let fluid_changed = fluid_cache_changed(&self.chunk_fluid_meshes, &fluid_replacements);
+        let next_fluid_mesh = fluid_changed.then(|| {
+            join_fluid_cache_with_updates(&self.chunk_fluid_meshes, dirty, &fluid_replacements)
+        });
+        let mesh_ms = mesh_start.map(|start| start.elapsed().as_secs_f64() * 1_000.0);
+        let upload_start = trace.then(Instant::now);
+        self.upload_dirty_meshes(dirty, &opaque_replacements, next_fluid_mesh.as_ref())?;
+        let upload_ms = upload_start.map(|start| start.elapsed().as_secs_f64() * 1_000.0);
         for (key, mesh) in opaque_replacements {
             if let Some(mesh) = mesh {
                 self.chunk_meshes.insert(key, mesh);
@@ -2199,7 +2240,16 @@ impl App {
         self.scene_chunks = next_scene_chunks;
         self.block_scene = next_block_scene;
         (self.visible_faces, self.unsupported_blocks) = chunk_mesh_stats(&self.chunk_meshes);
-        self.fluid_mesh = next_fluid_mesh;
+        if let Some(mesh) = next_fluid_mesh {
+            self.fluid_mesh = mesh;
+        }
+        if let (Some(start), Some(mesh_ms), Some(upload_ms)) = (rebuild_start, mesh_ms, upload_ms) {
+            eprintln!(
+                "beta-viewer edit timing: rebuild_ms={:.3} mesh_and_fluid_ms={mesh_ms:.3} gpu_prepare_ms={upload_ms:.3} dirty_chunks={}",
+                start.elapsed().as_secs_f64() * 1_000.0,
+                dirty.len()
+            );
+        }
         Ok(())
     }
 
@@ -2207,7 +2257,7 @@ impl App {
         &mut self,
         dirty: &[(i32, i32)],
         replacements: &[((i32, i32), Option<Mesh>)],
-        fluid_mesh: &FluidMesh,
+        fluid_mesh: Option<&FluidMesh>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         debug_assert_eq!(dirty.len(), replacements.len());
         let Some(gpu) = self.gpu.as_mut() else {
@@ -2230,8 +2280,9 @@ impl App {
             };
             prepared_chunks.push((*key, prepared));
         }
-        let (fluid_vertex, fluid_index, fluid_vertex_count) =
-            prepare_fluid_gpu_buffers(&gpu.device, &fluid_mesh.vertices)?;
+        let fluid_buffers = fluid_mesh
+            .map(|mesh| prepare_fluid_gpu_buffers(&gpu.device, &mesh.vertices))
+            .transpose()?;
 
         for (key, mesh) in prepared_chunks {
             if let Some(mesh) = mesh {
@@ -2242,10 +2293,12 @@ impl App {
         }
         // Assign the validated fluid buffers as one coherent set after both
         // replacements have been created successfully.
-        gpu.fluid_vertex = fluid_vertex;
-        gpu.fluid_index = fluid_index;
-        gpu.fluid_vertex_count = fluid_vertex_count;
-        gpu.fluid_index_count = 0;
+        if let Some((fluid_vertex, fluid_index, fluid_vertex_count)) = fluid_buffers {
+            gpu.fluid_vertex = fluid_vertex;
+            gpu.fluid_index = fluid_index;
+            gpu.fluid_vertex_count = fluid_vertex_count;
+            gpu.fluid_index_count = 0;
+        }
         Ok(())
     }
 
@@ -2264,6 +2317,8 @@ impl App {
     }
 
     fn interact(&mut self, breaking: bool) -> Result<BlockEdit, Box<dyn std::error::Error>> {
+        let trace = std::env::var_os("BETA_TRACE_EDIT_TIMING").is_some();
+        let edit_start = trace.then(Instant::now);
         self.update_aimed_target();
         let hit = self.aimed_hit.ok_or("aim at a supported full cube")?;
         let mappings = &self.mappings;
@@ -2414,6 +2469,7 @@ impl App {
         let before_changed = self.block_scene.block(x, y, z)?;
         let mut relight_dirty_chunks = Vec::new();
         let mut relight_updates = Vec::new();
+        let relight_start = trace.then(Instant::now);
         for &changed in std::iter::once(&edit.changed).chain(&edit.additional_changed) {
             let relight = next_block_scene.relight(
                 changed,
@@ -2426,6 +2482,7 @@ impl App {
             relight_dirty_chunks.extend(relight.dirty_chunks);
             relight_updates.extend(relight.light_updates);
         }
+        let relight_ms = relight_start.map(|start| start.elapsed().as_secs_f64() * 1_000.0);
         let mut dirty_chunks = dirty_chunk_union(&edit.dirty_chunks, &relight_dirty_chunks);
         let mut next_scene_chunks = self.scene_chunks.clone();
         let changed_cells: Vec<_> = std::iter::once(edit.changed)
@@ -2542,7 +2599,9 @@ impl App {
                 sync_edited_blocks(&next_block_scene, &mut next_scene_chunks, &seed_changed)?;
             }
         }
+        let rebuild_start = trace.then(Instant::now);
         self.rebuild_dirty_chunks(&dirty_chunks, next_block_scene, next_scene_chunks)?;
+        let rebuild_ms = rebuild_start.map(|start| start.elapsed().as_secs_f64() * 1_000.0);
         if let Some(replacement) = hoe {
             self.inventory
                 .set_slot(usize::from(self.inventory.selected_hotbar()), replacement)?;
@@ -2560,6 +2619,18 @@ impl App {
         }
         self.water_runtime = next_water_runtime;
         self.aimed_hit = None;
+        if let (Some(start), Some(relight_ms), Some(rebuild_ms)) =
+            (edit_start, relight_ms, rebuild_ms)
+        {
+            eprintln!(
+                "beta-viewer edit timing: op={} block={} total_ms={:.3} relight_ms={relight_ms:.3} rebuild_ms={rebuild_ms:.3} light_updates={} dirty_chunks={}",
+                if breaking { "break" } else { "place" },
+                hit.id,
+                start.elapsed().as_secs_f64() * 1_000.0,
+                relight_updates.len(),
+                dirty_chunks.len()
+            );
+        }
         if std::env::var_os("BETA_TRACE_LIGHT_EDITS").is_some() {
             let after_changed = self.block_scene.block(x, y, z)?;
             let mesh_vertices: usize = dirty_chunks
@@ -4568,6 +4639,36 @@ impl ApplicationHandler for App {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+
+    #[test]
+    fn fluid_upload_is_skipped_only_for_identical_chunk_meshes() {
+        let vertex = beta_view::fluid::Vertex {
+            position: [0.0, 1.0, 2.0],
+            uv: [0.25, 0.5],
+            color: 0x12345678,
+        };
+        let original = super::FluidMesh {
+            vertices: vec![vertex],
+        };
+        let cache = BTreeMap::from([((0, 0), original.clone())]);
+        assert!(!super::fluid_cache_changed(
+            &cache,
+            &[((0, 0), Some(original.clone())), ((1, 0), None)]
+        ));
+        assert!(super::fluid_cache_changed(&cache, &[((0, 0), None)]));
+        let mut changed = original.clone();
+        changed.vertices[0].color ^= 1;
+        assert!(super::fluid_cache_changed(
+            &cache,
+            &[((0, 0), Some(changed))]
+        ));
+        let mut signed_zero = original;
+        signed_zero.vertices[0].position[0] = -0.0;
+        assert!(super::fluid_cache_changed(
+            &cache,
+            &[((0, 0), Some(signed_zero))]
+        ));
+    }
 
     #[test]
     fn options_select_native_default_and_peaceful_difficulty() {
