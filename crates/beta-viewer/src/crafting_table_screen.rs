@@ -486,6 +486,43 @@ mod tests {
     }
 
     #[test]
+    fn chest_and_furnace_results_render_as_native_cube_icons() {
+        use crate::inventory_screen::stack_vertices;
+        for (material, output) in [(5, 54), (4, 61)] {
+            let mut screen = CraftingTableScreen::new();
+            screen.open();
+            let mut inventory = Inventory::new();
+            inventory.set_slot(0, Some(stack(material, 8))).unwrap();
+            assert!(screen.click_main(&mut inventory, 0, false));
+            for slot in [0, 1, 2, 3, 5, 6, 7, 8] {
+                assert!(screen.click_slot(CraftingTableHit::Grid(slot), true));
+            }
+            let result = screen.result_stack().unwrap();
+            assert_eq!(result, stack(output, 1));
+            let (cubes, terrain, items, _) = stack_vertices(
+                [(
+                    Rect {
+                        x: 10.0,
+                        y: 20.0,
+                        width: 16.0,
+                        height: 16.0,
+                    },
+                    result,
+                )],
+                320,
+                240,
+                1,
+            );
+            assert_eq!(cubes.len(), 36, "output ID {output}");
+            assert!(terrain.is_empty());
+            assert!(items.is_empty());
+            assert!(screen.click_slot(CraftingTableHit::Result, false));
+            assert_eq!(screen.cursor_stack(), Some(result));
+            assert!(screen.grid_stacks().iter().all(Option::is_none));
+        }
+    }
+
+    #[test]
     fn close_returns_everything_or_preserves_screen_and_inventory() {
         let mut screen = CraftingTableScreen::new();
         screen.open();

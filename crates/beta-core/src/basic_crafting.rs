@@ -15,8 +15,9 @@ pub struct Stack {
 pub fn result(slots: [Option<Stack>; 4]) -> Option<Stack> {
     if slots.iter().flatten().any(|stack| {
         stack.count == 0
-            || (stack.id == 17 && stack.damage > 3)
-            || (stack.id == 5 && stack.damage > 3)
+            || (stack.damage != 0
+                && !matches!(stack.id, 5 | 17)
+                && !(stack.id == 263 && stack.damage == 1))
     }) {
         return None;
     }

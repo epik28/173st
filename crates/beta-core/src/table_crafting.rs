@@ -6,14 +6,11 @@ use crate::basic_crafting::Stack;
 /// translated and may be reflected, as in the native shaped-recipe matcher.
 #[must_use]
 pub fn result(grid: [Option<Stack>; 9]) -> Option<Stack> {
-    if grid.iter().flatten().any(|s| {
-        s.count == 0
-            || s.damage
-                > match s.id {
-                    5 | 17 => 3,
-                    263 => 1,
-                    _ => 0,
-                }
+    if grid.iter().flatten().any(|stack| {
+        stack.count == 0
+            || (stack.damage != 0
+                && !matches!(stack.id, 4 | 5 | 17)
+                && !(stack.id == 263 && stack.damage == 1))
     }) {
         return None;
     }
@@ -22,6 +19,8 @@ pub fn result(grid: [Option<Stack>; 9]) -> Option<Stack> {
         (5, [270, 268, 269, 271, 290]),
         (4, [274, 272, 273, 275, 291]),
         (265, [257, 267, 256, 258, 292]),
+        (264, [278, 276, 277, 279, 293]),
+        (266, [285, 283, 284, 286, 294]),
     ] {
         let patterns: [(&[u16], usize, usize); 5] = [
             (&[material, material, material, 0, 280, 0, 0, 280, 0], 3, 3),
@@ -69,6 +68,9 @@ pub fn result(grid: [Option<Stack>; 9]) -> Option<Stack> {
         (&[296, 296, 296][..], 3, 1, 297, 1), // bread
         (&[338, 338, 338][..], 3, 1, 339, 3), // paper
         (&[0, 280, 287, 280, 0, 287, 0, 280, 287][..], 3, 3, 261, 1), // bow
+        (&[5, 0, 5, 0, 5, 0][..], 3, 2, 281, 4), // bowl
+        (&[5, 5, 5, 5, 0, 5, 5, 5, 5][..], 3, 3, 54, 1), // chest
+        (&[4, 4, 4, 4, 0, 4, 4, 4, 4][..], 3, 3, 61, 1), // furnace
     ] {
         for y in 0..=3 - height {
             for x in 0..=3 - width {
@@ -138,17 +140,28 @@ mod tests {
         {
             let fields: Vec<_> = line.split('\t').collect();
             let ids: Vec<u16> = fields[1].split(',').map(|s| s.parse().unwrap()).collect();
+            let metadata: Vec<u16> = match fields[0] {
+                "wood_pickaxe_mixed" => vec![0, 1, 2, 0, 0, 0, 0, 0, 0],
+                "torch_charcoal_right" => vec![0, 0, 0, 0, 0, 1, 0, 0, 0],
+                "wooden_pickaxe_plank_meta4" => vec![4, 0, 0, 0, 0, 0, 0, 0, 0],
+                "wooden_pickaxe_stick_meta_bad" => vec![0, 0, 0, 0, 1, 0, 0, 0, 0],
+                "stone_pickaxe_ore_meta_bad" => vec![1, 0, 0, 0, 0, 0, 0, 0, 0],
+                "iron_pickaxe_ore_meta_bad"
+                | "diamond_pickaxe_ore_meta_bad"
+                | "gold_pickaxe_ore_meta_bad" => vec![1, 0, 0, 0, 0, 0, 0, 0, 0],
+                "bow_stick_meta_bad" => vec![0, 1, 0, 0, 0, 0, 0, 0, 0],
+                "bow_string_meta_bad" => vec![0, 0, 0, 0, 0, 0, 0, 0, 1],
+                "torch_coal_meta2" => vec![0, 0, 0, 0, 0, 2, 0, 0, 0],
+                "2x2_sticks_plank_meta4" => vec![4, 0, 0, 4, 0, 0, 0, 0, 0],
+                "2x2_torch_charcoal" => vec![1, 0, 0, 0, 0, 0, 0, 0, 0],
+                "2x2_torch_coal_meta2" => vec![2, 0, 0, 0, 0, 0, 0, 0, 0],
+                _ => vec![0; 9],
+            };
             let grid = std::array::from_fn(|i| {
                 (ids[i] != 0).then_some(Stack {
                     id: ids[i],
                     count: 1,
-                    damage: if fields[0] == "wood_pickaxe_mixed" && i < 3 {
-                        i as u16
-                    } else if fields[0] == "torch_charcoal_right" && i == 5 {
-                        1
-                    } else {
-                        0
-                    },
+                    damage: metadata[i],
                 })
             });
             let actual = result(grid).map_or_else(

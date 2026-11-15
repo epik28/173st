@@ -69,5 +69,35 @@ public final class TableCraftingOracle {
         emit("bread_extra", new int[]{296,296,296,1,0,0,0,0,0});
         emit("paper_vertical", new int[]{338,0,0,338,0,0,338,0,0});
         emit("bow_missing_string", new int[]{0,280,287,280,0,287,0,280,0});
+        // Additional common recipes with currently supported item IDs.
+        emit("diamond_pickaxe", new int[]{264,264,264,0,280,0,0,280,0});
+        emit("diamond_sword", new int[]{0,264,0,0,264,0,0,280,0});
+        emit("diamond_shovel", new int[]{0,264,0,0,280,0,0,280,0});
+        emit("diamond_axe", new int[]{264,264,0,264,280,0,0,280,0});
+        emit("diamond_hoe", new int[]{264,264,0,0,280,0,0,280,0});
+        emit("gold_pickaxe", new int[]{266,266,266,0,280,0,0,280,0});
+        emit("gold_sword", new int[]{0,266,0,0,266,0,0,280,0});
+        emit("gold_shovel", new int[]{0,266,0,0,280,0,0,280,0});
+        emit("gold_axe", new int[]{266,266,0,266,280,0,0,280,0});
+        emit("gold_hoe", new int[]{266,266,0,0,280,0,0,280,0});
+        emit("wooden_bowl", new int[]{5,0,5,0,5,0,0,0,0});
+        emit("wooden_bowl_mirrored", new int[]{0,5,0,5,0,5,0,0,0});
+        emit("wooden_bowl_translation", new int[]{0,0,0,5,0,5,0,5,0});
+        emit("wooden_bowl_bad", new int[]{5,0,5,5,0,0,0,0,0});
+        emit("chest", new int[]{5,5,5,5,0,5,5,5,5});
+        emit("furnace", new int[]{4,4,4,4,0,4,4,4,4});
+        emit("wooden_pickaxe_plank_meta4", new int[]{5,5,5,0,280,0,0,280,0}, new int[]{4,0,0,0,0,0,0,0,0});
+        emit("wooden_pickaxe_stick_meta_bad", new int[]{5,5,5,0,280,0,0,280,0}, new int[]{0,0,0,0,1,0,0,0,0});
+        emit("stone_pickaxe_ore_meta_bad", new int[]{4,4,4,0,280,0,0,280,0}, new int[]{1,0,0,0,0,0,0,0,0});
+        emit("iron_pickaxe_ore_meta_bad", new int[]{265,265,265,0,280,0,0,280,0}, new int[]{1,0,0,0,0,0,0,0,0});
+        emit("diamond_pickaxe_ore_meta_bad", new int[]{264,264,264,0,280,0,0,280,0}, new int[]{1,0,0,0,0,0,0,0,0});
+        emit("gold_pickaxe_ore_meta_bad", new int[]{266,266,266,0,280,0,0,280,0}, new int[]{1,0,0,0,0,0,0,0,0});
+        emit("bow_stick_meta_bad", new int[]{0,280,287,280,0,287,0,280,287}, new int[]{0,4,0,0,0,0,0,0,0});
+        emit("bow_string_meta_bad", new int[]{0,280,287,280,0,287,0,280,287}, new int[]{0,0,0,0,0,0,0,0,1});
+        emit("torch_coal_meta2", new int[]{0,0,0,0,0,263,0,0,280}, new int[]{0,0,0,0,0,4,0,0,0});
+        emit("2x2_sticks", new int[]{5,0,0,5,0,0,0,0,0});
+        emit("2x2_sticks_plank_meta4", new int[]{5,0,0,5,0,0,0,0,0}, new int[]{4,0,0,4,0,0,0,0,0});
+        emit("2x2_torch_charcoal", new int[]{263,0,0,280,0,0,0,0,0}, new int[]{1,0,0,0,0,0,0,0,0});
+        emit("2x2_torch_coal_meta2", new int[]{263,0,0,280,0,0,0,0,0}, new int[]{2,0,0,0,0,0,0,0,0});
     }
 }

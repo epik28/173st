@@ -374,7 +374,9 @@ pub fn item_icon_uv(id: u16, damage: u16) -> Result<Rect, &'static str> {
         // Temporary flat sprites for planks, crafting table, and pressure plate.
         5 => 4,
         50 => 80,
+        54 => 25,
         58 => 43,
+        61 => 62,
         72 => 4,
         // Current block icons are flat; use the verified side texture until
         // the native three-dimensional item rendering path is available.
@@ -397,7 +399,7 @@ pub fn item_icon_uv(id: u16, damage: u16) -> Result<Rect, &'static str> {
 
 pub fn item_atlas(id: u16) -> Result<ItemAtlas, &'static str> {
     match id {
-        1 | 3 | 4 | 5 | 17 | 35 | 50 | 58 | 72 => Ok(ItemAtlas::Terrain),
+        1 | 3 | 4 | 5 | 17 | 35 | 50 | 54 | 58 | 61 | 72 => Ok(ItemAtlas::Terrain),
         345 | 347 => Err("contextual inventory icon"),
         256..=359 => Ok(ItemAtlas::Items),
         _ => Err("unsupported inventory item ID"),
@@ -422,7 +424,9 @@ fn cube_vertices(
         3 => [2; 6],
         4 => [16; 6],
         5 => [4; 6],
+        54 => [25, 25, 26, 27, 26, 26],
         58 => [4, 43, 60, 59, 60, 59],
+        61 => [62, 62, 45, 44, 45, 45],
         17 | 35 => stack.variant_block_face_tiles()?,
         _ => return None,
     };
@@ -1146,6 +1150,8 @@ mod tests {
             (3, (32.0, 0.0)),
             (332, (224.0, 0.0)),
             (267, (32.0, 64.0)),
+            (54, (144.0, 16.0)),
+            (61, (224.0, 48.0)),
         ] {
             let uv = item_icon_uv(id, 0).unwrap();
             assert_eq!((uv.x, uv.y), expected);
@@ -1357,6 +1363,8 @@ mod tests {
             (9, 3, (32.0, 0.0)),
             (20, 332, (224.0, 0.0)),
             (35, 267, (32.0, 64.0)),
+            (1, 54, (144.0, 16.0)),
+            (2, 61, (224.0, 48.0)),
         ] {
             inventory
                 .set_slot(slot, Some(ItemStack::new(id, 1, 0).unwrap()))
@@ -1373,7 +1381,7 @@ mod tests {
         }
         let vertices = native_vertices(&inventory, 1280, 720, 3).unwrap();
         assert!(vertices.terrain_items.is_empty());
-        assert_eq!(vertices.terrain_cubes.len(), 2 * 36);
+        assert_eq!(vertices.terrain_cubes.len(), 4 * 36);
         assert_eq!(vertices.items.len(), 2 * 6);
         for (batch, expected) in [(&vertices.items, [(224.0, 0.0), (32.0, 64.0)])] {
             for (quad, expected) in expected.into_iter().enumerate() {
@@ -1392,6 +1400,53 @@ mod tests {
         }));
         assert!(item_icon_uv(1, 1).is_err());
         assert!(native_vertices(&inventory, 1280, 720, 3).is_ok());
+    }
+
+    #[test]
+    fn chest_and_furnace_inventory_icons_match_native_cube_capture() {
+        let fixture = include_str!("../../../tests/fixtures/inventory_cube/chest_furnace.tsv");
+        for (id, expected) in [
+            (54, [25, 25, 26, 27, 26, 26]),
+            (61, [62, 62, 45, 44, 45, 45]),
+        ] {
+            assert!(
+                fixture
+                    .lines()
+                    .any(|line| line.starts_with(&format!("case\t{id}\t0\t")))
+            );
+            assert_eq!(item_atlas(id).unwrap(), ItemAtlas::Terrain);
+            assert_eq!(
+                item_icon_uv(id, 0).unwrap().x,
+                f32::from(expected[0] % 16) * 16.0
+            );
+            let mut inventory = Inventory::new();
+            inventory
+                .set_slot(0, Some(ItemStack::new(id, 1, 0).unwrap()))
+                .unwrap();
+            let vertices = native_vertices(&inventory, 320, 240, 1).unwrap();
+            assert_eq!(vertices.terrain_cubes.len(), 36);
+            assert!(vertices.terrain_items.is_empty());
+            let generated: Vec<_> = vertices
+                .terrain_cubes
+                .chunks_exact(6)
+                .map(|quad| {
+                    let u = quad
+                        .iter()
+                        .map(|v| v[2] * 256.0)
+                        .fold(f32::INFINITY, f32::min);
+                    let v = quad
+                        .iter()
+                        .map(|v| v[3] * 256.0)
+                        .fold(f32::INFINITY, f32::min);
+                    (u / 16.0).floor() as u16 + 16 * (v / 16.0).floor() as u16
+                })
+                .collect();
+            let mut actual = generated;
+            let mut native = expected.to_vec();
+            actual.sort_unstable();
+            native.sort_unstable();
+            assert_eq!(actual, native, "block ID {id}");
+        }
     }
 
     #[test]

@@ -75,6 +75,9 @@ public final class BasicCraftingExtensionOracle {
         emit("crafting_table_meta2", new int[]{5, 5, 5, 5}, new int[]{2, 2, 2, 2});
         emit("crafting_table_meta3", new int[]{5, 5, 5, 5}, new int[]{3, 3, 3, 3});
         emit("crafting_table_mixed", new int[]{5, 5, 5, 5}, new int[]{0, 1, 2, 3});
+        emit("planks_to_sticks_meta4", new int[]{5, 0, 5, 0}, new int[]{4, 0, 4, 0});
+        emit("torch_charcoal_meta1", new int[]{263, 0, 280, 0}, new int[]{1, 0, 0, 0});
+        emit("torch_coal_meta2", new int[]{263, 0, 280, 0}, new int[]{2, 0, 0, 0});
     }
 
 }

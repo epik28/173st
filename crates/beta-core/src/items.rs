@@ -18,7 +18,7 @@ pub struct ItemKind {
 impl ItemKind {
     pub fn from_native_id(id: u16) -> Result<Self, ItemError> {
         let max_stack = match id {
-            1 | 3..=5 | 17 | 35 | 50 | 58 | 72 => 64, // supported blocks and 2x2 crafting outputs
+            1 | 3..=5 | 17 | 35 | 50 | 54 | 58 | 61 | 72 => 64, // supported blocks and 2x2 crafting outputs
             // Queried through iz.c() in the pinned Beta 1.7.3 client.
             256..=359 => match id {
                 262..=266
@@ -640,6 +640,36 @@ mod tests {
                 values[0]
             );
         }
+    }
+
+    #[test]
+    fn chest_and_furnace_crafting_outputs_are_supported_inventory_stacks() {
+        for id in [54, 61] {
+            assert_eq!(ItemKind::from_native_id(id).unwrap().max_stack(), 64);
+            assert!(ItemStack::new(id, 64, 0).is_ok());
+            assert!(ItemStack::new(id, 65, 0).is_err());
+        }
+    }
+
+    #[test]
+    fn chest_and_furnace_native_cubes_are_valid_inventory_stacks() {
+        let fixture = include_str!("../../../tests/fixtures/inventory_cube/chest_furnace.tsv");
+        let mut found = Vec::new();
+        for row in fixture
+            .lines()
+            .filter(|line| line.starts_with("stack_limit\t"))
+        {
+            let fields: Vec<_> = row.split('\t').collect();
+            let id: u16 = fields[1].parse().unwrap();
+            let limit: u8 = fields[2].parse().unwrap();
+            assert!(matches!(id, 54 | 61));
+            assert_eq!(ItemKind::from_native_id(id).unwrap().max_stack(), limit);
+            assert!(ItemStack::new(id, limit, 0).is_ok());
+            assert!(ItemStack::new(id, limit + 1, 0).is_err());
+            found.push(id);
+        }
+        found.sort_unstable();
+        assert_eq!(found, [54, 61]);
     }
 
     #[test]
