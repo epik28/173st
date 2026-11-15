@@ -1,0 +1,5 @@
+#BLOCK_PLACE_VARIANT_NATIVE	1	af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+#case	item_id	item_damage	side	action	target_after	adjacent_after	count_before	count_after	damage_before	damage_after
+log_meta2_top	17	2	1	true	1:0	17:2	4	3	2	2
+log_meta3_south	17	3	3	true	1:0	17:3	4	3	3	3
+wool_meta14_east	35	14	5	true	1:0	35:14	4	3	14	14

@@ -20,12 +20,12 @@ pub fn spawn(
     is_renderable: impl FnOnce(u16, u8) -> bool,
 ) {
     let (id, metadata) = state;
-    if !matches!(id, 1..=5 | 17 | 35 | 58)
+    if !matches!(id, 1..=5 | 13 | 17 | 35 | 58)
         || !mining::properties(id, tool).is_some_and(|p| p.can_harvest)
     {
         return;
     }
-    let Some(drop) = block_drop::deterministic(id, metadata) else {
+    let Some(drop) = block_drop::with_random(id, metadata, rng) else {
         return;
     };
     let Ok(stack) = ItemStack::new(drop.item_id, 1, u16::from(drop.damage)) else {
@@ -61,6 +61,38 @@ mod tests {
             );
             assert_eq!(entities.items().len(), 1);
             assert_eq!(entities.items()[0].stack.id(), u16::from(id));
+        }
+    }
+
+    #[test]
+    fn native_gravel_outcomes_spawn_and_pick_up_with_supported_icons() {
+        for (seed, expected_id) in [(0, 318), (1, 13)] {
+            let mut entities = ItemEntities::default();
+            let mut inventory = Inventory::new();
+            let (mut rng, mut visual_rng) = (JavaRandom::new(seed), JavaRandom::new(43));
+            spawn(
+                &mut entities,
+                [0, 10, 0],
+                (13, 0),
+                None,
+                &mut rng,
+                &mut visual_rng,
+                |item, data| crate::inventory_screen::item_icon_uv(item, u16::from(data)).is_ok(),
+            );
+            assert_eq!(entities.items().len(), 1, "seed {seed}");
+            assert_eq!(entities.items()[0].stack.id(), expected_id, "seed {seed}");
+
+            for _ in 0..10 {
+                entities.tick_one(0, &[], None);
+            }
+            let player_box = Aabb::new([-2.0, 0.0, -2.0], [2.0, 20.0, 2.0]);
+            entities.pickup(&mut inventory, player_box, true);
+            assert!(entities.items().is_empty(), "seed {seed}");
+            assert_eq!(
+                inventory.stack_at(0).unwrap(),
+                Some(ItemStack::new(expected_id, 1, 0).unwrap()),
+                "seed {seed}"
+            );
         }
     }
 

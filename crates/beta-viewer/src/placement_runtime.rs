@@ -5,7 +5,7 @@ pub fn selected_block(inventory: &Inventory) -> Option<(u8, u8)> {
     let stack = inventory.selected_stack()?;
     match (stack.id(), stack.damage()) {
         (id @ (1 | 3..=5 | 58), 0) => Some((id as u8, 0)),
-        (17, data @ 0..=2) | (35, data @ 0..=15) => Some((stack.id() as u8, data as u8)),
+        (17, data @ 0..=3) | (35, data @ 0..=15) => Some((stack.id() as u8, data as u8)),
         _ => None,
     }
 }
@@ -79,5 +79,34 @@ mod tests {
         );
         consume_selected(&mut inventory);
         assert_eq!(inventory.selected_stack(), None);
+    }
+
+    #[test]
+    fn native_item_block_variants_select_and_consume_the_captured_stack() {
+        let fixture = include_str!("../../../tests/fixtures/block-placement/variants-native.tsv");
+        let mut rows = 0;
+        for line in fixture.lines().filter(|line| !line.starts_with('#')) {
+            let row: Vec<_> = line.split('\t').collect();
+            assert_eq!(row.len(), 11);
+            let id: u16 = row[1].parse().unwrap();
+            let damage: u16 = row[2].parse().unwrap();
+            assert_eq!(row[4], "true", "{}", row[0]);
+            let mut inventory = Inventory::new();
+            inventory
+                .set_slot(0, Some(ItemStack::new(id, 4, damage).unwrap()))
+                .unwrap();
+            assert_eq!(
+                selected_block(&inventory),
+                Some((id as u8, damage as u8)),
+                "{}",
+                row[0]
+            );
+            consume_selected(&mut inventory);
+            let remaining = inventory.selected_stack().unwrap();
+            assert_eq!(remaining.count().to_string(), row[8], "{}", row[0]);
+            assert_eq!(remaining.damage().to_string(), row[10], "{}", row[0]);
+            rows += 1;
+        }
+        assert_eq!(rows, 3);
     }
 }

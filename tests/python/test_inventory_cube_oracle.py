@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 JAR = ROOT.parent / '.local/minecraft/client-b1.7.3.jar'
 FIXTURE = ROOT / 'tests/fixtures/inventory_cube/native.tsv'
 BLOCK_FIXTURE = ROOT / 'tests/fixtures/inventory_cube/chest_furnace.tsv'
+GRAVEL_FIXTURE = ROOT / 'tests/fixtures/inventory_cube/gravel.tsv'
 
 
 class InventoryCubeOracleTests(unittest.TestCase):
@@ -28,6 +29,13 @@ class InventoryCubeOracleTests(unittest.TestCase):
         self.assertIn('stack_limit\t54\t64', lines)
         self.assertIn('stack_limit\t61\t64', lines)
 
+    def test_gravel_icon_capture_has_native_cube_and_stack_limit(self):
+        lines = GRAVEL_FIXTURE.read_text().splitlines()
+        self.assertIn('case\t13\t0\t10\t20', lines)
+        self.assertEqual(sum(line.startswith('vertex\t') for line in lines), 24)
+        self.assertEqual(sum(line.startswith('normal\t') for line in lines), 6)
+        self.assertIn('stack_limit\t13\t64', lines)
+
     def test_reproduce_native_block_icon_capture(self):
         if not JAR.is_file() or not shutil.which('java') or not shutil.which('javac'):
             self.skipTest('pinned local client JAR and Java toolchain required')
@@ -42,6 +50,21 @@ class InventoryCubeOracleTests(unittest.TestCase):
             for _ in range(2):
                 self.assertEqual(subprocess.run(command, check=True, stdout=subprocess.PIPE).stdout,
                                  BLOCK_FIXTURE.read_bytes())
+
+    def test_reproduce_native_gravel_icon_capture(self):
+        if not JAR.is_file() or not shutil.which('java') or not shutil.which('javac'):
+            self.skipTest('pinned local client JAR and Java toolchain required')
+        stub = ROOT / 'tools/oracle/inventory_cube_stub'
+        with tempfile.TemporaryDirectory() as directory:
+            subprocess.run(['javac', '-cp', str(JAR), '-d', directory,
+                            str(stub / 'nw.java'), str(stub / 'ji.java'),
+                            str(stub / 'org/lwjgl/opengl/GL11.java'),
+                            str(ROOT / 'tools/oracle/src/ViewOracle.java'),
+                            str(ROOT / 'tools/oracle/src/InventoryCubeOracle.java')], check=True)
+            command = ['java', '-cp', f'{directory}:{JAR}', 'InventoryCubeOracle', str(JAR), '--gravel']
+            for _ in range(2):
+                self.assertEqual(subprocess.run(command, check=True, stdout=subprocess.PIPE).stdout,
+                                 GRAVEL_FIXTURE.read_bytes())
 
     def test_reproduce_native_cube_capture(self):
         if not JAR.is_file() or not shutil.which('java') or not shutil.which('javac'):

@@ -371,6 +371,7 @@ pub fn item_icon_uv(id: u16, damage: u16) -> Result<Rect, &'static str> {
         1 => 1,
         3 => 2,
         4 => 16,
+        13 => 19,
         // Temporary flat sprites for planks, crafting table, and pressure plate.
         5 => 4,
         50 => 80,
@@ -399,7 +400,7 @@ pub fn item_icon_uv(id: u16, damage: u16) -> Result<Rect, &'static str> {
 
 pub fn item_atlas(id: u16) -> Result<ItemAtlas, &'static str> {
     match id {
-        1 | 3 | 4 | 5 | 17 | 35 | 50 | 54 | 58 | 61 | 72 => Ok(ItemAtlas::Terrain),
+        1 | 3 | 4 | 5 | 13 | 17 | 35 | 50 | 54 | 58 | 61 | 72 => Ok(ItemAtlas::Terrain),
         345 | 347 => Err("contextual inventory icon"),
         256..=359 => Ok(ItemAtlas::Items),
         _ => Err("unsupported inventory item ID"),
@@ -424,6 +425,7 @@ fn cube_vertices(
         3 => [2; 6],
         4 => [16; 6],
         5 => [4; 6],
+        13 => [19; 6],
         54 => [25, 25, 26, 27, 26, 26],
         58 => [4, 43, 60, 59, 60, 59],
         61 => [62, 62, 45, 44, 45, 45],
@@ -1150,6 +1152,7 @@ mod tests {
             (3, (32.0, 0.0)),
             (332, (224.0, 0.0)),
             (267, (32.0, 64.0)),
+            (13, (48.0, 16.0)),
             (54, (144.0, 16.0)),
             (61, (224.0, 48.0)),
         ] {
@@ -1160,6 +1163,7 @@ mod tests {
         }
         assert!(item_icon_uv(999, 0).is_err());
         assert!(item_icon_uv(1, 1).is_err());
+        assert_eq!(item_atlas(13).unwrap(), ItemAtlas::Terrain);
         for id in [17, 35] {
             for metadata in 0..=15 {
                 let tile = ItemStack::new(id, 1, metadata)
@@ -1447,6 +1451,24 @@ mod tests {
             native.sort_unstable();
             assert_eq!(actual, native, "block ID {id}");
         }
+    }
+
+    #[test]
+    fn gravel_inventory_icon_uses_native_cube_tile() {
+        let fixture = include_str!("../../../tests/fixtures/inventory_cube/gravel.tsv");
+        assert!(fixture.lines().any(|line| line == "case\t13\t0\t10\t20"));
+        let mut inventory = Inventory::new();
+        inventory
+            .set_slot(0, Some(ItemStack::new(13, 1, 0).unwrap()))
+            .unwrap();
+        let vertices = native_vertices(&inventory, 320, 240, 1).unwrap();
+        assert_eq!(vertices.terrain_cubes.len(), 36);
+        assert!(vertices.terrain_items.is_empty());
+        assert!(vertices.items.is_empty());
+        assert!(vertices.terrain_cubes.iter().all(|vertex| {
+            (3.0 / 16.0..4.0 / 16.0).contains(&vertex[2])
+                && (1.0 / 16.0..2.0 / 16.0).contains(&vertex[3])
+        }));
     }
 
     #[test]

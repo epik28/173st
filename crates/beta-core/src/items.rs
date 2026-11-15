@@ -18,7 +18,7 @@ pub struct ItemKind {
 impl ItemKind {
     pub fn from_native_id(id: u16) -> Result<Self, ItemError> {
         let max_stack = match id {
-            1 | 3..=5 | 17 | 35 | 50 | 54 | 58 | 61 | 72 => 64, // supported blocks and 2x2 crafting outputs
+            1 | 3..=5 | 13 | 17 | 35 | 50 | 54 | 58 | 61 | 72 => 64, // supported blocks and 2x2 crafting outputs
             // Queried through iz.c() in the pinned Beta 1.7.3 client.
             256..=359 => match id {
                 262..=266
@@ -649,6 +649,14 @@ mod tests {
             assert!(ItemStack::new(id, 64, 0).is_ok());
             assert!(ItemStack::new(id, 65, 0).is_err());
         }
+    }
+
+    #[test]
+    fn gravel_is_a_stackable_native_block_item() {
+        assert_eq!(ItemKind::from_native_id(13).unwrap().max_stack(), 64);
+        assert!(ItemStack::new(13, 64, 0).is_ok());
+        assert!(ItemStack::new(13, 65, 0).is_err());
+        assert!(ItemStack::new(13, 1, 1).is_err());
     }
 
     #[test]
