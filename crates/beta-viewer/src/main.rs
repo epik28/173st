@@ -112,8 +112,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         &palette_dir.join("foliagecolor.png"),
     )?;
     scene.enable_fancy_leaves();
+    let mut climate_cache = ClimateTintCache::new(metadata.seed);
     let (chunk_meshes, chunk_fluid_meshes) =
-        build_chunk_mesh_cache(&scene, &color_maps, metadata.seed)?;
+        build_chunk_mesh_cache(&scene, &color_maps, &mut climate_cache)?;
     let (visible_faces, unsupported_blocks) = chunk_mesh_stats(&chunk_meshes);
     let fluid_mesh = join_fluid_cache(&chunk_fluid_meshes);
     let light_dimension = match metadata.dimension {
@@ -208,7 +209,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         mappings,
         block_scene: interaction,
         color_maps,
-        biome_seed: metadata.seed,
+        climate_cache,
         aimed_hit: None,
         mining: mining_runtime::MiningRuntime::default(),
         mining_held: false,
@@ -444,10 +445,48 @@ fn ordered_chunk_meshes<T>(cache: &BTreeMap<(i32, i32), T>) -> Vec<(&(i32, i32),
 type ChunkMeshCache = BTreeMap<(i32, i32), Mesh>;
 type ChunkFluidMeshCache = BTreeMap<(i32, i32), FluidMesh>;
 
+/// Climate is a pure function of seed and coordinates. Keep it across chunk
+/// rebuilds so repeated edits do not recompute the same biome noise.
+struct ClimateTintCache {
+    sampler: ClimateSampler,
+    cells: HashMap<(i32, i32), Climate>,
+}
+
+impl ClimateTintCache {
+    fn new(seed: i64) -> Self {
+        Self {
+            sampler: ClimateSampler::new(seed),
+            cells: HashMap::new(),
+        }
+    }
+
+    fn tint(
+        &mut self,
+        maps: &beta_viewer::colors::ColorMaps,
+        id: u8,
+        metadata: u8,
+        x: i32,
+        z: i32,
+    ) -> u32 {
+        if !matches!(id, 2 | 18 | 31) {
+            return 0x00ff_ffff;
+        }
+        let climate = *self
+            .cells
+            .entry((x, z))
+            .or_insert_with(|| self.sampler.sample(x, z));
+        match id {
+            2 | 31 => grass_color(&maps.grass, climate).expect("valid climate"),
+            18 => foliage_color(&maps.foliage, climate, metadata).expect("valid climate"),
+            _ => unreachable!(),
+        }
+    }
+}
+
 fn build_chunk_mesh_cache(
     scene: &Scene,
     color_maps: &beta_viewer::colors::ColorMaps,
-    biome_seed: i64,
+    climate_cache: &mut ClimateTintCache,
 ) -> Result<(ChunkMeshCache, ChunkFluidMeshCache), Box<dyn std::error::Error>> {
     let mut opaque = BTreeMap::new();
     let mut fluids = BTreeMap::new();
@@ -457,24 +496,11 @@ fn build_chunk_mesh_cache(
     for z in bounds.min_chunk_z..bounds.min_chunk_z + i32::from(bounds.depth) {
         for x in bounds.min_chunk_x..bounds.min_chunk_x + i32::from(bounds.width) {
             let selected = [(x, z)];
-            let mut climate_sampler = ClimateSampler::new(biome_seed);
-            let mut climate_cache: HashMap<(i32, i32), Climate> = HashMap::new();
             let mesh = scene.mesh_chunks_with_tint_and_emission(
                 beta_view::MeshLimits::default(),
                 &selected,
                 |id, metadata, block_x, block_z| {
-                    if !matches!(id, 2 | 18 | 31) {
-                        return 0x00ff_ffff;
-                    }
-                    let climate = *climate_cache
-                        .entry((block_x, block_z))
-                        .or_insert_with(|| climate_sampler.sample(block_x, block_z));
-                    match id {
-                        2 | 31 => grass_color(&color_maps.grass, climate).expect("valid climate"),
-                        18 => foliage_color(&color_maps.foliage, climate, metadata)
-                            .expect("valid climate"),
-                        _ => 0x00ff_ffff,
-                    }
+                    climate_cache.tint(color_maps, id, metadata, block_x, block_z)
                 },
                 beta_core::light::emission_level,
             )?;
@@ -1387,7 +1413,7 @@ struct App {
     mappings: Vec<BlockMapping>,
     block_scene: BlockScene,
     color_maps: beta_viewer::colors::ColorMaps,
-    biome_seed: i64,
+    climate_cache: ClimateTintCache,
     aimed_hit: Option<BlockHit>,
     mining: mining_runtime::MiningRuntime,
     mining_held: bool,
@@ -2183,33 +2209,30 @@ impl App {
         let mut fluid_replacements = Vec::with_capacity(dirty.len());
         let scene = &next_scene;
         let mesh_start = trace.then(Instant::now);
+        let mut opaque_mesh_ms = 0.0;
+        let mut fluid_mesh_ms = 0.0;
         for &(x, z) in dirty {
             let selected = [(x, z)];
-            let mut climate_sampler = ClimateSampler::new(self.biome_seed);
-            let mut climate_cache: HashMap<(i32, i32), Climate> = HashMap::new();
+            let opaque_start = trace.then(Instant::now);
             let mesh = scene.mesh_chunks_with_tint_and_emission(
                 beta_view::MeshLimits::default(),
                 &selected,
                 |id, metadata, block_x, block_z| {
-                    if !matches!(id, 2 | 18 | 31) {
-                        return 0x00ff_ffff;
-                    }
-                    let climate = *climate_cache
-                        .entry((block_x, block_z))
-                        .or_insert_with(|| climate_sampler.sample(block_x, block_z));
-                    match id {
-                        2 | 31 => grass_color(&self.color_maps.grass, climate)
-                            .expect("native climate sampler returns a valid palette climate"),
-                        18 => foliage_color(&self.color_maps.foliage, climate, metadata)
-                            .expect("native climate sampler returns a valid palette climate"),
-                        _ => 0x00ff_ffff,
-                    }
+                    self.climate_cache
+                        .tint(&self.color_maps, id, metadata, block_x, block_z)
                 },
                 beta_core::light::emission_level,
             )?;
+            if let Some(start) = opaque_start {
+                opaque_mesh_ms += start.elapsed().as_secs_f64() * 1_000.0;
+            }
             let opaque =
                 (!(mesh.vertices.is_empty() && mesh.unsupported_blocks == 0)).then_some(mesh);
+            let fluid_start = trace.then(Instant::now);
             let fluid = scene.fluid_mesh_chunks(beta_view::MeshLimits::default(), &selected)?;
+            if let Some(start) = fluid_start {
+                fluid_mesh_ms += start.elapsed().as_secs_f64() * 1_000.0;
+            }
             let fluid = (!fluid.vertices.is_empty()).then_some(fluid);
             opaque_replacements.push(((x, z), opaque));
             fluid_replacements.push(((x, z), fluid));
@@ -2245,7 +2268,7 @@ impl App {
         }
         if let (Some(start), Some(mesh_ms), Some(upload_ms)) = (rebuild_start, mesh_ms, upload_ms) {
             eprintln!(
-                "beta-viewer edit timing: rebuild_ms={:.3} mesh_and_fluid_ms={mesh_ms:.3} gpu_prepare_ms={upload_ms:.3} dirty_chunks={}",
+                "beta-viewer edit timing: rebuild_ms={:.3} mesh_and_fluid_ms={mesh_ms:.3} opaque_mesh_ms={opaque_mesh_ms:.3} fluid_mesh_ms={fluid_mesh_ms:.3} gpu_prepare_ms={upload_ms:.3} dirty_chunks={}",
                 start.elapsed().as_secs_f64() * 1_000.0,
                 dirty.len()
             );
@@ -4639,6 +4662,94 @@ impl ApplicationHandler for App {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+
+    #[test]
+    fn cached_climate_tints_match_fresh_sampling_and_reuse_coordinates() {
+        let colors = beta_viewer::colors::ColorMaps {
+            grass: (0..65_536_u32)
+                .collect::<Vec<_>>()
+                .into_boxed_slice()
+                .try_into()
+                .unwrap(),
+            foliage: (0..65_536_u32)
+                .map(|v| v ^ 0x1234)
+                .collect::<Vec<_>>()
+                .into_boxed_slice()
+                .try_into()
+                .unwrap(),
+        };
+        let mut cache = super::ClimateTintCache::new(42);
+        assert_eq!(cache.tint(&colors, 1, 0, 7, -9), 0x00ff_ffff);
+        assert!(cache.cells.is_empty());
+        for (x, z) in [(7, -9), (-100, 100), (7, -9)] {
+            let mut fresh = beta_core::biome::ClimateSampler::new(42);
+            let climate = fresh.sample(x, z);
+            assert_eq!(
+                cache.tint(&colors, 2, 0, x, z),
+                beta_core::biome::grass_color(&colors.grass, climate).unwrap()
+            );
+            assert_eq!(
+                cache.tint(&colors, 18, 0, x, z),
+                beta_core::biome::foliage_color(&colors.foliage, climate, 0).unwrap()
+            );
+        }
+        assert_eq!(cache.cells.len(), 2);
+    }
+
+    #[test]
+    #[ignore = "manual release-mode climate cache benchmark"]
+    fn benchmark_climate_cache_on_repeated_chunk_rebuild() {
+        use std::{hint::black_box, time::Instant};
+        let colors = beta_viewer::colors::ColorMaps {
+            grass: (0..65_536_u32)
+                .collect::<Vec<_>>()
+                .into_boxed_slice()
+                .try_into()
+                .unwrap(),
+            foliage: (0..65_536_u32)
+                .map(|v| v ^ 0x1234)
+                .collect::<Vec<_>>()
+                .into_boxed_slice()
+                .try_into()
+                .unwrap(),
+        };
+        let rounds = 60;
+        let mut warm = super::ClimateTintCache::new(42);
+        for x in 0..16 {
+            for z in 0..16 {
+                black_box(warm.tint(&colors, 2, 0, x, z));
+            }
+        }
+        let start = Instant::now();
+        let mut old_sum = 0_u64;
+        for _ in 0..rounds {
+            let mut cold = super::ClimateTintCache::new(42);
+            for x in 0..16 {
+                for z in 0..16 {
+                    old_sum =
+                        old_sum.wrapping_add(u64::from(black_box(cold.tint(&colors, 2, 0, x, z))));
+                }
+            }
+        }
+        let cold = start.elapsed();
+        let start = Instant::now();
+        let mut new_sum = 0_u64;
+        for _ in 0..rounds {
+            for x in 0..16 {
+                for z in 0..16 {
+                    new_sum =
+                        new_sum.wrapping_add(u64::from(black_box(warm.tint(&colors, 2, 0, x, z))));
+                }
+            }
+        }
+        let cached = start.elapsed();
+        assert_eq!(old_sum, new_sum);
+        eprintln!(
+            "climate cache benchmark: rounds={rounds} cold_ms={:.3} cached_ms={:.3}",
+            cold.as_secs_f64() * 1_000.0,
+            cached.as_secs_f64() * 1_000.0
+        );
+    }
 
     #[test]
     fn fluid_upload_is_skipped_only_for_identical_chunk_meshes() {

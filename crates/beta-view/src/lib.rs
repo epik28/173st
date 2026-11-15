@@ -345,9 +345,16 @@ impl Scene {
                 let Some(chunk) = self.chunks.get(&(cx, cz)) else {
                     continue;
                 };
+                let block_ids = chunk.raw_arrays().0;
                 for local_x in 0..16_u8 {
                     for local_z in 0..16_u8 {
                         for y in 0..128_u8 {
+                            let block_index = usize::from(y)
+                                + usize::from(local_z) * 128
+                                + usize::from(local_x) * 2048;
+                            if !matches!(block_ids[block_index], 8 | 9) {
+                                continue;
+                            }
                             let block = chunk.get(local_x, y, local_z)?;
                             if !matches!(block.id, 8 | 9) {
                                 continue;
