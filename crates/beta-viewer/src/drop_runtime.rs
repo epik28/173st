@@ -20,7 +20,7 @@ pub fn spawn(
     is_renderable: impl FnOnce(u16, u8) -> bool,
 ) {
     let (id, metadata) = state;
-    if !matches!(id, 1..=5 | 13 | 17 | 18 | 35 | 50 | 58)
+    if !matches!(id, 1..=6 | 13 | 17 | 18 | 35 | 50 | 58)
         || !mining::properties(id, tool).is_some_and(|p| p.can_harvest)
     {
         return;
@@ -93,6 +93,25 @@ mod tests {
                 Some(ItemStack::new(expected_id, 1, 0).unwrap()),
                 "seed {seed}"
             );
+        }
+    }
+
+    #[test]
+    fn saplings_drop_their_species_even_with_growth_metadata() {
+        for metadata in 0..16 {
+            let mut entities = ItemEntities::default();
+            let (mut rng, mut visual_rng) = (JavaRandom::new(42), JavaRandom::new(43));
+            spawn(
+                &mut entities,
+                [0, 10, 0],
+                (6, metadata),
+                None,
+                &mut rng,
+                &mut visual_rng,
+                |id, data| id == 6 && data == metadata & 3,
+            );
+            assert_eq!(entities.items().len(), 1, "metadata {metadata}");
+            assert_eq!(entities.items()[0].stack.damage(), u16::from(metadata & 3));
         }
     }
 

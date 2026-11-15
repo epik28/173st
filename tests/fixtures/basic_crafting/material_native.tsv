@@ -1,0 +1,15 @@
+case	slots_id:count:damage	result_id:count:damage
+bone_0	352:1:0,-,-,-	351:3:15
+bone_meal_0	351:1:15,-,-,-	-
+bone_1	-,352:1:0,-,-	351:3:15
+bone_meal_1	-,351:1:15,-,-	-
+bone_2	-,-,352:1:0,-	351:3:15
+bone_meal_2	-,-,351:1:15,-	-
+bone_3	-,-,-,352:1:0	351:3:15
+bone_meal_3	-,-,-,351:1:15	-
+string_square	287:1:0,287:1:0,287:1:0,287:1:0	35:1:0
+string_missing	287:1:0,287:1:0,287:1:0,-	-
+string_bad_damage	287:1:0,287:1:0,287:1:0,287:1:1	-
+bone_extra	352:1:0,352:1:0,-,-	-
+bone_extra_other	352:1:0,-,-,287:1:0	-
+bone_bad_damage	352:1:1,-,-,-	-

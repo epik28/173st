@@ -1,0 +1,12 @@
+{
+  "captures": 2,
+  "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+  "metadata_cases": 16,
+  "native_method": "uu.a(fd,III,bt,bt)",
+  "oracle_source_sha256": "431665c2894fb40681e8f2d286ac3f803fcccf60f2395766a8da8920b7845c16",
+  "output_sha256": "7e483fe0bb8942eccbdcba23a91ee42e3381ddf541b1d0e643129cdfda87f3e3",
+  "ray_probes": 6,
+  "repeat_identical": true,
+  "save_access": false,
+  "world_constructor_calls": 0
+}

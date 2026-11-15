@@ -22,25 +22,26 @@ pub fn result(slots: [Option<Stack>; 4]) -> Option<Stack> {
         return None;
     }
     let ids = slots.map(|stack| stack.map(|s| s.id).unwrap_or(0));
-    let (id, count) = if ids.iter().filter(|&&id| id == 17).count() == 1
+    let (id, count, damage) = if ids.iter().filter(|&&id| id == 17).count() == 1
         && ids.iter().filter(|&&id| id != 0).count() == 1
     {
-        (5, 4)
+        (5, 4, 0)
+    } else if ids.iter().filter(|&&id| id == 352).count() == 1
+        && ids.iter().filter(|&&id| id != 0).count() == 1
+    {
+        (351, 3, 15)
     } else if matches!(ids, [263, 0, 280, 0] | [0, 263, 0, 280]) {
-        (50, 4)
+        (50, 4, 0)
     } else {
         match ids {
-            [5, 0, 5, 0] | [0, 5, 0, 5] => (280, 4),
-            [5, 5, 0, 0] | [0, 0, 5, 5] => (72, 1),
-            [5, 5, 5, 5] => (58, 1),
+            [5, 0, 5, 0] | [0, 5, 0, 5] => (280, 4, 0),
+            [5, 5, 0, 0] | [0, 0, 5, 5] => (72, 1, 0),
+            [5, 5, 5, 5] => (58, 1, 0),
+            [287, 287, 287, 287] => (35, 1, 0),
             _ => return None,
         }
     };
-    Some(Stack {
-        id,
-        count,
-        damage: 0,
-    })
+    Some(Stack { id, count, damage })
 }
 
 #[cfg(test)]
@@ -126,6 +127,23 @@ mod tests {
                 .unwrap();
             let expected = parse_stack(fields[2]);
             assert_eq!(result(slots), expected, "{}", fields[0]);
+        }
+    }
+
+    #[test]
+    fn material_recipes_match_original_client() {
+        for line in include_str!("../../../tests/fixtures/basic_crafting/material_native.tsv")
+            .lines()
+            .skip(1)
+        {
+            let fields: Vec<_> = line.split('\t').collect();
+            let slots: [Option<Stack>; 4] = fields[1]
+                .split(',')
+                .map(parse_stack)
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap();
+            assert_eq!(result(slots), parse_stack(fields[2]), "{}", fields[0]);
         }
     }
 }

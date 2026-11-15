@@ -25,6 +25,7 @@ pub fn deterministic(block: u8, metadata: u8) -> Option<DropSpec> {
         3..=5 | 12 | 41 | 42 | 45 | 48..=50 | 57 | 58 | 81 | 86..=88 | 91 => {
             (1, u16::from(block), 0)
         }
+        6 => (1, 6, metadata & 3),
         17 | 35 | 44 => (1, u16::from(block), metadata),
         20 | 47 => (0, u16::from(block), 0),
         43 => (2, 44, metadata),

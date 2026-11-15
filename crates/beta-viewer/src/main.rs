@@ -1738,6 +1738,9 @@ fn create_gpu_section_mesh(
 }
 
 fn interaction_shape(mappings: &[BlockMapping], id: u8, metadata: u8) -> RayShape {
+    if id == 6 && metadata <= 15 {
+        return RayShape::Sapling;
+    }
     if id == 50 && metadata <= 15 {
         return RayShape::Torch;
     }
@@ -2551,15 +2554,67 @@ impl App {
         } else {
             None
         };
+        let sapling = if !door
+            && !breaking
+            && let Some(stack) = self.inventory.selected_stack()
+            && stack.id() == 6
+        {
+            let clicked = self
+                .block_scene
+                .block(hit.x, hit.y, hit.z)?
+                .ok_or("sapling support click is outside the loaded scene")?;
+            if clicked.id != hit.id || clicked.metadata != hit.metadata {
+                return Err("sapling support click changed".into());
+            }
+            let (dx, dy, dz) = match hit.face {
+                0 => (0, -1, 0),
+                1 => (0, 1, 0),
+                2 => (0, 0, -1),
+                3 => (0, 0, 1),
+                4 => (-1, 0, 0),
+                5 => (1, 0, 0),
+                _ => return Err("unsupported sapling placement face".into()),
+            };
+            let position = (
+                hit.x.checked_add(dx).ok_or("sapling x overflow")?,
+                hit.y.checked_add(dy).ok_or("sapling y overflow")?,
+                hit.z.checked_add(dz).ok_or("sapling z overflow")?,
+            );
+            let target = self
+                .block_scene
+                .block(position.0, position.1, position.2)?
+                .ok_or("sapling target is outside the loaded scene")?;
+            let support_y = position
+                .1
+                .checked_sub(1)
+                .ok_or("sapling support y overflow")?;
+            let support = self
+                .block_scene
+                .block(position.0, support_y, position.2)?
+                .ok_or("sapling support is outside the loaded scene")?;
+            let (metadata, remaining) =
+                beta_viewer::sapling_placement::placement_result(stack, target.id, support.id)
+                    .ok_or("sapling requires air above grass, dirt or farmland")?;
+            Some((position, metadata, remaining))
+        } else {
+            None
+        };
         let torch = !breaking
             && !door
             && hoe.is_none()
             && planting.is_none()
+            && sapling.is_none()
             && self
                 .inventory
                 .selected_stack()
                 .is_some_and(|stack| stack.id() == 50);
-        let placement = if !breaking && !door && !torch && hoe.is_none() && planting.is_none() {
+        let placement = if !breaking
+            && !door
+            && !torch
+            && hoe.is_none()
+            && planting.is_none()
+            && sapling.is_none()
+        {
             Some(
                 placement_runtime::selected_block(&self.inventory)
                     .ok_or("selected item is not a supported placeable block")?,
@@ -2632,6 +2687,15 @@ impl App {
             next_block_scene
                 .apply_block_states(&updates)?
                 .ok_or("door was not changed")?
+        } else if let Some((position, metadata, _)) = sapling {
+            let mut target = next_block_scene
+                .block(position.0, position.1, position.2)?
+                .ok_or("sapling target is outside the loaded scene")?;
+            target.id = 6;
+            target.metadata = metadata;
+            next_block_scene
+                .apply_block_states(&[(position, target)])?
+                .ok_or("sapling target was not changed")?
         } else if planting.is_some() {
             let position = (hit.x, hit.y + 1, hit.z);
             let mut target = next_block_scene
@@ -2833,6 +2897,10 @@ impl App {
                 .set_slot(usize::from(self.inventory.selected_hotbar()), replacement)?;
         }
         if let Some(replacement) = planting {
+            self.inventory
+                .set_slot(usize::from(self.inventory.selected_hotbar()), replacement)?;
+        }
+        if let Some((_, _, replacement)) = sapling {
             self.inventory
                 .set_slot(usize::from(self.inventory.selected_hotbar()), replacement)?;
         }
@@ -5564,6 +5632,57 @@ mod tests {
             vec![BlockSceneChunk { x: 0, z: 0, data }],
         )
         .unwrap()
+    }
+
+    #[test]
+    fn sapling_selection_and_drop_are_connected_to_viewer_paths() {
+        assert_eq!(interaction_shape(&[], 6, 3), RayShape::Sapling);
+        assert_eq!(interaction_shape(&[], 6, 16), RayShape::Unsupported);
+        let (metadata, remaining) = beta_viewer::sapling_placement::placement_result(
+            beta_core::items::ItemStack::new(6, 2, 3).unwrap(),
+            0,
+            2,
+        )
+        .unwrap();
+        assert_eq!(metadata, 3);
+        assert_eq!(remaining.unwrap().count(), 1);
+        let mut scene = block_scene_with(&[(1, 63, 1, 2)]);
+        let mut sapling = scene.block(1, 64, 1).unwrap().unwrap();
+        sapling.id = 6;
+        sapling.metadata = metadata;
+        scene
+            .apply_block_states(&[((1, 64, 1), sapling)])
+            .unwrap()
+            .unwrap();
+        let hit = beta_core::block::BlockHit {
+            x: 1,
+            y: 64,
+            z: 1,
+            face: 1,
+            position: beta_core::geometry::Vec3::new(1.5, 64.8, 1.5),
+            kind: beta_core::block::BlockHitKind::Sapling,
+            id: 6,
+            metadata,
+        };
+        scene.break_block(hit, &|_, _| false).unwrap();
+        let mut drops = beta_core::item_entities::ItemEntities::default();
+        let (mut rng, mut visual_rng) = (
+            beta_core::java_random::JavaRandom::new(0),
+            beta_core::java_random::JavaRandom::new(1),
+        );
+        super::drop_runtime::spawn(
+            &mut drops,
+            [1, 64, 1],
+            (6, metadata),
+            None,
+            &mut rng,
+            &mut visual_rng,
+            |id, data| super::drop_item_is_renderable(&[], id, data),
+        );
+        assert_eq!(
+            drops.items()[0].stack,
+            beta_core::items::ItemStack::new(6, 1, 3).unwrap()
+        );
     }
 
     #[test]

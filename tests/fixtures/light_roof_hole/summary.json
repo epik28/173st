@@ -1,0 +1,17 @@
+{
+  "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+  "source_sha256": "1946983933e26de9f70f1a4eb1ef9f18a4ef6e3f468ee6269a843b58f2fc4bb6",
+  "light_update_helper_sha256": "a9c54b3f0eacd067fad15ff340f2165faecdec0b45a54e9f56af8226dd9c7431",
+  "capture_sha256": "4fb6af22885d56722f3d5be529e10679a19491f055d2af37f7cd4e5a7e29df9c",
+  "capture_bytes": 2461186,
+  "rows": [
+    "snapshot\troof-hole\tbefore\tsha256=94e553140042826b14249bc8e71f1216760534f27006bbf2ebd9135c0686261f",
+    "sample\troof-hole\tbefore\t8\t64\t8\t0\t0\t0\t0\t15\t0\t15",
+    "snapshot\troof-hole\tclose-hole\tsha256=84570d0b2d921018888b1b4e6150c98dbcca3fa90b57d20ad9c17413120ee2dc",
+    "sample\troof-hole\tclose-hole\t8\t64\t8\t0\t0\t0\t0\t7\t0\t7",
+    "snapshot\troof-hole\treopen-hole\tsha256=94e553140042826b14249bc8e71f1216760534f27006bbf2ebd9135c0686261f",
+    "sample\troof-hole\treopen-hole\t8\t64\t8\t0\t0\t0\t0\t15\t0\t15"
+  ],
+  "scope": "Synthetic nine-chunk air world, settled native skylight, 15x15 roof at y=65 with a one-cell hole; place and remove stone; full cell snapshot. No saved world, rendering, GPU, or user screenshot is included.",
+  "known_diagnostic": "On the current implementation independent-prestate comparison reports 2405 light mismatches on close-hole and 2145 on reopen-hole; this is not accepted parity."
+}
