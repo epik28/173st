@@ -143,6 +143,7 @@ dependencies = [
  "glam",
  "image",
  "pollster",
+ "rustix 1.1.6",
  "sha2",
  "wgpu",
  "winit",

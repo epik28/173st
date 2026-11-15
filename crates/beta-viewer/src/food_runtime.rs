@@ -39,6 +39,13 @@ pub fn passive_target(target: Option<(u8, u8)>) -> bool {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoodTarget {
+    Miss,
+    Block { id: u8, metadata: u8 },
+    Unsupported,
+}
+
 /// Returns `None` for a non-food item or unsupported state. Updates are atomic.
 pub fn use_selected_food(inventory: &mut Inventory, health: &mut UnarmoredHealth) -> Option<()> {
     let index = usize::from(inventory.selected_hotbar());
@@ -59,6 +66,25 @@ pub fn use_selected_food(inventory: &mut Inventory, health: &mut UnarmoredHealth
     health.health = i32::from(result.health);
     health.hurt_timer = i32::from(result.hurt_timer);
     Some(())
+}
+
+/// Follow the native right-click order: try block activation first, then use
+/// held food only when the target is known to decline activation. Returns true
+/// only when the food item was actually used.
+pub fn use_selected_food_after_block(
+    inventory: &mut Inventory,
+    health: &mut UnarmoredHealth,
+    target: FoodTarget,
+) -> bool {
+    let may_use_food = match target {
+        FoodTarget::Miss => true,
+        FoodTarget::Block { id, metadata } => passive_target(Some((id, metadata))),
+        FoodTarget::Unsupported => false,
+    };
+    if !may_use_food {
+        return false;
+    }
+    use_selected_food(inventory, health).is_some()
 }
 
 #[cfg(test)]
@@ -112,7 +138,11 @@ mod tests {
                 last_damage: 0,
                 hurt_animation: 0,
             };
-            assert_eq!(use_selected_food(&mut inventory, &mut health), Some(()));
+            assert!(use_selected_food_after_block(
+                &mut inventory,
+                &mut health,
+                FoodTarget::Miss,
+            ));
             assert_eq!(health.health, f[5].parse().unwrap());
             assert_eq!(health.hurt_timer, f[6].parse().unwrap());
             let slot = inventory
@@ -122,5 +152,84 @@ mod tests {
                 .unwrap_or("-".into());
             assert_eq!(slot, f[7]);
         }
+    }
+
+    #[test]
+    fn passive_target_food_use_matches_native_block_then_item_route() {
+        let mut count = 0;
+        for row in include_str!("../../../tests/fixtures/food_passive/native.tsv")
+            .lines()
+            .skip(1)
+        {
+            let f: Vec<u16> = row
+                .split('\t')
+                .map(|value| value.parse().unwrap())
+                .collect();
+            let mut inventory = Inventory::new();
+            inventory
+                .set_slot(0, Some(ItemStack::new(260, 1, 0).unwrap()))
+                .unwrap();
+            let mut health = UnarmoredHealth {
+                health: 10,
+                previous_health: 0,
+                hurt_timer: 3,
+                max_hurt_timer: 20,
+                last_damage: 0,
+                hurt_animation: 0,
+            };
+            let used = use_selected_food_after_block(
+                &mut inventory,
+                &mut health,
+                FoodTarget::Block {
+                    id: f[0] as u8,
+                    metadata: f[1] as u8,
+                },
+            );
+            assert_eq!(used, f[4] == 1, "{row}");
+            assert_eq!(health.health, i32::from(f[5]), "{row}");
+            let slot_empty = inventory.stack_at(0).unwrap().is_none();
+            assert_eq!(slot_empty, f[6] == 1, "{row}");
+            count += 1;
+        }
+        assert_eq!(count, 2208);
+    }
+
+    #[test]
+    fn active_or_unknown_block_keeps_food_for_the_block_interaction() {
+        let mut inventory = Inventory::new();
+        inventory
+            .set_slot(0, Some(ItemStack::new(260, 1, 0).unwrap()))
+            .unwrap();
+        let mut health = UnarmoredHealth {
+            health: 10,
+            previous_health: 0,
+            hurt_timer: 3,
+            max_hurt_timer: 20,
+            last_damage: 0,
+            hurt_animation: 0,
+        };
+        assert!(!use_selected_food_after_block(
+            &mut inventory,
+            &mut health,
+            FoodTarget::Block {
+                id: 64,
+                metadata: 0,
+            },
+        ));
+        assert!(!use_selected_food_after_block(
+            &mut inventory,
+            &mut health,
+            FoodTarget::Block {
+                id: 54,
+                metadata: 0,
+            },
+        ));
+        assert!(!use_selected_food_after_block(
+            &mut inventory,
+            &mut health,
+            FoodTarget::Unsupported,
+        ));
+        assert_eq!(health.health, 10);
+        assert_eq!(inventory.selected_stack().unwrap().count(), 1);
     }
 }

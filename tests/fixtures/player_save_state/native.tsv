@@ -1,0 +1,12 @@
+# native player saver: sn.d -> ls.b -> gs.b; memory-only synthetic player
+list	Pos	6	3
+pos	0	6	bfb999999999999a
+pos	1	6	4050400000000000
+pos	2	6	403019999999999a
+short	Health	2	17
+short	Air	2	321
+short	Fire	2	-80
+list	Inventory	10	3
+item	1	0	2	1	1	5	2	0
+item	1	35	2	17	1	2	2	3
+item	1	100	2	298	1	1	2	7

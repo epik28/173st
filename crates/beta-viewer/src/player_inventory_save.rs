@@ -19,6 +19,9 @@ pub enum InventorySaveError {
     Nbt(nbt::NbtError),
     InvalidPlayer,
     DuplicatePlayerField(&'static str),
+    InvalidPlayerFieldType(&'static str),
+    InvalidPosition,
+    NonFinitePosition(usize),
     InvalidInventoryType,
     InvalidStack,
     InvalidStackField(&'static str),
@@ -41,6 +44,15 @@ impl std::fmt::Display for InventorySaveError {
             Self::Nbt(error) => write!(f, "NBT round trip: {error}"),
             Self::InvalidPlayer => f.write_str("player data must be an NBT compound"),
             Self::DuplicatePlayerField(name) => write!(f, "duplicate player field {name}"),
+            Self::InvalidPlayerFieldType(name) => {
+                write!(f, "Player.{name} has an unexpected NBT type")
+            }
+            Self::InvalidPosition => {
+                f.write_str("Player.Pos must be a three-element list of NBT doubles")
+            }
+            Self::NonFinitePosition(axis) => {
+                write!(f, "player position axis {axis} is not finite")
+            }
             Self::InvalidInventoryType => f.write_str("Player.Inventory must be a compound list"),
             Self::InvalidStack => f.write_str("inventory entry must be an NBT compound"),
             Self::InvalidStackField(name) => write!(f, "invalid inventory stack field {name}"),
@@ -69,6 +81,18 @@ impl From<nbt::NbtError> for InventorySaveError {
     fn from(value: nbt::NbtError) -> Self {
         Self::Nbt(value)
     }
+}
+
+/// Supported in-memory values for the native Beta player save fields handled
+/// here. `inventory` represents the 36 main slots; existing armor slots and
+/// all item/player extensions are retained opaquely by the NBT updater.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayerSaveState {
+    pub position: [f64; 3],
+    pub health: i16,
+    pub air: i16,
+    pub fire: i16,
+    pub inventory: Inventory,
 }
 
 /// Return an in-memory copy of a `level.dat` root with `Data.Player.Inventory`
@@ -102,6 +126,125 @@ pub fn with_level_inventory(
     let bytes = nbt::write_named(&updated_root, nbt::Limits::default())?;
     let (round_tripped, _) = nbt::read_named(&bytes, nbt::Limits::default())?;
     Ok(round_tripped)
+}
+
+/// Return an in-memory copy of a `level.dat` root with native player position,
+/// health, air, fire, and main inventory values updated. Existing unknown
+/// fields, entity state not modeled by this type, and armor inventory entries
+/// are retained; compound field order may be canonicalized by the NBT round trip.
+/// A write/read pass validates NBT representability;
+/// this function does not access or write a file and is not a complete world
+/// save implementation.
+pub fn with_level_player_state(
+    root: &NamedTag,
+    state: &PlayerSaveState,
+) -> Result<NamedTag, InventorySaveError> {
+    let Tag::Compound(root_fields) = &root.value else {
+        return Err(InventorySaveError::InvalidRoot);
+    };
+    let data_index = unique_index(root_fields, "Data")?.ok_or(InventorySaveError::InvalidData)?;
+    let Tag::Compound(data_fields) = &root_fields[data_index].1 else {
+        return Err(InventorySaveError::InvalidData);
+    };
+    let player_index =
+        unique_index(data_fields, "Player")?.ok_or(InventorySaveError::MissingPlayer)?;
+    let updated_player = with_player_save_state(&data_fields[player_index].1, state)?;
+
+    let mut updated_data = data_fields.clone();
+    updated_data[player_index].1 = updated_player;
+    let mut updated_root = root.clone();
+    let Tag::Compound(updated_root_fields) = &mut updated_root.value else {
+        unreachable!("root compound checked above")
+    };
+    updated_root_fields[data_index].1 = Tag::Compound(updated_data);
+
+    let bytes = nbt::write_named(&updated_root, nbt::Limits::default())?;
+    let (round_tripped, consumed) = nbt::read_named(&bytes, nbt::Limits::default())?;
+    debug_assert_eq!(consumed, bytes.len());
+    Ok(round_tripped)
+}
+
+/// Return a copied Player compound with the supported native save fields
+/// updated. Existing fields must have their native types and unique names;
+/// missing supported fields are appended. Unmodeled Player and stack fields
+/// remain untouched.
+pub fn with_player_save_state(
+    player: &Tag,
+    state: &PlayerSaveState,
+) -> Result<Tag, InventorySaveError> {
+    let Tag::Compound(fields) = player else {
+        return Err(InventorySaveError::InvalidPlayer);
+    };
+    for (axis, value) in state.position.iter().enumerate() {
+        if !value.is_finite() {
+            return Err(InventorySaveError::NonFinitePosition(axis));
+        }
+    }
+
+    let names = ["Pos", "Health", "Air", "Fire", "Inventory"];
+    let mut indices = [None; 5];
+    for (slot, name) in names.into_iter().enumerate() {
+        let mut found = None;
+        for (index, (field, _)) in fields.iter().enumerate() {
+            if field == name && found.replace(index).is_some() {
+                return Err(InventorySaveError::DuplicatePlayerField(name));
+            }
+        }
+        indices[slot] = found;
+    }
+
+    if let Some(index) = indices[0]
+        && !valid_position_tag(&fields[index].1)
+    {
+        return Err(InventorySaveError::InvalidPosition);
+    }
+    for (index, name) in [(1, "Health"), (2, "Air"), (3, "Fire")] {
+        if let Some(field_index) = indices[index]
+            && !matches!(&fields[field_index].1, Tag::Short(_))
+        {
+            return Err(InventorySaveError::InvalidPlayerFieldType(name));
+        }
+    }
+
+    let empty_inventory = Tag::List {
+        element_type: TagType::Compound,
+        values: Vec::new(),
+    };
+    let inventory_source = indices[4]
+        .map(|index| fields[index].1.clone())
+        .unwrap_or(empty_inventory);
+    validate_inventory(&inventory_source)?;
+    let encoded_inventory = encode_inventory(&inventory_source, &state.inventory)?;
+
+    let values = [
+        Tag::List {
+            element_type: TagType::Double,
+            values: state.position.into_iter().map(Tag::Double).collect(),
+        },
+        Tag::Short(state.health),
+        Tag::Short(state.air),
+        Tag::Short(state.fire),
+        encoded_inventory,
+    ];
+    let mut updated = fields.clone();
+    for ((name, value), index) in names.into_iter().zip(values).zip(indices) {
+        if let Some(index) = index {
+            updated[index].1 = value;
+        } else {
+            updated.push((name.into(), value));
+        }
+    }
+    Ok(Tag::Compound(updated))
+}
+
+fn valid_position_tag(value: &Tag) -> bool {
+    matches!(
+        value,
+        Tag::List {
+            element_type: TagType::Double,
+            values
+        } if values.len() == 3 && values.iter().all(|value| matches!(value, Tag::Double(_)))
+    )
 }
 
 fn unique_index(
@@ -645,6 +788,265 @@ mod tests {
         assert_eq!(
             with_level_inventory(&no_inventory, &inventory),
             Err(InventorySaveError::MissingInventoryForNonempty)
+        );
+    }
+
+    fn native_state() -> PlayerSaveState {
+        let mut inventory = Inventory::new();
+        set(&mut inventory, 0, ItemStack::new(1, 5, 0).unwrap());
+        set(&mut inventory, 35, ItemStack::new(17, 2, 3).unwrap());
+        PlayerSaveState {
+            position: [-0.1, 65.0, 16.1],
+            health: 17,
+            air: 321,
+            fire: -80,
+            inventory,
+        }
+    }
+
+    fn find_field<'a>(fields: &'a [(String, Tag)], name: &str) -> &'a Tag {
+        &fields.iter().find(|(field, _)| field == name).unwrap().1
+    }
+
+    fn native_projection(player: &Tag) -> Vec<String> {
+        let Tag::Compound(fields) = player else {
+            panic!("player compound")
+        };
+        let mut rows = Vec::new();
+        let Tag::List {
+            element_type,
+            values: positions,
+        } = find_field(fields, "Pos")
+        else {
+            panic!("Pos list")
+        };
+        rows.push(format!(
+            "list\tPos\t{}\t{}",
+            *element_type as u8,
+            positions.len()
+        ));
+        for (index, position) in positions.iter().enumerate() {
+            let Tag::Double(value) = position else {
+                panic!("Pos double")
+            };
+            rows.push(format!(
+                "pos\t{index}\t{}\t{:016x}",
+                TagType::Double as u8,
+                value.to_bits()
+            ));
+        }
+        for name in ["Health", "Air", "Fire"] {
+            let Tag::Short(value) = find_field(fields, name) else {
+                panic!("{name} short")
+            };
+            rows.push(format!("short\t{name}\t{}\t{value}", TagType::Short as u8));
+        }
+        let Tag::List {
+            element_type,
+            values: stacks,
+        } = find_field(fields, "Inventory")
+        else {
+            panic!("Inventory list")
+        };
+        rows.push(format!(
+            "list\tInventory\t{}\t{}",
+            *element_type as u8,
+            stacks.len()
+        ));
+        for stack in stacks {
+            let Tag::Compound(stack_fields) = stack else {
+                panic!("stack compound")
+            };
+            let mut row = String::from("item");
+            for (name, tag_type) in [
+                ("Slot", TagType::Byte),
+                ("id", TagType::Short),
+                ("Count", TagType::Byte),
+                ("Damage", TagType::Short),
+            ] {
+                let value = find_field(stack_fields, name);
+                row.push_str(&format!("\t{}\t", tag_type as u8));
+                match value {
+                    Tag::Byte(value) => row.push_str(&value.to_string()),
+                    Tag::Short(value) => row.push_str(&value.to_string()),
+                    _ => panic!("{name} native tag type"),
+                }
+            }
+            rows.push(row);
+        }
+        rows
+    }
+
+    #[test]
+    fn native_player_state_fields_match_oracle_and_round_trip_without_losing_unknown_tags() {
+        let armor = Tag::Compound(vec![
+            ("Slot".into(), Tag::Byte(100)),
+            ("id".into(), Tag::Short(298)),
+            ("Count".into(), Tag::Byte(1)),
+            ("Damage".into(), Tag::Short(7)),
+            ("FutureArmorField".into(), Tag::Int(987)),
+        ]);
+        let mut input_player = player(vec![stack(0, 1, 3, 0), stack(35, 17, 2, 3), armor.clone()]);
+        let Tag::Compound(fields) = &mut input_player else {
+            unreachable!()
+        };
+        fields.extend([
+            (
+                "Pos".into(),
+                Tag::List {
+                    element_type: TagType::Double,
+                    values: vec![Tag::Double(1.0), Tag::Double(2.0), Tag::Double(3.0)],
+                },
+            ),
+            ("Health".into(), Tag::Short(10)),
+            ("Air".into(), Tag::Short(300)),
+            ("Fire".into(), Tag::Short(0)),
+            (
+                "FuturePlayerExtension".into(),
+                Tag::ByteArray(vec![1, -1, 42]),
+            ),
+        ]);
+        let input = level(input_player);
+        let before = input.clone();
+
+        let output = with_level_player_state(&input, &native_state()).unwrap();
+
+        assert_eq!(input, before);
+        let encoded = nbt::write_named(&output, nbt::Limits::default()).unwrap();
+        let (decoded, consumed) = nbt::read_named(&encoded, nbt::Limits::default()).unwrap();
+        assert_eq!(consumed, encoded.len());
+        assert_eq!(decoded, output);
+        let Tag::Compound(root_fields) = &decoded.value else {
+            panic!("root compound")
+        };
+        let Tag::Compound(data_fields) = find_field(root_fields, "Data") else {
+            panic!("Data compound")
+        };
+        let output_player = find_field(data_fields, "Player");
+        let projection = native_projection(output_player);
+        let expected: Vec<_> = include_str!("../../../tests/fixtures/player_save_state/native.tsv")
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(projection, expected);
+
+        let Tag::Compound(player_fields) = output_player else {
+            panic!("player compound")
+        };
+        assert!(player_fields.contains(&("UnknownPlayerField".into(), Tag::Long(1234))));
+        assert!(player_fields.contains(&(
+            "FuturePlayerExtension".into(),
+            Tag::ByteArray(vec![1, -1, 42])
+        )));
+        let Tag::List { values, .. } = find_field(player_fields, "Inventory") else {
+            panic!("Inventory list")
+        };
+        let saved_armor = values
+            .iter()
+            .find(|stack| matches!(stack, Tag::Compound(stack_fields) if matches!(unique_field(stack_fields, "Slot"), Ok(Some(Tag::Byte(100))))) )
+            .unwrap();
+        let Tag::Compound(saved_armor_fields) = saved_armor else {
+            panic!("armor compound")
+        };
+        assert_eq!(
+            find_field(saved_armor_fields, "FutureArmorField"),
+            &Tag::Int(987)
+        );
+        let Tag::Compound(first_stack) = &values[0] else {
+            panic!("main stack")
+        };
+        assert!(first_stack.contains(&("FutureStackField".into(), Tag::String("preserve".into()))));
+    }
+
+    #[test]
+    fn full_player_state_adds_absent_native_fields_and_an_empty_inventory_list() {
+        let input = level(Tag::Compound(vec![(
+            "Unknown".into(),
+            Tag::String("keep".into()),
+        )]));
+        let output = with_level_player_state(&input, &native_state()).unwrap();
+        let Tag::Compound(root_fields) = output.value else {
+            panic!("root")
+        };
+        let Tag::Compound(data_fields) = find_field(&root_fields, "Data") else {
+            panic!("Data")
+        };
+        let Tag::Compound(player_fields) = find_field(data_fields, "Player") else {
+            panic!("Player")
+        };
+        assert!(
+            matches!(find_field(player_fields, "Pos"), Tag::List { element_type: TagType::Double, values } if values.len() == 3)
+        );
+        assert!(matches!(
+            find_field(player_fields, "Health"),
+            Tag::Short(17)
+        ));
+        assert!(matches!(find_field(player_fields, "Air"), Tag::Short(321)));
+        assert!(matches!(find_field(player_fields, "Fire"), Tag::Short(-80)));
+        assert!(
+            matches!(find_field(player_fields, "Inventory"), Tag::List { element_type: TagType::Compound, values } if values.len() == 2)
+        );
+    }
+
+    #[test]
+    fn full_player_state_refuses_ambiguous_or_malformed_supported_fields() {
+        let state = native_state();
+        let valid_pos = Tag::List {
+            element_type: TagType::Double,
+            values: vec![Tag::Double(0.0), Tag::Double(0.0), Tag::Double(0.0)],
+        };
+        for malformed in [
+            Tag::List {
+                element_type: TagType::Double,
+                values: vec![Tag::Double(0.0), Tag::Double(0.0)],
+            },
+            Tag::List {
+                element_type: TagType::Float,
+                values: vec![Tag::Float(0.0), Tag::Float(0.0), Tag::Float(0.0)],
+            },
+            Tag::List {
+                element_type: TagType::Double,
+                values: vec![Tag::Double(0.0), Tag::Int(0), Tag::Double(0.0)],
+            },
+        ] {
+            let source = Tag::Compound(vec![("Pos".into(), malformed)]);
+            assert_eq!(
+                with_player_save_state(&source, &state),
+                Err(InventorySaveError::InvalidPosition)
+            );
+        }
+        for name in ["Health", "Air", "Fire", "Inventory"] {
+            let mut fields = vec![("Pos".into(), valid_pos.clone())];
+            fields.push((
+                name.into(),
+                if name == "Inventory" {
+                    Tag::List {
+                        element_type: TagType::Byte,
+                        values: vec![Tag::Byte(1)],
+                    }
+                } else {
+                    Tag::Int(1)
+                },
+            ));
+            assert!(
+                with_player_save_state(&Tag::Compound(fields), &state).is_err(),
+                "{name}"
+            );
+        }
+        let duplicate_pos = Tag::Compound(vec![
+            ("Pos".into(), valid_pos.clone()),
+            ("Pos".into(), valid_pos),
+        ]);
+        assert_eq!(
+            with_player_save_state(&duplicate_pos, &state),
+            Err(InventorySaveError::DuplicatePlayerField("Pos"))
+        );
+        let mut non_finite = state.clone();
+        non_finite.position[1] = f64::NAN;
+        assert_eq!(
+            with_player_save_state(&Tag::Compound(vec![]), &non_finite),
+            Err(InventorySaveError::NonFinitePosition(1))
         );
     }
 }

@@ -4660,23 +4660,28 @@ impl ApplicationHandler for App {
                     }
                     return;
                 }
-                if !breaking
-                    && let Some(stack) = self.inventory.selected_stack()
-                    && beta_core::food::use_food(stack.id(), stack.count(), 20, 0, 20).is_some()
-                {
+                if !breaking {
                     self.update_aimed_target();
-                    // Unknown block activation orders remain gated.
-                    if (self.target_status == "no target"
-                        || self.aimed_hit.is_some_and(|hit| {
-                            food_runtime::passive_target(Some((hit.id, hit.metadata)))
-                        }))
-                        && let Some(health) = &mut self.fall_health
-                        && food_runtime::use_selected_food(&mut self.inventory, &mut health.health)
-                            .is_some()
+                    let target = if let Some(hit) = self.aimed_hit {
+                        food_runtime::FoodTarget::Block {
+                            id: hit.id,
+                            metadata: hit.metadata,
+                        }
+                    } else if self.target_status == "no target" {
+                        food_runtime::FoodTarget::Miss
+                    } else {
+                        food_runtime::FoodTarget::Unsupported
+                    };
+                    if let Some(health) = &mut self.fall_health
+                        && food_runtime::use_selected_food_after_block(
+                            &mut self.inventory,
+                            &mut health.health,
+                            target,
+                        )
                     {
                         self.saved_health = health.health.health.clamp(0, 20) as i16;
+                        return;
                     }
-                    return;
                 }
                 if let Err(error) = self.interact(breaking) {
                     self.target_status = format!("action rejected: {error}");
