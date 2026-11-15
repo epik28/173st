@@ -156,6 +156,7 @@ pub enum ViewError {
     InvalidMetadata(u8),
     InvalidTile(u16),
     InvalidFace(u8),
+    InvalidMeshSection(u8),
     MeshLimitExceeded { vertices: usize, indices: usize },
     IndexOverflow,
     InvalidCamera,
@@ -196,6 +197,9 @@ impl fmt::Display for ViewError {
             }
             Self::InvalidTile(value) => write!(f, "atlas tile {value} exceeds 0..=255"),
             Self::InvalidFace(value) => write!(f, "face {value} exceeds 0..=5"),
+            Self::InvalidMeshSection(value) => {
+                write!(f, "mesh section {value} exceeds 0..=7")
+            }
             Self::MeshLimitExceeded { vertices, indices } => write!(
                 f,
                 "mesh limit exceeded ({vertices} vertices, {indices} indices)"
@@ -754,7 +758,7 @@ impl Scene {
     /// Deterministic face mesh in world block coordinates. Unsupported states are omitted
     /// and counted once per occupied block. Adjacent supported full cubes share no face.
     pub fn mesh(&self, limits: MeshLimits) -> Result<Mesh, ViewError> {
-        self.mesh_impl(limits, None, None, None)
+        self.mesh_impl(limits, None, None, None, None)
     }
 
     /// Builds the extended render mesh using exact palette colors supplied by the caller.
@@ -764,7 +768,7 @@ impl Scene {
     where
         F: FnMut(u8, u8, i32, i32) -> u32,
     {
-        self.mesh_impl(limits, Some(&mut tint), None, None)
+        self.mesh_impl(limits, Some(&mut tint), None, None, None)
     }
 
     /// Builds a tinted render mesh and carries a source-block emission minimum on every
@@ -779,7 +783,13 @@ impl Scene {
         F: FnMut(u8, u8, i32, i32) -> u32,
         G: FnMut(u8) -> u8,
     {
-        self.mesh_impl(limits, Some(&mut tint), Some(&mut emission_minimum), None)
+        self.mesh_impl(
+            limits,
+            Some(&mut tint),
+            Some(&mut emission_minimum),
+            None,
+            None,
+        )
     }
 
     /// Builds only selected chunk meshes while retaining the complete scene for
@@ -800,6 +810,33 @@ impl Scene {
             Some(&mut tint),
             Some(&mut emission_minimum),
             Some(chunks),
+            None,
+        )
+    }
+
+    /// Builds one 16-block-high render section from a chunk. Section zero covers Y 0..16;
+    /// section seven covers Y 112..128. Neighbor visibility and lighting use the full scene.
+    pub fn mesh_section_with_tint_and_emission<F, G>(
+        &self,
+        limits: MeshLimits,
+        chunk: (i32, i32),
+        section_y: u8,
+        mut tint: F,
+        mut emission_minimum: G,
+    ) -> Result<Mesh, ViewError>
+    where
+        F: FnMut(u8, u8, i32, i32) -> u32,
+        G: FnMut(u8) -> u8,
+    {
+        if section_y >= 8 {
+            return Err(ViewError::InvalidMeshSection(section_y));
+        }
+        self.mesh_impl(
+            limits,
+            Some(&mut tint),
+            Some(&mut emission_minimum),
+            None,
+            Some((chunk, section_y)),
         )
     }
 
@@ -809,6 +846,7 @@ impl Scene {
         mut tint: Option<&mut dyn FnMut(u8, u8, i32, i32) -> u32>,
         mut emission_minimum: Option<&mut dyn FnMut(u8) -> u8>,
         only_chunks: Option<&[(i32, i32)]>,
+        only_section: Option<((i32, i32), u8)>,
     ) -> Result<Mesh, ViewError> {
         let mut mesh = Mesh::default();
         let vertex_limit = limits.max_vertices.min(MAX_MESH_VERTICES);
@@ -823,11 +861,16 @@ impl Scene {
             .min_chunk_z
             .checked_mul(16)
             .ok_or(ViewError::InvalidSceneBounds)?;
+        let y_start = only_section.map_or(0, |(_, section_y)| section_y * 16);
+        let y_end = y_start + if only_section.is_some() { 16 } else { 128 };
         for chunk_z in 0..self.bounds.depth {
             for chunk_x in 0..self.bounds.width {
                 let cx = self.bounds.min_chunk_x + i32::from(chunk_x);
                 let cz = self.bounds.min_chunk_z + i32::from(chunk_z);
                 if only_chunks.is_some_and(|selected| !selected.contains(&(cx, cz))) {
+                    continue;
+                }
+                if only_section.is_some_and(|(selected_chunk, _)| selected_chunk != (cx, cz)) {
                     continue;
                 }
                 let Some(chunk) = self.chunks.get(&(cx, cz)) else {
@@ -836,7 +879,7 @@ impl Scene {
                 let block_ids = chunk.raw_arrays().0;
                 for local_x in 0..16_u8 {
                     for local_z in 0..16_u8 {
-                        for y in 0..128_u8 {
+                        for y in y_start..y_end {
                             let block_index = usize::from(y)
                                 + usize::from(local_z) * 128
                                 + usize::from(local_x) * 2048;
@@ -2151,6 +2194,259 @@ mod tests {
             .unwrap();
         assert_eq!(updated.visible_faces, 6);
         assert_eq!(updated.vertices.len(), 24);
+    }
+
+    #[test]
+    fn section_mesh_preserves_cross_section_and_cross_chunk_occlusion() {
+        let mut west = ChunkData::new();
+        let mut east = ChunkData::new();
+        for y in [15, 16] {
+            west.set(
+                15,
+                y,
+                4,
+                beta_core::chunk::BlockData {
+                    id: 1,
+                    sky_light: 12,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            east.set(
+                0,
+                y,
+                4,
+                beta_core::chunk::BlockData {
+                    id: 1,
+                    sky_light: 9,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        let scene = Scene::new(
+            SceneBounds::new(0, 0, 2, 1).unwrap(),
+            vec![
+                SceneChunk {
+                    x: 0,
+                    z: 0,
+                    data: west,
+                },
+                SceneChunk {
+                    x: 1,
+                    z: 0,
+                    data: east,
+                },
+            ],
+            vec![mapping(1)],
+        )
+        .unwrap();
+        let tint = |_, _, _, _| 0x00ff_ffff;
+        let emission = |_| 0;
+        let selected = scene
+            .mesh_chunks_with_tint_and_emission(MeshLimits::default(), &[(0, 0)], tint, emission)
+            .unwrap();
+        assert_eq!(selected.visible_faces, 8);
+        assert_eq!(selected.vertices.len(), 32);
+
+        for section_y in 0..=1 {
+            let section = scene
+                .mesh_section_with_tint_and_emission(
+                    MeshLimits::default(),
+                    (0, 0),
+                    section_y,
+                    tint,
+                    emission,
+                )
+                .unwrap();
+            let start = usize::from(section_y) * 16;
+            assert_eq!(section.visible_faces, 4);
+            assert_eq!(section.vertices, selected.vertices[start..start + 16]);
+            let expected_indices: Vec<_> = selected.indices[start / 4 * 6..(start + 16) / 4 * 6]
+                .iter()
+                .map(|index| index - start as u32)
+                .collect();
+            assert_eq!(section.indices, expected_indices);
+            assert!(section.vertices.iter().all(|vertex| {
+                vertex.position[1] >= f32::from(section_y * 16)
+                    && vertex.position[1] <= f32::from(section_y * 16 + 16)
+            }));
+        }
+
+        // The neighbor blocks in the east chunk hide the west blocks' east faces,
+        // while the blocks in the adjacent Y section hide their top/bottom faces.
+        assert!(
+            selected.vertices[..16]
+                .iter()
+                .all(|vertex| vertex.position[0] <= 16.0)
+        );
+        assert!(selected.vertices[..16].chunks_exact(4).all(|face| {
+            let a = Vec3::from_array(face[0].position);
+            let b = Vec3::from_array(face[1].position);
+            let c = Vec3::from_array(face[2].position);
+            (b - a).cross(c - a).x <= 0.0
+        }));
+        assert!(matches!(
+            scene.mesh_section_with_tint_and_emission(
+                MeshLimits::default(),
+                (0, 0),
+                8,
+                tint,
+                emission,
+            ),
+            Err(ViewError::InvalidMeshSection(8))
+        ));
+
+        let mut top_data = ChunkData::new();
+        top_data
+            .set(
+                2,
+                127,
+                3,
+                beta_core::chunk::BlockData {
+                    id: 1,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let top_scene = Scene::new(
+            SceneBounds::new(0, 0, 1, 1).unwrap(),
+            vec![SceneChunk {
+                x: 0,
+                z: 0,
+                data: top_data,
+            }],
+            vec![mapping(1)],
+        )
+        .unwrap();
+        let full_top = top_scene.mesh(MeshLimits::default()).unwrap();
+        let section_top = top_scene
+            .mesh_section_with_tint_and_emission(MeshLimits::default(), (0, 0), 7, tint, emission)
+            .unwrap();
+        assert_eq!(section_top.vertices, full_top.vertices);
+        assert_eq!(section_top.indices, full_top.indices);
+        assert_eq!(section_top.visible_faces, full_top.visible_faces);
+    }
+
+    #[test]
+    fn section_mesh_multiset_matches_mixed_multi_chunk_meshes() {
+        type VertexKey = ([u32; 3], [u32; 2], u8, u8, u8, u32, [u32; 3], bool);
+        let vertex_key = |vertex: Vertex| -> VertexKey {
+            (
+                vertex.position.map(f32::to_bits),
+                vertex.uv.map(f32::to_bits),
+                vertex.block_light,
+                vertex.sky_light,
+                vertex.minimum_light,
+                vertex.shade.to_bits(),
+                vertex.tint.map(f32::to_bits),
+                vertex.tint_after_light,
+            )
+        };
+        let triangle_multiset = |mesh: &Mesh| {
+            let mut triangles = Vec::with_capacity(mesh.indices.len() / 3);
+            for triangle in mesh.indices.chunks_exact(3) {
+                let mut key = [
+                    vertex_key(mesh.vertices[triangle[0] as usize]),
+                    vertex_key(mesh.vertices[triangle[1] as usize]),
+                    vertex_key(mesh.vertices[triangle[2] as usize]),
+                ];
+                key.sort_unstable();
+                triangles.push(key);
+            }
+            triangles.sort_unstable();
+            triangles
+        };
+
+        let mut chunks = Vec::new();
+        // Four chunks, four corner columns per chunk, and a deterministic mixture of
+        // full cubes, transparent cubes, partial blocks, plants, and attached blocks.
+        // Populate every vertical section and both sides of the 16-block section edges.
+        for chunk_z in 0..2_i32 {
+            for chunk_x in 0..2_i32 {
+                let mut data = ChunkData::new();
+                for &local_x in &[0_u8, 1, 14, 15] {
+                    for &local_z in &[0_u8, 1, 14, 15] {
+                        for y in 0..128_u8 {
+                            let world_x = chunk_x * 16 + i32::from(local_x);
+                            let world_z = chunk_z * 16 + i32::from(local_z);
+                            let selector =
+                                (world_x * 13 + world_z * 7 + i32::from(y) * 3).rem_euclid(17);
+                            if selector >= 7 {
+                                continue;
+                            }
+                            let (id, metadata) = match selector {
+                                0 => (1, 0),
+                                1 => (2, 0),
+                                2 => (20, 0),
+                                3 => (53, 0),
+                                4 => (44, 0),
+                                5 => (65, 2),
+                                _ => (50, 5),
+                            };
+                            data.set(
+                                local_x,
+                                y,
+                                local_z,
+                                beta_core::chunk::BlockData {
+                                    id,
+                                    metadata,
+                                    block_light: ((world_x + world_z + i32::from(y)) & 15) as u8,
+                                    sky_light: ((world_x * 3 + world_z + i32::from(y)) & 15) as u8,
+                                },
+                            )
+                            .unwrap();
+                        }
+                    }
+                }
+                chunks.push(SceneChunk {
+                    x: chunk_x,
+                    z: chunk_z,
+                    data,
+                });
+            }
+        }
+        let scene = Scene::new(
+            SceneBounds::new(0, 0, 2, 2).unwrap(),
+            chunks,
+            vec![mapping(1), mapping(2)],
+        )
+        .unwrap();
+        let tint = |id, metadata, x, z| {
+            0xff00_0000
+                | (u32::from(id) << 16)
+                | (u32::from(metadata) << 8)
+                | ((x ^ z) as u8 as u32)
+        };
+        let emission = |id| id % 16;
+        let limits = MeshLimits::default();
+        let chunk_coords = [(0, 0), (1, 0), (0, 1), (1, 1)];
+
+        for chunk in chunk_coords {
+            let full = scene
+                .mesh_chunks_with_tint_and_emission(limits, &[chunk], tint, emission)
+                .unwrap();
+            let expected = triangle_multiset(&full);
+            let mut section_triangles = Vec::new();
+            let mut section_faces = 0;
+            for section_y in 0..8 {
+                let section = scene
+                    .mesh_section_with_tint_and_emission(limits, chunk, section_y, tint, emission)
+                    .unwrap();
+                assert_eq!(section.indices.len() % 3, 0);
+                section_faces += section.visible_faces;
+                section_triangles.extend(triangle_multiset(&section));
+            }
+            section_triangles.sort_unstable();
+            assert_eq!(
+                section_faces, full.visible_faces,
+                "face count differs for chunk {chunk:?}"
+            );
+            assert_eq!(
+                section_triangles, expected,
+                "section triangles differ from full chunk mesh for {chunk:?}"
+            );
+        }
     }
 
     #[test]

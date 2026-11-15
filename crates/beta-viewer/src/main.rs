@@ -113,7 +113,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     scene.enable_fancy_leaves();
     let mut climate_cache = ClimateTintCache::new(metadata.seed);
-    let (chunk_meshes, chunk_fluid_meshes) =
+    let (section_meshes, chunk_meshes, chunk_fluid_meshes) =
         build_chunk_mesh_cache(&scene, &color_maps, &mut climate_cache)?;
     let (visible_faces, unsupported_blocks) = chunk_mesh_stats(&chunk_meshes);
     let fluid_mesh = join_fluid_cache(&chunk_fluid_meshes);
@@ -201,6 +201,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         unsupported_blocks,
         fluid_mesh,
         chunk_meshes,
+        section_meshes,
         chunk_fluid_meshes,
         light_dimension,
         sky_subtraction,
@@ -444,6 +445,136 @@ fn ordered_chunk_meshes<T>(cache: &BTreeMap<(i32, i32), T>) -> Vec<(&(i32, i32),
 
 type ChunkMeshCache = BTreeMap<(i32, i32), Mesh>;
 type ChunkFluidMeshCache = BTreeMap<(i32, i32), FluidMesh>;
+type SectionMeshKey = (i32, i32, u8);
+type SectionMeshCache = BTreeMap<SectionMeshKey, Mesh>;
+type SectionMeshReplacements = BTreeMap<SectionMeshKey, Option<Mesh>>;
+
+fn append_section_mesh(target: &mut Mesh, source: &Mesh) -> Result<(), Box<dyn std::error::Error>> {
+    let base = u32::try_from(target.vertices.len())?;
+    let vertex_count = target
+        .vertices
+        .len()
+        .checked_add(source.vertices.len())
+        .ok_or("combined section vertex count overflow")?;
+    let index_count = target
+        .indices
+        .len()
+        .checked_add(source.indices.len())
+        .ok_or("combined section index count overflow")?;
+    let limits = beta_view::MeshLimits::default();
+    if vertex_count > limits.max_vertices || index_count > limits.max_indices {
+        return Err("combined section mesh exceeds viewer mesh limits".into());
+    }
+    target.vertices.extend_from_slice(&source.vertices);
+    target.indices.reserve(source.indices.len());
+    for &index in &source.indices {
+        target.indices.push(
+            base.checked_add(index)
+                .ok_or("section mesh index overflow while joining chunk")?,
+        );
+    }
+    target.visible_faces = target
+        .visible_faces
+        .checked_add(source.visible_faces)
+        .ok_or("section visible face count overflow")?;
+    target.unsupported_blocks = target
+        .unsupported_blocks
+        .checked_add(source.unsupported_blocks)
+        .ok_or("section unsupported block count overflow")?;
+    Ok(())
+}
+
+fn join_section_meshes(
+    sections: &SectionMeshCache,
+    replacements: &SectionMeshReplacements,
+    chunks: &std::collections::BTreeSet<(i32, i32)>,
+) -> Result<ChunkMeshCache, Box<dyn std::error::Error>> {
+    let mut joined = BTreeMap::new();
+    for &(x, z) in chunks {
+        let mut mesh = Mesh::default();
+        for section_y in 0..8_u8 {
+            let key = (x, z, section_y);
+            let section_mesh = match replacements.get(&key) {
+                Some(mesh) => mesh.as_ref(),
+                None => sections.get(&key),
+            };
+            if let Some(section_mesh) = section_mesh {
+                append_section_mesh(&mut mesh, section_mesh)?;
+            }
+        }
+        if !mesh.vertices.is_empty() || mesh.unsupported_blocks != 0 {
+            joined.insert((x, z), mesh);
+        }
+    }
+    Ok(joined)
+}
+
+fn dirty_sections_between(
+    before: &[SceneChunk],
+    after: &[SceneChunk],
+) -> Result<std::collections::BTreeSet<SectionMeshKey>, Box<dyn std::error::Error>> {
+    let mut chunk_keys = std::collections::BTreeSet::new();
+    chunk_keys.extend(before.iter().map(|chunk| (chunk.x, chunk.z)));
+    chunk_keys.extend(after.iter().map(|chunk| (chunk.x, chunk.z)));
+    let after_keys: std::collections::BTreeSet<_> =
+        after.iter().map(|chunk| (chunk.x, chunk.z)).collect();
+    let mut dirty = std::collections::BTreeSet::new();
+    for (chunk_x, chunk_z) in chunk_keys {
+        let before_chunk = before
+            .iter()
+            .find(|chunk| (chunk.x, chunk.z) == (chunk_x, chunk_z));
+        let after_chunk = after
+            .iter()
+            .find(|chunk| (chunk.x, chunk.z) == (chunk_x, chunk_z));
+        if let (Some(old), Some(new)) = (before_chunk, after_chunk)
+            && old.data == new.data
+        {
+            continue;
+        }
+        for local_x in 0..16_u8 {
+            for local_z in 0..16_u8 {
+                for y in 0..128_u8 {
+                    let old = before_chunk
+                        .map(|chunk| chunk.data.get(local_x, y, local_z))
+                        .transpose()?
+                        .unwrap_or_default();
+                    let new = after_chunk
+                        .map(|chunk| chunk.data.get(local_x, y, local_z))
+                        .transpose()?
+                        .unwrap_or_default();
+                    if (old.id, old.metadata, old.block_light, old.sky_light)
+                        == (new.id, new.metadata, new.block_light, new.sky_light)
+                    {
+                        continue;
+                    }
+                    let world_x = chunk_x
+                        .checked_mul(16)
+                        .and_then(|base| base.checked_add(i32::from(local_x)))
+                        .ok_or("mesh diff world x coordinate overflow")?;
+                    let world_z = chunk_z
+                        .checked_mul(16)
+                        .and_then(|base| base.checked_add(i32::from(local_z)))
+                        .ok_or("mesh diff world z coordinate overflow")?;
+                    // Face visibility samples neighbors and their above IDs.
+                    // Keep a two-block vertical halo to cover that dependency.
+                    for affected_y in (i32::from(y) - 2).max(0)..=(i32::from(y) + 2).min(127) {
+                        for affected_z in world_z.saturating_sub(1)..=world_z.saturating_add(1) {
+                            for affected_x in world_x.saturating_sub(1)..=world_x.saturating_add(1)
+                            {
+                                let (section_x, _) = split_block_coord(affected_x);
+                                let (section_z, _) = split_block_coord(affected_z);
+                                if after_keys.contains(&(section_x, section_z)) {
+                                    dirty.insert((section_x, section_z, (affected_y / 16) as u8));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(dirty)
+}
 
 /// Climate is a pure function of seed and coordinates. Keep it across chunk
 /// rebuilds so repeated edits do not recompute the same biome noise.
@@ -487,8 +618,8 @@ fn build_chunk_mesh_cache(
     scene: &Scene,
     color_maps: &beta_viewer::colors::ColorMaps,
     climate_cache: &mut ClimateTintCache,
-) -> Result<(ChunkMeshCache, ChunkFluidMeshCache), Box<dyn std::error::Error>> {
-    let mut opaque = BTreeMap::new();
+) -> Result<(SectionMeshCache, ChunkMeshCache, ChunkFluidMeshCache), Box<dyn std::error::Error>> {
+    let mut sections = BTreeMap::new();
     let mut fluids = BTreeMap::new();
     // `Scene` exposes its bounded rectangle and its selected mesh methods skip
     // unloaded positions, so cache only non-empty geometry.
@@ -496,24 +627,34 @@ fn build_chunk_mesh_cache(
     for z in bounds.min_chunk_z..bounds.min_chunk_z + i32::from(bounds.depth) {
         for x in bounds.min_chunk_x..bounds.min_chunk_x + i32::from(bounds.width) {
             let selected = [(x, z)];
-            let mesh = scene.mesh_chunks_with_tint_and_emission(
-                beta_view::MeshLimits::default(),
-                &selected,
-                |id, metadata, block_x, block_z| {
-                    climate_cache.tint(color_maps, id, metadata, block_x, block_z)
-                },
-                beta_core::light::emission_level,
-            )?;
-            let fluid = scene.fluid_mesh_chunks(beta_view::MeshLimits::default(), &selected)?;
-            if !mesh.vertices.is_empty() || mesh.unsupported_blocks != 0 {
-                opaque.insert((x, z), mesh);
+            for section_y in 0..8_u8 {
+                let mesh = scene.mesh_section_with_tint_and_emission(
+                    beta_view::MeshLimits::default(),
+                    (x, z),
+                    section_y,
+                    |id, metadata, block_x, block_z| {
+                        climate_cache.tint(color_maps, id, metadata, block_x, block_z)
+                    },
+                    beta_core::light::emission_level,
+                )?;
+                if !mesh.vertices.is_empty() || mesh.unsupported_blocks != 0 {
+                    sections.insert((x, z, section_y), mesh);
+                }
             }
+            let fluid = scene.fluid_mesh_chunks(beta_view::MeshLimits::default(), &selected)?;
             if !fluid.vertices.is_empty() {
                 fluids.insert((x, z), fluid);
             }
         }
     }
-    Ok((opaque, fluids))
+    let chunk_keys: std::collections::BTreeSet<_> = (bounds.min_chunk_z
+        ..bounds.min_chunk_z + i32::from(bounds.depth))
+        .flat_map(|z| {
+            (bounds.min_chunk_x..bounds.min_chunk_x + i32::from(bounds.width)).map(move |x| (x, z))
+        })
+        .collect();
+    let opaque = join_section_meshes(&sections, &SectionMeshReplacements::new(), &chunk_keys)?;
+    Ok((sections, opaque, fluids))
 }
 
 type LocalWorldPreview = Option<(std::path::PathBuf, Vec<loader::PreviewSourcePin>, u8)>;
@@ -1404,6 +1545,7 @@ struct App {
     unsupported_blocks: usize,
     fluid_mesh: FluidMesh,
     chunk_meshes: ChunkMeshCache,
+    section_meshes: SectionMeshCache,
     chunk_fluid_meshes: ChunkFluidMeshCache,
     light_dimension: LightDimension,
     sky_subtraction: u8,
@@ -2196,27 +2338,35 @@ impl App {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let trace = std::env::var_os("BETA_TRACE_EDIT_TIMING").is_some();
         let rebuild_start = trace.then(Instant::now);
+        let dirty_start = trace.then(Instant::now);
+        let dirty_sections = dirty_sections_between(&self.scene_chunks, &next_scene_chunks)?;
+        let opaque_dirty_chunks: std::collections::BTreeSet<_> =
+            dirty_sections.iter().map(|&(x, z, _)| (x, z)).collect();
+        let dirty_diff_ms = dirty_start.map(|start| start.elapsed().as_secs_f64() * 1_000.0);
         let mut next_scene = self.scene.clone();
-        for &(x, z) in dirty {
-            if let Some(chunk) = next_scene_chunks
+        for chunk in &next_scene_chunks {
+            let changed = self
+                .scene_chunks
                 .iter()
-                .find(|chunk| chunk.x == x && chunk.z == z)
-            {
+                .find(|before| before.x == chunk.x && before.z == chunk.z)
+                .is_none_or(|before| before.data != chunk.data);
+            if changed || dirty.contains(&(chunk.x, chunk.z)) {
                 next_scene.replace_chunk(chunk.clone())?;
             }
         }
-        let mut opaque_replacements = Vec::with_capacity(dirty.len());
+        let mut section_replacements = SectionMeshReplacements::new();
+        let mut opaque_replacements = Vec::with_capacity(opaque_dirty_chunks.len());
         let mut fluid_replacements = Vec::with_capacity(dirty.len());
         let scene = &next_scene;
         let mesh_start = trace.then(Instant::now);
         let mut opaque_mesh_ms = 0.0;
         let mut fluid_mesh_ms = 0.0;
-        for &(x, z) in dirty {
-            let selected = [(x, z)];
+        for &(x, z, section_y) in &dirty_sections {
             let opaque_start = trace.then(Instant::now);
-            let mesh = scene.mesh_chunks_with_tint_and_emission(
+            let mesh = scene.mesh_section_with_tint_and_emission(
                 beta_view::MeshLimits::default(),
-                &selected,
+                (x, z),
+                section_y,
                 |id, metadata, block_x, block_z| {
                     self.climate_cache
                         .tint(&self.color_maps, id, metadata, block_x, block_z)
@@ -2226,15 +2376,29 @@ impl App {
             if let Some(start) = opaque_start {
                 opaque_mesh_ms += start.elapsed().as_secs_f64() * 1_000.0;
             }
-            let opaque =
-                (!(mesh.vertices.is_empty() && mesh.unsupported_blocks == 0)).then_some(mesh);
+            if mesh.vertices.is_empty() && mesh.unsupported_blocks == 0 {
+                section_replacements.insert((x, z, section_y), None);
+            } else {
+                section_replacements.insert((x, z, section_y), Some(mesh));
+            }
+        }
+        let join_start = trace.then(Instant::now);
+        for &(x, z) in &opaque_dirty_chunks {
+            let one_chunk = std::collections::BTreeSet::from([(x, z)]);
+            let mesh =
+                join_section_meshes(&self.section_meshes, &section_replacements, &one_chunk)?
+                    .remove(&(x, z));
+            opaque_replacements.push(((x, z), mesh));
+        }
+        let section_join_ms = join_start.map(|start| start.elapsed().as_secs_f64() * 1_000.0);
+        for &(x, z) in dirty {
+            let selected = [(x, z)];
             let fluid_start = trace.then(Instant::now);
             let fluid = scene.fluid_mesh_chunks(beta_view::MeshLimits::default(), &selected)?;
             if let Some(start) = fluid_start {
                 fluid_mesh_ms += start.elapsed().as_secs_f64() * 1_000.0;
             }
             let fluid = (!fluid.vertices.is_empty()).then_some(fluid);
-            opaque_replacements.push(((x, z), opaque));
             fluid_replacements.push(((x, z), fluid));
         }
         let fluid_changed = fluid_cache_changed(&self.chunk_fluid_meshes, &fluid_replacements);
@@ -2243,7 +2407,12 @@ impl App {
         });
         let mesh_ms = mesh_start.map(|start| start.elapsed().as_secs_f64() * 1_000.0);
         let upload_start = trace.then(Instant::now);
-        self.upload_dirty_meshes(dirty, &opaque_replacements, next_fluid_mesh.as_ref())?;
+        let opaque_dirty_chunks: Vec<_> = opaque_dirty_chunks.into_iter().collect();
+        self.upload_dirty_meshes(
+            &opaque_dirty_chunks,
+            &opaque_replacements,
+            next_fluid_mesh.as_ref(),
+        )?;
         let upload_ms = upload_start.map(|start| start.elapsed().as_secs_f64() * 1_000.0);
         for (key, mesh) in opaque_replacements {
             if let Some(mesh) = mesh {
@@ -2259,6 +2428,13 @@ impl App {
                 self.chunk_fluid_meshes.remove(&key);
             }
         }
+        for (key, mesh) in section_replacements {
+            if let Some(mesh) = mesh {
+                self.section_meshes.insert(key, mesh);
+            } else {
+                self.section_meshes.remove(&key);
+            }
+        }
         self.scene = next_scene;
         self.scene_chunks = next_scene_chunks;
         self.block_scene = next_block_scene;
@@ -2266,11 +2442,24 @@ impl App {
         if let Some(mesh) = next_fluid_mesh {
             self.fluid_mesh = mesh;
         }
-        if let (Some(start), Some(mesh_ms), Some(upload_ms)) = (rebuild_start, mesh_ms, upload_ms) {
+        if let (
+            Some(start),
+            Some(mesh_ms),
+            Some(upload_ms),
+            Some(dirty_diff_ms),
+            Some(section_join_ms),
+        ) = (
+            rebuild_start,
+            mesh_ms,
+            upload_ms,
+            dirty_diff_ms,
+            section_join_ms,
+        ) {
             eprintln!(
-                "beta-viewer edit timing: rebuild_ms={:.3} mesh_and_fluid_ms={mesh_ms:.3} opaque_mesh_ms={opaque_mesh_ms:.3} fluid_mesh_ms={fluid_mesh_ms:.3} gpu_prepare_ms={upload_ms:.3} dirty_chunks={}",
+                "beta-viewer edit timing: rebuild_ms={:.3} dirty_diff_ms={dirty_diff_ms:.3} section_join_ms={section_join_ms:.3} mesh_and_fluid_ms={mesh_ms:.3} opaque_section_mesh_ms={opaque_mesh_ms:.3} fluid_mesh_ms={fluid_mesh_ms:.3} gpu_prepare_ms={upload_ms:.3} dirty_chunks={} dirty_sections={}",
                 start.elapsed().as_secs_f64() * 1_000.0,
-                dirty.len()
+                dirty.len(),
+                dirty_sections.len()
             );
         }
         Ok(())
@@ -4790,11 +4979,11 @@ mod tests {
         assert!(super::difficulty_from_options("difficulty:bad\n").is_err());
     }
     use super::{
-        ChunkFluidMeshCache, FluidMesh, LightDimension, Vertex, build_atlas_mips,
-        captured_horizontal_water_edit, captured_seed_action_for_edit, fluid_frame_upload_bytes,
-        interaction_shape, local_world_manifest_path, native_packed_vertex_color,
-        preferred_surface_format, saved_vertex_brightness, sort_fluid_quad_indices, srgb_to_linear,
-        sync_edited_blocks,
+        ChunkFluidMeshCache, FluidMesh, LightDimension, Mesh, SectionMeshCache, Vertex,
+        build_atlas_mips, captured_horizontal_water_edit, captured_seed_action_for_edit,
+        fluid_frame_upload_bytes, interaction_shape, local_world_manifest_path,
+        native_packed_vertex_color, preferred_surface_format, saved_vertex_brightness,
+        sort_fluid_quad_indices, srgb_to_linear, sync_edited_blocks,
     };
     use beta_core::{
         block::{BlockEdit, BlockScene, BlockSceneBounds, BlockSceneChunk, RayShape},
@@ -4802,6 +4991,220 @@ mod tests {
     };
     use beta_view::{BlockMapping, BlockStateKey, SceneChunk};
     use beta_viewer::water_runtime::{CapturedSeedAction, WaterRuntime};
+
+    fn scene_chunks_at(coords: &[(i32, i32)]) -> Vec<SceneChunk> {
+        coords
+            .iter()
+            .map(|&(x, z)| SceneChunk {
+                x,
+                z,
+                data: ChunkData::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn section_dirty_diff_tracks_ids_metadata_and_both_light_nibbles() {
+        for state in [
+            BlockData {
+                id: 1,
+                ..Default::default()
+            },
+            BlockData {
+                metadata: 1,
+                ..Default::default()
+            },
+            BlockData {
+                block_light: 1,
+                ..Default::default()
+            },
+            BlockData {
+                sky_light: 1,
+                ..Default::default()
+            },
+        ] {
+            let before = scene_chunks_at(&[(0, 0)]);
+            let mut after = before.clone();
+            after[0].data.set(5, 40, 7, state).unwrap();
+            assert_eq!(
+                super::dirty_sections_between(&before, &after).unwrap(),
+                std::collections::BTreeSet::from([(0, 0, 2)])
+            );
+        }
+    }
+
+    #[test]
+    fn section_dirty_diff_expands_across_all_chunk_faces_at_a_corner() {
+        let keys = [(-1, 1), (-1, 2), (0, 1), (0, 2)];
+        let before = scene_chunks_at(&keys);
+        let mut after = before.clone();
+        let edited_chunk = after
+            .iter_mut()
+            .find(|chunk| (chunk.x, chunk.z) == (-1, 1))
+            .unwrap();
+        edited_chunk
+            .data
+            .set(
+                15,
+                15,
+                15,
+                BlockData {
+                    id: 1,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let dirty = super::dirty_sections_between(&before, &after).unwrap();
+        assert_eq!(dirty.len(), 8);
+        for (x, z) in [(-1, 1), (-1, 2), (0, 1), (0, 2)] {
+            assert!(dirty.contains(&(x, z, 0)));
+            assert!(dirty.contains(&(x, z, 1)));
+        }
+    }
+
+    #[test]
+    fn section_join_offsets_indices_and_sums_chunk_stats() {
+        let vertex = Vertex {
+            position: [0.0; 3],
+            uv: [0.0; 2],
+            block_light: 0,
+            sky_light: 0,
+            minimum_light: 0,
+            shade: 1.0,
+            tint: [1.0; 3],
+            tint_after_light: false,
+        };
+        let section = Mesh {
+            vertices: vec![vertex; 4],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            visible_faces: 1,
+            unsupported_blocks: 2,
+        };
+        let sections = SectionMeshCache::from([((0, 0, 0), section.clone()), ((0, 0, 1), section)]);
+        let joined = super::join_section_meshes(
+            &sections,
+            &super::SectionMeshReplacements::new(),
+            &std::collections::BTreeSet::from([(0, 0)]),
+        )
+        .unwrap();
+        let mesh = &joined[&(0, 0)];
+        assert_eq!(mesh.vertices.len(), 8);
+        assert_eq!(&mesh.indices[6..], &[4, 5, 6, 4, 6, 7]);
+        assert_eq!(mesh.visible_faces, 2);
+        assert_eq!(mesh.unsupported_blocks, 4);
+    }
+
+    #[test]
+    #[ignore = "manual release-mode chunk versus section mesh benchmark"]
+    fn benchmark_full_chunk_and_single_section_mesh_builds() {
+        use std::{hint::black_box, time::Instant};
+
+        let mut data = ChunkData::new();
+        for x in 0..16_u8 {
+            for z in 0..16_u8 {
+                for y in 0..128_u8 {
+                    if (x + y + z) % 2 == 0 {
+                        data.set(
+                            x,
+                            y,
+                            z,
+                            BlockData {
+                                id: 1,
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+        }
+        let mapping = BlockMapping {
+            key: BlockStateKey {
+                id: 1,
+                metadata: 0,
+                above_id: None,
+            },
+            render_type: 0,
+            opaque: true,
+            full_cube: true,
+            alpha_opaque_faces: [true; 6],
+            tiles: [1; 6],
+            supported: true,
+        };
+        let scene = beta_view::Scene::new(
+            beta_view::SceneBounds::new(0, 0, 1, 1).unwrap(),
+            vec![SceneChunk { x: 0, z: 0, data }],
+            vec![mapping],
+        )
+        .unwrap();
+        let limits = beta_view::MeshLimits::default();
+        let selected = [(0, 0)];
+        for _ in 0..3 {
+            black_box(
+                scene
+                    .mesh_chunks_with_tint_and_emission(
+                        limits,
+                        &selected,
+                        |_, _, _, _| 0x00ff_ffff,
+                        |_| 0,
+                    )
+                    .unwrap(),
+            );
+            black_box(
+                scene
+                    .mesh_section_with_tint_and_emission(
+                        limits,
+                        (0, 0),
+                        4,
+                        |_, _, _, _| 0x00ff_ffff,
+                        |_| 0,
+                    )
+                    .unwrap(),
+            );
+        }
+        let rounds = 40;
+        let start = Instant::now();
+        let mut full_vertices = 0_usize;
+        for _ in 0..rounds {
+            full_vertices += black_box(
+                scene
+                    .mesh_chunks_with_tint_and_emission(
+                        limits,
+                        &selected,
+                        |_, _, _, _| 0x00ff_ffff,
+                        |_| 0,
+                    )
+                    .unwrap(),
+            )
+            .vertices
+            .len();
+        }
+        let full_time = start.elapsed();
+        let start = Instant::now();
+        let mut section_vertices = 0_usize;
+        for _ in 0..rounds {
+            section_vertices += black_box(
+                scene
+                    .mesh_section_with_tint_and_emission(
+                        limits,
+                        (0, 0),
+                        4,
+                        |_, _, _, _| 0x00ff_ffff,
+                        |_| 0,
+                    )
+                    .unwrap(),
+            )
+            .vertices
+            .len();
+        }
+        let section_time = start.elapsed();
+        assert!(full_vertices > section_vertices);
+        eprintln!(
+            "section mesh benchmark: rounds={rounds} full_ms={:.3} single_section_ms={:.3} full_vertices={full_vertices} section_vertices={section_vertices}",
+            full_time.as_secs_f64() * 1_000.0,
+            section_time.as_secs_f64() * 1_000.0,
+        );
+    }
 
     #[test]
     fn fluid_cache_updates_match_full_join_order_and_removals() {
