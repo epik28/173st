@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 //! Read-only winit/wgpu rendering shell with fixed-step walking and debug flight.
-//! The scene and CPU mesh are prepared once and held in static GPU buffers.
+//! The scene is prepared once; edited 16³ sections replace only their GPU meshes.
 
 mod armor_runtime;
 mod backend;
@@ -113,9 +113,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     scene.enable_fancy_leaves();
     let mut climate_cache = ClimateTintCache::new(metadata.seed);
-    let (section_meshes, chunk_meshes, chunk_fluid_meshes) =
-        build_chunk_mesh_cache(&scene, &color_maps, &mut climate_cache)?;
-    let (visible_faces, unsupported_blocks) = chunk_mesh_stats(&chunk_meshes);
+    let (section_meshes, chunk_fluid_meshes) =
+        build_section_mesh_cache(&scene, &color_maps, &mut climate_cache)?;
+    let (visible_faces, unsupported_blocks) = section_mesh_stats(&section_meshes);
     let fluid_mesh = join_fluid_cache(&chunk_fluid_meshes);
     let light_dimension = match metadata.dimension {
         0 => LightDimension::Overworld,
@@ -193,14 +193,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let loaded_chunks = scene.loaded_chunks();
     eprintln!(
         "viewer scene: chunks={loaded_chunks}, opaque_vertices={}, water_vertices={}",
-        chunk_mesh_vertex_count(&chunk_meshes),
+        section_mesh_vertex_count(&section_meshes),
         fluid_mesh.vertices.len()
     );
     let mut app = App {
         visible_faces,
         unsupported_blocks,
         fluid_mesh,
-        chunk_meshes,
         section_meshes,
         chunk_fluid_meshes,
         light_dimension,
@@ -341,7 +340,7 @@ fn client_jar_path() -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
     Ok(root)
 }
 
-fn chunk_mesh_stats(cache: &ChunkMeshCache) -> (usize, usize) {
+fn section_mesh_stats(cache: &SectionMeshCache) -> (usize, usize) {
     cache.values().fold((0, 0), |(faces, unsupported), mesh| {
         (
             faces + mesh.visible_faces,
@@ -350,8 +349,17 @@ fn chunk_mesh_stats(cache: &ChunkMeshCache) -> (usize, usize) {
     })
 }
 
-fn chunk_mesh_vertex_count(cache: &ChunkMeshCache) -> usize {
+fn section_mesh_vertex_count(cache: &SectionMeshCache) -> usize {
     cache.values().map(|mesh| mesh.vertices.len()).sum()
+}
+
+fn section_mesh_vertex_count_for_chunks(cache: &SectionMeshCache, chunks: &[(i32, i32)]) -> usize {
+    chunks
+        .iter()
+        .flat_map(|&(x, z)| (0..8_u8).map(move |section_y| (x, z, section_y)))
+        .filter_map(|key| cache.get(&key))
+        .map(|mesh| mesh.vertices.len())
+        .sum()
 }
 
 fn join_fluid_cache(cache: &BTreeMap<(i32, i32), FluidMesh>) -> FluidMesh {
@@ -443,55 +451,20 @@ fn ordered_chunk_meshes<T>(cache: &BTreeMap<(i32, i32), T>) -> Vec<(&(i32, i32),
     chunks
 }
 
-type ChunkMeshCache = BTreeMap<(i32, i32), Mesh>;
 type ChunkFluidMeshCache = BTreeMap<(i32, i32), FluidMesh>;
 type SectionMeshKey = (i32, i32, u8);
 type SectionMeshCache = BTreeMap<SectionMeshKey, Mesh>;
 type SectionMeshReplacements = BTreeMap<SectionMeshKey, Option<Mesh>>;
 
-fn append_section_mesh(target: &mut Mesh, source: &Mesh) -> Result<(), Box<dyn std::error::Error>> {
-    let base = u32::try_from(target.vertices.len())?;
-    let vertex_count = target
-        .vertices
-        .len()
-        .checked_add(source.vertices.len())
-        .ok_or("combined section vertex count overflow")?;
-    let index_count = target
-        .indices
-        .len()
-        .checked_add(source.indices.len())
-        .ok_or("combined section index count overflow")?;
-    let limits = beta_view::MeshLimits::default();
-    if vertex_count > limits.max_vertices || index_count > limits.max_indices {
-        return Err("combined section mesh exceeds viewer mesh limits".into());
-    }
-    target.vertices.extend_from_slice(&source.vertices);
-    target.indices.reserve(source.indices.len());
-    for &index in &source.indices {
-        target.indices.push(
-            base.checked_add(index)
-                .ok_or("section mesh index overflow while joining chunk")?,
-        );
-    }
-    target.visible_faces = target
-        .visible_faces
-        .checked_add(source.visible_faces)
-        .ok_or("section visible face count overflow")?;
-    target.unsupported_blocks = target
-        .unsupported_blocks
-        .checked_add(source.unsupported_blocks)
-        .ok_or("section unsupported block count overflow")?;
-    Ok(())
-}
-
-fn join_section_meshes(
+fn validate_section_mesh_limits(
     sections: &SectionMeshCache,
     replacements: &SectionMeshReplacements,
     chunks: &std::collections::BTreeSet<(i32, i32)>,
-) -> Result<ChunkMeshCache, Box<dyn std::error::Error>> {
-    let mut joined = BTreeMap::new();
+    limits: beta_view::MeshLimits,
+) -> Result<(), Box<dyn std::error::Error>> {
     for &(x, z) in chunks {
-        let mut mesh = Mesh::default();
+        let mut vertex_count = 0_usize;
+        let mut index_count = 0_usize;
         for section_y in 0..8_u8 {
             let key = (x, z, section_y);
             let section_mesh = match replacements.get(&key) {
@@ -499,14 +472,19 @@ fn join_section_meshes(
                 None => sections.get(&key),
             };
             if let Some(section_mesh) = section_mesh {
-                append_section_mesh(&mut mesh, section_mesh)?;
+                vertex_count = vertex_count
+                    .checked_add(section_mesh.vertices.len())
+                    .ok_or("combined section vertex count overflow")?;
+                index_count = index_count
+                    .checked_add(section_mesh.indices.len())
+                    .ok_or("combined section index count overflow")?;
             }
         }
-        if !mesh.vertices.is_empty() || mesh.unsupported_blocks != 0 {
-            joined.insert((x, z), mesh);
+        if vertex_count > limits.max_vertices || index_count > limits.max_indices {
+            return Err("combined section mesh exceeds viewer mesh limits".into());
         }
     }
-    Ok(joined)
+    Ok(())
 }
 
 fn dirty_sections_between(
@@ -614,11 +592,11 @@ impl ClimateTintCache {
     }
 }
 
-fn build_chunk_mesh_cache(
+fn build_section_mesh_cache(
     scene: &Scene,
     color_maps: &beta_viewer::colors::ColorMaps,
     climate_cache: &mut ClimateTintCache,
-) -> Result<(SectionMeshCache, ChunkMeshCache, ChunkFluidMeshCache), Box<dyn std::error::Error>> {
+) -> Result<(SectionMeshCache, ChunkFluidMeshCache), Box<dyn std::error::Error>> {
     let mut sections = BTreeMap::new();
     let mut fluids = BTreeMap::new();
     // `Scene` exposes its bounded rectangle and its selected mesh methods skip
@@ -653,8 +631,13 @@ fn build_chunk_mesh_cache(
             (bounds.min_chunk_x..bounds.min_chunk_x + i32::from(bounds.width)).map(move |x| (x, z))
         })
         .collect();
-    let opaque = join_section_meshes(&sections, &SectionMeshReplacements::new(), &chunk_keys)?;
-    Ok((sections, opaque, fluids))
+    validate_section_mesh_limits(
+        &sections,
+        &SectionMeshReplacements::new(),
+        &chunk_keys,
+        beta_view::MeshLimits::default(),
+    )?;
+    Ok((sections, fluids))
 }
 
 type LocalWorldPreview = Option<(std::path::PathBuf, Vec<loader::PreviewSourcePin>, u8)>;
@@ -1544,7 +1527,6 @@ struct App {
     visible_faces: usize,
     unsupported_blocks: usize,
     fluid_mesh: FluidMesh,
-    chunk_meshes: ChunkMeshCache,
     section_meshes: SectionMeshCache,
     chunk_fluid_meshes: ChunkFluidMeshCache,
     light_dimension: LightDimension,
@@ -1612,7 +1594,10 @@ struct Gpu {
     hud_cube_pipeline: wgpu::RenderPipeline,
     hud_shadow_pipeline: wgpu::RenderPipeline,
     durability_pipeline: wgpu::RenderPipeline,
-    chunk_meshes: BTreeMap<(i32, i32), GpuChunkMesh>,
+    // Keep one GPU mesh per 16³ section. BTreeMap's (x, z, y) ordering
+    // preserves the previous opaque draw order: chunks by (x, z), then each
+    // chunk's section meshes in ascending Y order.
+    section_meshes: BTreeMap<SectionMeshKey, GpuChunkMesh>,
     fluid_vertex: wgpu::Buffer,
     fluid_vertex_count: u32,
     fluid_index: wgpu::Buffer,
@@ -1715,7 +1700,7 @@ fn pack_opaque_mesh(
         .collect()
 }
 
-fn create_gpu_chunk_mesh(
+fn create_gpu_section_mesh(
     device: &wgpu::Device,
     mesh: &Mesh,
     sky_subtraction: u8,
@@ -1725,7 +1710,7 @@ fn create_gpu_chunk_mesh(
     let packed_bytes = packed.len() * std::mem::size_of::<[f32; 8]>();
     let index_bytes = mesh.indices.len() * std::mem::size_of::<u32>();
     if packed_bytes > 128 * 1024 * 1024 || index_bytes > 64 * 1024 * 1024 {
-        return Err("chunk mesh exceeds viewer GPU buffer limits".into());
+        return Err("section mesh exceeds viewer GPU buffer limits".into());
     }
     let vertex = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("chunk opaque mesh vertices"),
@@ -2355,7 +2340,6 @@ impl App {
             }
         }
         let mut section_replacements = SectionMeshReplacements::new();
-        let mut opaque_replacements = Vec::with_capacity(opaque_dirty_chunks.len());
         let mut fluid_replacements = Vec::with_capacity(dirty.len());
         let scene = &next_scene;
         let mesh_start = trace.then(Instant::now);
@@ -2382,15 +2366,15 @@ impl App {
                 section_replacements.insert((x, z, section_y), Some(mesh));
             }
         }
-        let join_start = trace.then(Instant::now);
-        for &(x, z) in &opaque_dirty_chunks {
-            let one_chunk = std::collections::BTreeSet::from([(x, z)]);
-            let mesh =
-                join_section_meshes(&self.section_meshes, &section_replacements, &one_chunk)?
-                    .remove(&(x, z));
-            opaque_replacements.push(((x, z), mesh));
-        }
-        let section_join_ms = join_start.map(|start| start.elapsed().as_secs_f64() * 1_000.0);
+        let validation_start = trace.then(Instant::now);
+        validate_section_mesh_limits(
+            &self.section_meshes,
+            &section_replacements,
+            &opaque_dirty_chunks,
+            beta_view::MeshLimits::default(),
+        )?;
+        let section_validate_ms =
+            validation_start.map(|start| start.elapsed().as_secs_f64() * 1_000.0);
         for &(x, z) in dirty {
             let selected = [(x, z)];
             let fluid_start = trace.then(Instant::now);
@@ -2407,20 +2391,8 @@ impl App {
         });
         let mesh_ms = mesh_start.map(|start| start.elapsed().as_secs_f64() * 1_000.0);
         let upload_start = trace.then(Instant::now);
-        let opaque_dirty_chunks: Vec<_> = opaque_dirty_chunks.into_iter().collect();
-        self.upload_dirty_meshes(
-            &opaque_dirty_chunks,
-            &opaque_replacements,
-            next_fluid_mesh.as_ref(),
-        )?;
+        self.upload_dirty_meshes(&section_replacements, next_fluid_mesh.as_ref())?;
         let upload_ms = upload_start.map(|start| start.elapsed().as_secs_f64() * 1_000.0);
-        for (key, mesh) in opaque_replacements {
-            if let Some(mesh) = mesh {
-                self.chunk_meshes.insert(key, mesh);
-            } else {
-                self.chunk_meshes.remove(&key);
-            }
-        }
         for (key, mesh) in fluid_replacements {
             if let Some(mesh) = mesh {
                 self.chunk_fluid_meshes.insert(key, mesh);
@@ -2438,7 +2410,7 @@ impl App {
         self.scene = next_scene;
         self.scene_chunks = next_scene_chunks;
         self.block_scene = next_block_scene;
-        (self.visible_faces, self.unsupported_blocks) = chunk_mesh_stats(&self.chunk_meshes);
+        (self.visible_faces, self.unsupported_blocks) = section_mesh_stats(&self.section_meshes);
         if let Some(mesh) = next_fluid_mesh {
             self.fluid_mesh = mesh;
         }
@@ -2447,16 +2419,16 @@ impl App {
             Some(mesh_ms),
             Some(upload_ms),
             Some(dirty_diff_ms),
-            Some(section_join_ms),
+            Some(section_validate_ms),
         ) = (
             rebuild_start,
             mesh_ms,
             upload_ms,
             dirty_diff_ms,
-            section_join_ms,
+            section_validate_ms,
         ) {
             eprintln!(
-                "beta-viewer edit timing: rebuild_ms={:.3} dirty_diff_ms={dirty_diff_ms:.3} section_join_ms={section_join_ms:.3} mesh_and_fluid_ms={mesh_ms:.3} opaque_section_mesh_ms={opaque_mesh_ms:.3} fluid_mesh_ms={fluid_mesh_ms:.3} gpu_prepare_ms={upload_ms:.3} dirty_chunks={} dirty_sections={}",
+                "beta-viewer edit timing: rebuild_ms={:.3} dirty_diff_ms={dirty_diff_ms:.3} section_validate_ms={section_validate_ms:.3} mesh_and_fluid_ms={mesh_ms:.3} opaque_section_mesh_ms={opaque_mesh_ms:.3} fluid_mesh_ms={fluid_mesh_ms:.3} gpu_prepare_ms={upload_ms:.3} dirty_chunks={} dirty_sections={}",
                 start.elapsed().as_secs_f64() * 1_000.0,
                 dirty.len(),
                 dirty_sections.len()
@@ -2467,21 +2439,19 @@ impl App {
 
     fn upload_dirty_meshes(
         &mut self,
-        dirty: &[(i32, i32)],
-        replacements: &[((i32, i32), Option<Mesh>)],
+        replacements: &SectionMeshReplacements,
         fluid_mesh: Option<&FluidMesh>,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        debug_assert_eq!(dirty.len(), replacements.len());
         let Some(gpu) = self.gpu.as_mut() else {
             return Ok(());
         };
         // Prepare all replacement GPU data first. Any fallible mesh/layout
         // validation leaves the currently published GPU state untouched.
-        let mut prepared_chunks = Vec::with_capacity(replacements.len());
+        let mut prepared_sections = Vec::with_capacity(replacements.len());
         for (key, mesh) in replacements {
             let prepared = if let Some(mesh) = mesh.as_ref().filter(|mesh| !mesh.indices.is_empty())
             {
-                Some(create_gpu_chunk_mesh(
+                Some(create_gpu_section_mesh(
                     &gpu.device,
                     mesh,
                     self.sky_subtraction,
@@ -2490,17 +2460,17 @@ impl App {
             } else {
                 None
             };
-            prepared_chunks.push((*key, prepared));
+            prepared_sections.push((*key, prepared));
         }
         let fluid_buffers = fluid_mesh
             .map(|mesh| prepare_fluid_gpu_buffers(&gpu.device, &mesh.vertices))
             .transpose()?;
 
-        for (key, mesh) in prepared_chunks {
+        for (key, mesh) in prepared_sections {
             if let Some(mesh) = mesh {
-                gpu.chunk_meshes.insert(key, mesh);
+                gpu.section_meshes.insert(key, mesh);
             } else {
-                gpu.chunk_meshes.remove(&key);
+                gpu.section_meshes.remove(&key);
             }
         }
         // Assign the validated fluid buffers as one coherent set after both
@@ -2845,11 +2815,8 @@ impl App {
         }
         if std::env::var_os("BETA_TRACE_LIGHT_EDITS").is_some() {
             let after_changed = self.block_scene.block(x, y, z)?;
-            let mesh_vertices: usize = dirty_chunks
-                .iter()
-                .filter_map(|key| self.chunk_meshes.get(key))
-                .map(|mesh| mesh.vertices.len())
-                .sum();
+            let mesh_vertices =
+                section_mesh_vertex_count_for_chunks(&self.section_meshes, &dirty_chunks);
             eprintln!(
                 "beta-viewer light trace: op={} hit={}/{}/face{} changed=({x},{y},{z}) before={before_changed:?} after={after_changed:?} relight_updates={} dirty={dirty_chunks:?} rebuilt_vertices={mesh_vertices}",
                 if breaking { "break" } else { "place" },
@@ -3629,12 +3596,12 @@ impl App {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let mut gpu_chunk_meshes = BTreeMap::new();
-        for (&key, mesh) in &self.chunk_meshes {
+        let mut gpu_section_meshes = BTreeMap::new();
+        for (&key, mesh) in &self.section_meshes {
             if !mesh.indices.is_empty() {
-                gpu_chunk_meshes.insert(
+                gpu_section_meshes.insert(
                     key,
-                    create_gpu_chunk_mesh(
+                    create_gpu_section_mesh(
                         &device,
                         mesh,
                         self.sky_subtraction,
@@ -3660,7 +3627,7 @@ impl App {
             hud_cube_pipeline,
             hud_shadow_pipeline,
             durability_pipeline,
-            chunk_meshes: gpu_chunk_meshes,
+            section_meshes: gpu_section_meshes,
             fluid_vertex,
             fluid_vertex_count,
             fluid_index,
@@ -4325,10 +4292,10 @@ impl App {
                     });
                     p.set_pipeline(&g.pipeline);
                     p.set_bind_group(0, &g.bind, &[]);
-                    for chunk in g.chunk_meshes.values() {
-                        p.set_vertex_buffer(0, chunk.vertex.slice(..));
-                        p.set_index_buffer(chunk.index.slice(..), wgpu::IndexFormat::Uint32);
-                        p.draw_indexed(0..chunk.index_count, 0, 0..1);
+                    for section in g.section_meshes.values() {
+                        p.set_vertex_buffer(0, section.vertex.slice(..));
+                        p.set_index_buffer(section.index.slice(..), wgpu::IndexFormat::Uint32);
+                        p.draw_indexed(0..section.index_count, 0, 0..1);
                     }
                     if let Some(buffer) = &dropped_buffer {
                         p.set_vertex_buffer(0, buffer.slice(..));
@@ -5063,7 +5030,7 @@ mod tests {
     }
 
     #[test]
-    fn section_join_offsets_indices_and_sums_chunk_stats() {
+    fn section_cache_stats_and_limits_sum_without_joining_meshes() {
         let vertex = Vertex {
             position: [0.0; 3],
             uv: [0.0; 2],
@@ -5080,18 +5047,55 @@ mod tests {
             visible_faces: 1,
             unsupported_blocks: 2,
         };
-        let sections = SectionMeshCache::from([((0, 0, 0), section.clone()), ((0, 0, 1), section)]);
-        let joined = super::join_section_meshes(
-            &sections,
-            &super::SectionMeshReplacements::new(),
-            &std::collections::BTreeSet::from([(0, 0)]),
-        )
-        .unwrap();
-        let mesh = &joined[&(0, 0)];
-        assert_eq!(mesh.vertices.len(), 8);
-        assert_eq!(&mesh.indices[6..], &[4, 5, 6, 4, 6, 7]);
-        assert_eq!(mesh.visible_faces, 2);
-        assert_eq!(mesh.unsupported_blocks, 4);
+        let sections = SectionMeshCache::from([
+            ((0, 0, 0), section.clone()),
+            ((0, 0, 1), section.clone()),
+            ((1, 0, 0), section),
+        ]);
+        assert_eq!(super::section_mesh_stats(&sections), (3, 6));
+        assert_eq!(super::section_mesh_vertex_count(&sections), 12);
+        assert_eq!(
+            super::section_mesh_vertex_count_for_chunks(&sections, &[(0, 0)]),
+            8
+        );
+        let chunks = std::collections::BTreeSet::from([(0, 0)]);
+        let limits = beta_view::MeshLimits {
+            max_vertices: 7,
+            max_indices: 11,
+        };
+        assert!(
+            super::validate_section_mesh_limits(
+                &sections,
+                &super::SectionMeshReplacements::new(),
+                &chunks,
+                limits,
+            )
+            .is_err()
+        );
+        assert!(
+            super::validate_section_mesh_limits(
+                &sections,
+                &super::SectionMeshReplacements::from([((0, 0, 1), None)]),
+                &chunks,
+                limits,
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn section_gpu_key_order_matches_chunk_then_section_draw_order() {
+        let sections = BTreeMap::from([
+            ((1, -1, 2), ()),
+            ((-2, 3, 4), ()),
+            ((1, -1, 0), ()),
+            ((-2, 3, 1), ()),
+            ((1, 2, 0), ()),
+        ]);
+        assert_eq!(
+            sections.keys().copied().collect::<Vec<_>>(),
+            vec![(-2, 3, 1), (-2, 3, 4), (1, -1, 0), (1, -1, 2), (1, 2, 0)]
+        );
     }
 
     #[test]
