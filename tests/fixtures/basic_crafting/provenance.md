@@ -53,3 +53,8 @@ Reproduce with:
 javac -cp ../.local/minecraft/client-b1.7.3.jar -d /tmp tools/oracle/src/CraftingMaterialOracle.java
 java -cp /tmp:../.local/minecraft/client-b1.7.3.jar CraftingMaterialOracle ../.local/minecraft/client-b1.7.3.jar
 ```
+
+`wool_dye_native.tsv` captures all 3,072 combinations of wool and dye metadata
+and distinct positions in the 2×2 grid using the pinned client and
+`tools/oracle/src/WoolDyeOracle.java`. White wool accepts all 16 dyes; colored
+wool is rejected by these recipes. The client JAR is verified before capture.

@@ -15,9 +15,10 @@ pub struct Stack {
 pub fn result(slots: [Option<Stack>; 4]) -> Option<Stack> {
     if slots.iter().flatten().any(|stack| {
         stack.count == 0
-            || (stack.damage != 0
-                && !matches!(stack.id, 5 | 17)
-                && !(stack.id == 263 && stack.damage == 1))
+            || !(stack.damage == 0
+                || matches!(stack.id, 5 | 17)
+                || stack.id == 351 && stack.damage <= 15
+                || stack.id == 263 && stack.damage == 1)
     }) {
         return None;
     }
@@ -30,6 +31,16 @@ pub fn result(slots: [Option<Stack>; 4]) -> Option<Stack> {
         && ids.iter().filter(|&&id| id != 0).count() == 1
     {
         (351, 3, 15)
+    } else if ids.iter().filter(|&&id| id == 35).count() == 1
+        && ids.iter().filter(|&&id| id == 351).count() == 1
+        && ids.iter().filter(|&&id| id != 0).count() == 2
+    {
+        let wool = slots.iter().flatten().find(|stack| stack.id == 35)?;
+        let dye = slots.iter().flatten().find(|stack| stack.id == 351)?;
+        if wool.damage != 0 {
+            return None;
+        }
+        (35, 1, 15 - dye.damage)
     } else if matches!(ids, [263, 0, 280, 0] | [0, 263, 0, 280]) {
         (50, 4, 0)
     } else {
@@ -145,5 +156,34 @@ mod tests {
                 .unwrap();
             assert_eq!(result(slots), parse_stack(fields[2]), "{}", fields[0]);
         }
+    }
+
+    #[test]
+    fn wool_dye_combinations_match_original_player_crafting() {
+        let mut cases = 0;
+        for line in include_str!("../../../tests/fixtures/basic_crafting/wool_dye_native.tsv")
+            .lines()
+            .skip(1)
+        {
+            let fields: Vec<_> = line.split('\t').collect();
+            let wool_damage = fields[0].parse().unwrap();
+            let dye_damage = fields[1].parse().unwrap();
+            let wool_slot: usize = fields[2].parse().unwrap();
+            let dye_slot: usize = fields[3].parse().unwrap();
+            let mut slots = [None; 4];
+            slots[wool_slot] = Some(Stack {
+                id: 35,
+                count: 1,
+                damage: wool_damage,
+            });
+            slots[dye_slot] = Some(Stack {
+                id: 351,
+                count: 1,
+                damage: dye_damage,
+            });
+            assert_eq!(result(slots), parse_stack(fields[4]), "{line}");
+            cases += 1;
+        }
+        assert_eq!(cases, 3072);
     }
 }

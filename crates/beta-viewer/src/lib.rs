@@ -12,6 +12,7 @@ pub mod player_air;
 pub mod player_health_nbt;
 pub mod player_inventory_save;
 pub mod sapling_placement;
+pub mod sapling_support;
 pub mod save_compositor;
 pub mod save_snapshot;
 pub mod suffocation_runtime;

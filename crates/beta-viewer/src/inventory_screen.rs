@@ -1693,6 +1693,35 @@ mod tests {
     }
 
     #[test]
+    fn white_wool_and_dye_craft_the_expected_colored_stack() {
+        use super::CraftingHit;
+        let mut screen = InventoryScreen::default();
+        let mut inventory = Inventory::new();
+        inventory
+            .set_slot(0, Some(ItemStack::new(35, 2, 0).unwrap()))
+            .unwrap();
+        inventory
+            .set_slot(1, Some(ItemStack::new(351, 2, 1).unwrap()))
+            .unwrap();
+        screen.key_event(true, false, true, false, true);
+        assert!(screen.click(&mut inventory, 0, false));
+        assert!(screen.click_crafting(&mut inventory, CraftingHit::Grid(0), false));
+        assert!(screen.click(&mut inventory, 1, false));
+        assert!(screen.click_crafting(&mut inventory, CraftingHit::Grid(3), false));
+        assert_eq!(
+            screen.crafting_stacks().1,
+            Some(ItemStack::new(35, 1, 14).unwrap())
+        );
+        assert!(screen.click_crafting(&mut inventory, CraftingHit::Result, false));
+        assert_eq!(
+            screen.cursor_stack(),
+            Some(ItemStack::new(35, 1, 14).unwrap())
+        );
+        assert_eq!(screen.crafting_stacks().0[0].unwrap().count(), 1);
+        assert_eq!(screen.crafting_stacks().0[3].unwrap().count(), 1);
+    }
+
+    #[test]
     fn crafting_coal_and_stick_displays_and_delivers_torches() {
         use super::{CraftingHit, crafting_vertices};
         let mut screen = InventoryScreen::default();

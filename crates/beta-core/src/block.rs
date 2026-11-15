@@ -417,6 +417,16 @@ impl BlockScene {
             let zb = z1.min(i32::MAX - 1);
             for x in xa..=xb {
                 for z in za..=zb {
+                    // The set of loaded chunks cannot change during this pass.
+                    // Checking all nine columns once here avoids repeating the
+                    // same chunk lookups for each of the 128 vertical cells.
+                    let boundary_complete = [x - 1, x, x + 1].iter().all(|&nx| {
+                        [z - 1, z, z + 1].iter().all(|&nz| {
+                            let (cx, _) = split_block_coord(nx);
+                            let (cz, _) = split_block_coord(nz);
+                            next.chunks.contains_key(&(cx, cz))
+                        })
+                    });
                     for y in ya..=yb {
                         let Some(old) = next.block(x, y, z)? else {
                             if (x - changed.0).abs() + (z - changed.2).abs() == 1
@@ -463,13 +473,6 @@ impl BlockScene {
                         // lm.a() refuses the whole column until fd.b() can
                         // resolve every chunk intersecting x-1..x+1,z-1..z+1.
                         // The diagonal chunks matter at chunk corners too.
-                        let boundary_complete = [x - 1, x, x + 1].iter().all(|&nx| {
-                            [z - 1, z, z + 1].iter().all(|&nz| {
-                                let (cx, _) = split_block_coord(nx);
-                                let (cz, _) = split_block_coord(nz);
-                                next.chunks.contains_key(&(cx, cz))
-                            })
-                        });
                         let mut sky = if direct_sky && opacity < 15 { 15 } else { 0 };
                         for (nx, ny, nz) in [
                             (x - 1, y, z),

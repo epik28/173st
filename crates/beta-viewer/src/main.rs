@@ -1737,6 +1737,42 @@ fn create_gpu_section_mesh(
     })
 }
 
+type SaplingSupportDrop = ((i32, i32, i32), u8);
+
+fn saplings_losing_support(
+    before: &BlockScene,
+    after: &BlockScene,
+    changed: &[(i32, i32, i32)],
+) -> Result<Vec<SaplingSupportDrop>, Box<dyn std::error::Error>> {
+    let mut candidates = BTreeMap::new();
+    for &(x, y, z) in changed {
+        let Some(above_y) = y.checked_add(1).filter(|y| *y < 128) else {
+            continue;
+        };
+        let (Some(old_support), Some(new_support), Some(old_sapling), Some(new_sapling)) = (
+            before.block(x, y, z)?,
+            after.block(x, y, z)?,
+            before.block(x, above_y, z)?,
+            after.block(x, above_y, z)?,
+        ) else {
+            continue;
+        };
+        if old_sapling.id == 6
+            && old_sapling.id == new_sapling.id
+            && old_sapling.metadata == new_sapling.metadata
+            && beta_viewer::sapling_support::support_loss_drop(
+                old_sapling.metadata,
+                old_support.id,
+                new_support.id,
+            )
+            .is_some()
+        {
+            candidates.insert((x, above_y, z), old_sapling.metadata);
+        }
+    }
+    Ok(candidates.into_iter().collect())
+}
+
 fn interaction_shape(mappings: &[BlockMapping], id: u8, metadata: u8) -> RayShape {
     if id == 6 && metadata <= 15 {
         return RayShape::Sapling;
@@ -2727,6 +2763,28 @@ impl App {
         let changed_for_neighbors: Vec<_> = std::iter::once(edit.changed)
             .chain(edit.additional_changed.iter().copied())
             .collect();
+        let support_sapling_drops =
+            saplings_losing_support(&self.block_scene, &next_block_scene, &changed_for_neighbors)?;
+        if !support_sapling_drops.is_empty() {
+            let updates = support_sapling_drops
+                .iter()
+                .map(|&(position, _)| {
+                    let mut air = next_block_scene
+                        .block(position.0, position.1, position.2)?
+                        .ok_or("sapling became unloaded")?;
+                    air.id = 0;
+                    air.metadata = 0;
+                    Ok((position, air))
+                })
+                .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
+            if let Some(removed) = next_block_scene.apply_block_states(&updates)? {
+                edit.additional_changed.push(removed.changed);
+                edit.additional_changed.extend(removed.additional_changed);
+                edit.dirty_chunks.extend(removed.dirty_chunks);
+                edit.dirty_chunks.sort_unstable();
+                edit.dirty_chunks.dedup();
+            }
+        }
         let unsupported_torches = next_block_scene.torches_losing_support(
             &self.block_scene,
             &changed_for_neighbors,
@@ -2926,6 +2984,25 @@ impl App {
                     kind: beta_core::block::BlockHitKind::Torch,
                     id: 50,
                     metadata: 0,
+                },
+                None,
+            );
+        }
+        for ((x, y, z), metadata) in support_sapling_drops {
+            self.spawn_supported_drop_with_tool(
+                BlockHit {
+                    x,
+                    y,
+                    z,
+                    face: 0,
+                    position: beta_core::geometry::Vec3::new(
+                        f64::from(x) + 0.5,
+                        f64::from(y) + 0.5,
+                        f64::from(z) + 0.5,
+                    ),
+                    kind: beta_core::block::BlockHitKind::Sapling,
+                    id: 6,
+                    metadata,
                 },
                 None,
             );
@@ -5632,6 +5709,34 @@ mod tests {
             vec![BlockSceneChunk { x: 0, z: 0, data }],
         )
         .unwrap()
+    }
+
+    #[test]
+    fn sapling_support_loss_only_uses_observed_loaded_transitions() {
+        let mut before = block_scene_with(&[(1, 63, 1, 3), (1, 64, 1, 6)]);
+        let mut sapling = before.block(1, 64, 1).unwrap().unwrap();
+        sapling.metadata = 10;
+        before.apply_block_states(&[((1, 64, 1), sapling)]).unwrap();
+        let mut after = before.clone();
+        let mut support = after.block(1, 63, 1).unwrap().unwrap();
+        support.id = 0;
+        after.apply_block_states(&[((1, 63, 1), support)]).unwrap();
+        assert_eq!(
+            super::saplings_losing_support(&before, &after, &[(1, 63, 1), (1, 63, 1)]).unwrap(),
+            vec![((1, 64, 1), 10)]
+        );
+        support.id = 255;
+        after.apply_block_states(&[((1, 63, 1), support)]).unwrap();
+        assert!(
+            super::saplings_losing_support(&before, &after, &[(1, 63, 1)])
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            super::saplings_losing_support(&before, &after, &[(15, 63, 15)])
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
