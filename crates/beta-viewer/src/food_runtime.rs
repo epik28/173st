@@ -26,6 +26,7 @@ pub fn passive_target(target: Option<(u8, u8)>) -> bool {
                 | 35
                 | 44
                 | 49
+                | 50
                 | 78
                 | 81
                 | 82
@@ -109,7 +110,7 @@ mod tests {
             assert_eq!((f[4], f[5], f[6]), (1, 14, 1), "{row}");
             count += 1;
         }
-        assert_eq!(count, 2208);
+        assert_eq!(count, 2304);
         assert!(passive_target(None));
         assert!(!passive_target(Some((54, 0))));
         assert!(passive_target(Some((17, 1))));
@@ -191,7 +192,7 @@ mod tests {
             assert_eq!(slot_empty, f[6] == 1, "{row}");
             count += 1;
         }
-        assert_eq!(count, 2208);
+        assert_eq!(count, 2304);
     }
 
     #[test]

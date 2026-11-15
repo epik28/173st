@@ -764,6 +764,52 @@ impl BlockScene {
         }))
     }
 
+    /// Find loaded torches attached to any of `changed` whose support is no
+    /// longer a supported full cube. A torch or support outside this scene is
+    /// left untouched because its state is unknown.
+    pub fn torches_losing_support<S: FullCubeStates>(
+        &self,
+        before: &BlockScene,
+        changed: &[(i32, i32, i32)],
+        supported: &S,
+    ) -> Result<Vec<(i32, i32, i32)>, BlockError> {
+        let mut removed = BTreeSet::new();
+        for &(x, y, z) in changed {
+            let candidates = [
+                (x.checked_add(1).map(|nx| (nx, y, z)), 1),
+                (x.checked_sub(1).map(|nx| (nx, y, z)), 2),
+                (z.checked_add(1).map(|nz| (x, y, nz)), 3),
+                (z.checked_sub(1).map(|nz| (x, y, nz)), 4),
+                (y.checked_add(1).map(|ny| (x, ny, z)), 5),
+            ];
+            for (torch_pos, metadata) in candidates {
+                let Some(torch_pos) = torch_pos else { continue };
+                let Some(torch) = self.block(torch_pos.0, torch_pos.1, torch_pos.2)? else {
+                    continue;
+                };
+                if torch.id == 50 && torch.metadata == metadata {
+                    let Some(old_support) = before.block(x, y, z)? else {
+                        continue;
+                    };
+                    let Some(support) = self.block(x, y, z)? else {
+                        continue;
+                    };
+                    // Fence top placement is explicitly confirmed by the pinned
+                    // torch-placement oracle although fences are not full cubes.
+                    let recognized_old_support = old_support.id == 85 && metadata == 5
+                        || supported.is_full_cube(old_support.id, old_support.metadata);
+                    // The reviewed native corpus establishes loss on removal
+                    // (air). Unknown replacement materials are retained until
+                    // their support behavior has its own native capture.
+                    if recognized_old_support && support.id == 0 {
+                        removed.insert(torch_pos);
+                    }
+                }
+            }
+        }
+        Ok(removed.into_iter().collect())
+    }
+
     /// Traces a normalized direction for the native controller's five-block reach.
     /// Shape support is supplied by the caller from the committed native mapping.
     pub fn raycast<S: FullCubeStates>(
@@ -2021,6 +2067,173 @@ mod tests {
                     .unwrap()
                     .block_light;
                 assert_eq!(actual.to_string(), *expected, "{row}; light at {cell:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn torch_neighbors_are_removed_only_when_loaded_support_is_lost() {
+        for (torch_dx, torch_dy, torch_dz, metadata) in [
+            (1, 0, 0, 1),
+            (-1, 0, 0, 2),
+            (0, 0, 1, 3),
+            (0, 0, -1, 4),
+            (0, 1, 0, 5),
+        ] {
+            let (sx, sy, sz) = (8, 10, 8);
+            let mut data = ChunkData::new();
+            data.set(
+                sx,
+                sy,
+                sz,
+                BlockData {
+                    id: 1,
+                    ..BlockData::default()
+                },
+            )
+            .unwrap();
+            data.set(
+                (i32::from(sx) + torch_dx) as u8,
+                (i32::from(sy) + torch_dy) as u8,
+                (i32::from(sz) + torch_dz) as u8,
+                BlockData {
+                    id: 50,
+                    metadata,
+                    ..BlockData::default()
+                },
+            )
+            .unwrap();
+            let before = scene(
+                BlockSceneBounds::new(0, 0, 1, 1).unwrap(),
+                vec![BlockSceneChunk { x: 0, z: 0, data }],
+            );
+            let mut world = before.clone();
+            world
+                .set_block(sx as i32, sy as i32, sz as i32, BlockData::default())
+                .unwrap();
+            assert_eq!(
+                world.torches_losing_support(
+                    &before,
+                    &[(sx as i32, sy as i32, sz as i32)],
+                    &|id, _| id == 1
+                ),
+                Ok(vec![(
+                    sx as i32 + torch_dx,
+                    sy as i32 + torch_dy,
+                    sz as i32 + torch_dz
+                )])
+            );
+        }
+
+        let mut data = ChunkData::new();
+        data.set(0, 10, 8, BlockData::default()).unwrap();
+        data.set(
+            15,
+            10,
+            8,
+            BlockData {
+                id: 50,
+                metadata: 2,
+                ..BlockData::default()
+            },
+        )
+        .unwrap();
+        let world = scene(
+            BlockSceneBounds::new(0, 0, 1, 1).unwrap(),
+            vec![BlockSceneChunk { x: 0, z: 0, data }],
+        );
+        assert_eq!(
+            world.torches_losing_support(&world.clone(), &[(0, 10, 8)], &|_, _| false),
+            Ok(Vec::new())
+        );
+    }
+
+    #[test]
+    fn torch_support_removal_matches_native_world_light_and_drop_fixture() {
+        for row in include_str!("../../../tests/fixtures/torch_support/native.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+        {
+            let fields: Vec<_> = row.split('\t').collect();
+            let metadata: u8 = fields[0].parse().unwrap();
+            let support_id: u8 = fields[1].parse().unwrap();
+            assert_eq!(fields[2], "0", "native removed torch state: {row}");
+            assert_eq!(fields[3], "0,0,0,0,0,0,0", "native resulting light: {row}");
+            assert_eq!(fields[4], "1", "native spawned item entity: {row}");
+            let (tx, ty, tz) = (8_i32, 10_i32, 8_i32);
+            let support = match metadata {
+                1 => (tx - 1, ty, tz),
+                2 => (tx + 1, ty, tz),
+                3 => (tx, ty, tz - 1),
+                4 => (tx, ty, tz + 1),
+                5 => (tx, ty - 1, tz),
+                _ => unreachable!(),
+            };
+            let mut data = ChunkData::new();
+            data.set(
+                support.0 as u8,
+                support.1 as u8,
+                support.2 as u8,
+                BlockData {
+                    id: support_id,
+                    ..BlockData::default()
+                },
+            )
+            .unwrap();
+            data.set(
+                tx as u8,
+                ty as u8,
+                tz as u8,
+                BlockData {
+                    id: 50,
+                    metadata,
+                    ..BlockData::default()
+                },
+            )
+            .unwrap();
+            let before = scene(
+                BlockSceneBounds::new(0, 0, 1, 1).unwrap(),
+                vec![BlockSceneChunk { x: 0, z: 0, data }],
+            );
+            let mut after = before.clone();
+            after
+                .set_block(support.0, support.1, support.2, BlockData::default())
+                .unwrap();
+            let lost = after
+                .torches_losing_support(&before, &[support], &|id, _| id == 1)
+                .unwrap();
+            assert_eq!(
+                lost,
+                vec![(tx, ty, tz)],
+                "native attachment metadata={metadata}, support={support_id}"
+            );
+            after
+                .apply_block_states(&[(lost[0], BlockData::default())])
+                .unwrap();
+            for changed in [support, (tx, ty, tz)] {
+                after
+                    .relight(changed, MAX_RELIGHT_CELLS, |id, _| {
+                        (
+                            crate::light::opacity_level(id),
+                            crate::light::emission_level(id),
+                        )
+                    })
+                    .unwrap();
+            }
+            assert_eq!(after.block(tx, ty, tz).unwrap().unwrap().block_light, 0);
+            for (x, y, z) in [
+                (tx - 1, ty, tz),
+                (tx + 1, ty, tz),
+                (tx, ty - 1, tz),
+                (tx, ty + 1, tz),
+                (tx, ty, tz - 1),
+                (tx, ty, tz + 1),
+            ] {
+                assert_eq!(
+                    after.block(x, y, z).unwrap().unwrap().block_light,
+                    0,
+                    "{row}"
+                );
             }
         }
     }

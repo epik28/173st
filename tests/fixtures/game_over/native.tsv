@@ -1,0 +1,5 @@
+type	id	x	y	width	height	label	enabled
+button	1	327	192	200	20	Respawn	true
+button	2	327	216	200	20	Title menu	false
+respawn	false	0
+screen	null

@@ -5,6 +5,7 @@ pub mod cactus_runtime;
 pub mod colors;
 pub mod controller;
 pub mod fire_runtime;
+pub mod game_over;
 pub mod heart_animation;
 pub mod loader;
 pub mod player_air;

@@ -2567,7 +2567,7 @@ impl App {
         } else {
             None
         };
-        let edit = if breaking && matches!(hit.id, 64 | 71) {
+        let mut edit = if breaking && matches!(hit.id, 64 | 71) {
             let clicked_pos = (hit.x, hit.y, hit.z);
             let other_y = if hit.metadata & 8 != 0 {
                 hit.y.checked_sub(1)
@@ -2660,6 +2660,37 @@ impl App {
             let (id, metadata) = placement.ok_or("missing selected block")?;
             next_block_scene.place_block(hit, id, metadata, &supported)?
         };
+        let changed_for_neighbors: Vec<_> = std::iter::once(edit.changed)
+            .chain(edit.additional_changed.iter().copied())
+            .collect();
+        let unsupported_torches = next_block_scene.torches_losing_support(
+            &self.block_scene,
+            &changed_for_neighbors,
+            &supported,
+        )?;
+        let mut support_torch_drops = Vec::new();
+        if !unsupported_torches.is_empty() {
+            let torch_updates: Vec<_> = unsupported_torches
+                .iter()
+                .map(|&position @ (x, y, z)| {
+                    let mut air = next_block_scene
+                        .block(x, y, z)?
+                        .ok_or("torch candidate became unloaded")?;
+                    air.id = 0;
+                    air.metadata = 0;
+                    Ok((position, air))
+                })
+                .collect::<Result<_, Box<dyn std::error::Error>>>()?;
+            if let Some(torch_edit) = next_block_scene.apply_block_states(&torch_updates)? {
+                edit.additional_changed.push(torch_edit.changed);
+                edit.additional_changed
+                    .extend(torch_edit.additional_changed);
+                edit.dirty_chunks.extend(torch_edit.dirty_chunks);
+                edit.dirty_chunks.sort_unstable();
+                edit.dirty_chunks.dedup();
+                support_torch_drops = unsupported_torches;
+            }
+        }
         let (x, y, z) = edit.changed;
         let before_changed = self.block_scene.block(x, y, z)?;
         let mut relight_dirty_chunks = Vec::new();
@@ -2812,6 +2843,25 @@ impl App {
             self.spawn_supported_drop(hit);
             block_wear_runtime::wear_selected_tool(&mut self.inventory, hit.id.into());
         }
+        for (x, y, z) in support_torch_drops {
+            self.spawn_supported_drop_with_tool(
+                BlockHit {
+                    x,
+                    y,
+                    z,
+                    face: 0,
+                    position: beta_core::geometry::Vec3::new(
+                        f64::from(x) + 0.5,
+                        f64::from(y) + 0.5,
+                        f64::from(z) + 0.5,
+                    ),
+                    kind: beta_core::block::BlockHitKind::Torch,
+                    id: 50,
+                    metadata: 0,
+                },
+                None,
+            );
+        }
         self.water_runtime = next_water_runtime;
         self.aimed_hit = None;
         if let (Some(start), Some(relight_ms), Some(rebuild_ms)) =
@@ -2893,12 +2943,19 @@ impl App {
     }
 
     fn spawn_supported_drop(&mut self, hit: BlockHit) {
+        self.spawn_supported_drop_with_tool(
+            hit,
+            self.inventory.selected_stack().map(|stack| stack.id()),
+        );
+    }
+
+    fn spawn_supported_drop_with_tool(&mut self, hit: BlockHit, tool: Option<u16>) {
         let mappings = &self.mappings;
         drop_runtime::spawn(
             &mut self.dropped_items,
             [hit.x, hit.y, hit.z],
             (hit.id, hit.metadata),
-            self.inventory.selected_stack().map(|stack| stack.id()),
+            tool,
             &mut self.drop_rng,
             &mut self.drop_visual_rng,
             |id, metadata| drop_item_is_renderable(mappings, id, metadata),
@@ -4904,6 +4961,23 @@ mod tests {
         assert_eq!(sprite.len(), 6);
         assert!(super::dropped_sprite_uses_terrain(50));
         assert!(!super::dropped_sprite_uses_terrain(318));
+
+        let mut entities = beta_core::item_entities::ItemEntities::default();
+        let (mut rng, mut visual_rng) = (
+            beta_core::java_random::JavaRandom::new(41),
+            beta_core::java_random::JavaRandom::new(42),
+        );
+        super::drop_runtime::spawn(
+            &mut entities,
+            [8, 10, 8],
+            (50, 5),
+            None,
+            &mut rng,
+            &mut visual_rng,
+            |id, metadata| super::drop_item_is_renderable(&mappings, id, metadata),
+        );
+        assert_eq!(entities.items().len(), 1);
+        assert_eq!(entities.items()[0].stack.id(), 50);
     }
 
     #[test]

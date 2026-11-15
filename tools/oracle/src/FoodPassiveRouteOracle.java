@@ -7,7 +7,7 @@ public final class FoodPassiveRouteOracle {
     if (args.length != 1 || !PlacementOracle.sha(Files.readAllBytes(Path.of(args[0]))).equals(FoodOracle.SHA)) throw new IllegalArgumentException("wrong client JAR");
     java.io.PrintStream out=System.out; System.setOut(new java.io.PrintStream(java.io.OutputStream.nullOutputStream()));
     Class.forName("jl"); Class.forName("uu");
-    int[] targets={1,2,3,4,5,12,13,17,18,20,24,31,35,44,49,78,81,82,86,87,88,89,91};
+    int[] targets={1,2,3,4,5,12,13,17,18,20,24,31,35,44,49,50,78,81,82,86,87,88,89,91};
     StringBuilder rows=new StringBuilder("target\tmetadata\tside\tblock_handled\titem_handled\thealth\tslot_empty\n");
     for(int id:targets) for(int metadata=0;metadata<16;metadata++) for(int side=0;side<6;side++) {
       PlacementOracle.Provider provider=new PlacementOracle.Provider(); fd world=PlacementOracle.world(provider);
