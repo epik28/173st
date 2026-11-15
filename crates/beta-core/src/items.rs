@@ -18,7 +18,7 @@ pub struct ItemKind {
 impl ItemKind {
     pub fn from_native_id(id: u16) -> Result<Self, ItemError> {
         let max_stack = match id {
-            1 | 3..=5 | 13 | 17 | 35 | 50 | 54 | 58 | 61 | 72 => 64, // supported blocks and 2x2 crafting outputs
+            1 | 3..=6 | 13 | 17 | 18 | 35 | 50 | 54 | 58 | 61 | 72 => 64, // supported blocks and 2x2 crafting outputs
             // Queried through iz.c() in the pinned Beta 1.7.3 client.
             256..=359 => match id {
                 262..=266
@@ -88,8 +88,8 @@ impl ItemKind {
     /// Largest supported stack data value; variants are not durability.
     pub const fn max_stack_data(self) -> u16 {
         match self.id {
-            17 | 35 | 351 => 15,
-            5 => 3,
+            17 | 18 | 35 | 351 => 15,
+            5 | 6 => 3,
             263 => 1,
             _ => self.max_damage(),
         }
@@ -683,6 +683,8 @@ mod tests {
     #[test]
     fn additional_native_stack_limits_are_enforced() {
         for (id, max) in [
+            (6, 64),
+            (18, 64),
             (256, 1),
             (262, 64),
             (280, 64),
@@ -694,6 +696,18 @@ mod tests {
             assert!(ItemStack::new(id, max, 0).is_ok());
             assert!(ItemStack::new(id, max + 1, 0).is_err());
         }
+    }
+
+    #[test]
+    fn sapling_and_leaf_species_stack_damage_is_bounded() {
+        for id in [6, 18] {
+            assert_eq!(ItemKind::from_native_id(id).unwrap().max_stack(), 64);
+            assert!(ItemStack::new(id, 64, 3).is_ok());
+            assert!(ItemStack::new(id, 65, 0).is_err());
+        }
+        assert!(ItemStack::new(6, 1, 4).is_err());
+        assert!(ItemStack::new(18, 1, 15).is_ok());
+        assert!(ItemStack::new(18, 1, 16).is_err());
     }
 
     #[test]

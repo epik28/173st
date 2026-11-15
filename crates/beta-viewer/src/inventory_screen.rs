@@ -372,6 +372,8 @@ pub fn item_icon_uv(id: u16, damage: u16) -> Result<Rect, &'static str> {
         3 => 2,
         4 => 16,
         13 => 19,
+        6 => [15, 63, 79, 15][usize::from(stack.damage())],
+        18 => [52, 132, 52, 52][usize::from(stack.damage() & 3)],
         // Temporary flat sprites for planks, crafting table, and pressure plate.
         5 => 4,
         50 => 80,
@@ -400,7 +402,7 @@ pub fn item_icon_uv(id: u16, damage: u16) -> Result<Rect, &'static str> {
 
 pub fn item_atlas(id: u16) -> Result<ItemAtlas, &'static str> {
     match id {
-        1 | 3 | 4 | 5 | 13 | 17 | 35 | 50 | 54 | 58 | 61 | 72 => Ok(ItemAtlas::Terrain),
+        1 | 3 | 4 | 5 | 6 | 13 | 17 | 18 | 35 | 50 | 54 | 58 | 61 | 72 => Ok(ItemAtlas::Terrain),
         345 | 347 => Err("contextual inventory icon"),
         256..=359 => Ok(ItemAtlas::Items),
         _ => Err("unsupported inventory item ID"),
@@ -1178,6 +1180,42 @@ mod tests {
                 assert_eq!(item_atlas(id).unwrap(), ItemAtlas::Terrain);
             }
         }
+    }
+
+    #[test]
+    fn sapling_and_leaves_icons_match_pinned_native_face_and_item_tiles() {
+        let mut rows = 0;
+        for row in include_str!("../../../tests/fixtures/leaf_inventory_icons/native.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+        {
+            let f: Vec<_> = row.split('\t').collect();
+            let (id, metadata, item_tile): (u16, u16, u16) = (
+                f[0].parse().unwrap(),
+                f[1].parse().unwrap(),
+                f[2].parse().unwrap(),
+            );
+            let uv = item_icon_uv(id, metadata).unwrap();
+            let icon_tile = ((uv.y / 16.0) as u16) * 16 + (uv.x / 16.0) as u16;
+            assert_eq!(icon_tile, item_tile, "{row}");
+            assert!(
+                f[3..]
+                    .iter()
+                    .all(|face| face.parse::<u16>().unwrap() == item_tile)
+            );
+            assert_eq!(item_atlas(id).unwrap(), ItemAtlas::Terrain);
+            rows += 1;
+        }
+        assert_eq!(rows, 8);
+        for metadata in 0..=15 {
+            let uv = item_icon_uv(18, metadata).unwrap();
+            let expected = [52, 132, 52, 52][usize::from(metadata & 3)];
+            assert_eq!(
+                (uv.x, uv.y),
+                ((expected % 16) as f32 * 16.0, (expected / 16) as f32 * 16.0)
+            );
+        }
+        assert!(item_icon_uv(6, 4).is_err());
     }
 
     #[test]

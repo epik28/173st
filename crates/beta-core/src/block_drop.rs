@@ -1,8 +1,8 @@
 //! Deterministic block-drop callbacks for an audited subset of Beta blocks.
 //! This is not a harvest decision or an item entity: callers must perform the
-//! native tool check and spawn/pick up items separately. Only gravel's seeded
-//! flint callback is supported among randomized drops; other custom callbacks
-//! remain unsupported.
+//! native tool check and spawn/pick up items separately. Gravel flint and the
+//! native leaf/sapling callbacks are modeled; other custom callbacks remain
+//! unsupported.
 
 use crate::java_random::JavaRandom;
 
@@ -47,6 +47,16 @@ pub fn deterministic(block: u8, metadata: u8) -> Option<DropSpec> {
 /// of flint.
 #[must_use]
 pub fn with_random(block: u8, metadata: u8, random: &mut JavaRandom) -> Option<DropSpec> {
+    if block == 18 {
+        if metadata > 15 {
+            return None;
+        }
+        return Some(DropSpec {
+            count: u8::from(random.next_int_bound(20).ok()? == 0),
+            item_id: 6,
+            damage: metadata & 3,
+        });
+    }
     if block == 13 {
         if metadata > 15 {
             return None;
@@ -63,6 +73,29 @@ pub fn with_random(block: u8, metadata: u8, random: &mut JavaRandom) -> Option<D
         });
     }
     deterministic(block, metadata)
+}
+
+/// Returns native drop values with the special leaf shears harvest route.
+/// Shears yield one leaf block with its species damage and do not consume the
+/// callback RNG; other tools use the ordinary randomized sapling callback.
+#[must_use]
+pub fn with_tool_random(
+    block: u8,
+    metadata: u8,
+    tool: Option<u16>,
+    random: &mut JavaRandom,
+) -> Option<DropSpec> {
+    if block == 18 && tool == Some(359) {
+        if metadata > 15 {
+            return None;
+        }
+        return Some(DropSpec {
+            count: 1,
+            item_id: 18,
+            damage: metadata & 3,
+        });
+    }
+    with_random(block, metadata, random)
 }
 
 #[cfg(test)]
@@ -124,5 +157,60 @@ mod tests {
         }
         assert_eq!(checked, 128);
         assert_eq!(deterministic(13, 0), None);
+    }
+
+    #[test]
+    fn native_leaf_sapling_and_shears_routes_match_pinned_fixture() {
+        let fixture = include_str!("../../../tests/fixtures/leaf_drop/native.tsv");
+        let mut callbacks = 0;
+        let mut shears = 0;
+        for row in fixture.lines().filter(|line| !line.starts_with('#')) {
+            let fields: Vec<_> = row.split('\t').collect();
+            let route = fields[0];
+            let metadata: u8 = fields[1].parse().unwrap();
+            let tool: Option<u16> = (fields[3] != "-").then(|| fields[3].parse().unwrap());
+            let expected = DropSpec {
+                count: fields[4].parse().unwrap(),
+                item_id: fields[5].parse().unwrap(),
+                damage: fields[6].parse().unwrap(),
+            };
+            if route == "callback" {
+                let seed: i64 = fields[2].parse().unwrap();
+                let mut random = JavaRandom::new(seed);
+                assert_eq!(
+                    with_tool_random(18, metadata, tool, &mut random),
+                    Some(expected),
+                    "{row}"
+                );
+                callbacks += 1;
+            } else {
+                assert_eq!(route, "shears", "{row}");
+                let mut actual_rng = JavaRandom::new(71);
+                let mut expected_rng = actual_rng;
+                assert_eq!(
+                    with_tool_random(18, metadata, tool, &mut actual_rng),
+                    Some(expected),
+                    "{row}"
+                );
+                assert_eq!(
+                    actual_rng.next_int(),
+                    expected_rng.next_int(),
+                    "shears consumed callback RNG: {row}"
+                );
+                shears += 1;
+            }
+        }
+        assert_eq!(callbacks, 128);
+        assert_eq!(shears, 16);
+        let mut random = JavaRandom::new(0);
+        assert_eq!(
+            with_random(18, 1, &mut random).unwrap(),
+            DropSpec {
+                count: 1,
+                item_id: 6,
+                damage: 1
+            }
+        );
+        assert_eq!(with_random(18, 16, &mut random), None);
     }
 }

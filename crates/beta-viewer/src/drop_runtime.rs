@@ -20,12 +20,12 @@ pub fn spawn(
     is_renderable: impl FnOnce(u16, u8) -> bool,
 ) {
     let (id, metadata) = state;
-    if !matches!(id, 1..=5 | 13 | 17 | 35 | 50 | 58)
+    if !matches!(id, 1..=5 | 13 | 17 | 18 | 35 | 50 | 58)
         || !mining::properties(id, tool).is_some_and(|p| p.can_harvest)
     {
         return;
     }
-    let Some(drop) = block_drop::with_random(id, metadata, rng) else {
+    let Some(drop) = block_drop::with_tool_random(id, metadata, tool, rng) else {
         return;
     };
     let Ok(stack) = ItemStack::new(drop.item_id, 1, u16::from(drop.damage)) else {
@@ -92,6 +92,51 @@ mod tests {
                 inventory.stack_at(0).unwrap(),
                 Some(ItemStack::new(expected_id, 1, 0).unwrap()),
                 "seed {seed}"
+            );
+        }
+    }
+
+    #[test]
+    fn native_leaf_callbacks_spawn_sapling_or_sheared_leaf_and_pick_up() {
+        for (seed, tool, expected_id, expected_damage, expected_count) in [
+            (0, None, 6, 2, 1),
+            (1, None, 6, 0, 0),
+            (0, Some(359), 18, 2, 1),
+        ] {
+            let mut entities = ItemEntities::default();
+            let mut inventory = Inventory::new();
+            let (mut rng, mut visual_rng) = (JavaRandom::new(seed), JavaRandom::new(45));
+            spawn(
+                &mut entities,
+                [0, 10, 0],
+                (18, 2),
+                tool,
+                &mut rng,
+                &mut visual_rng,
+                |id, data| crate::inventory_screen::item_icon_uv(id, u16::from(data)).is_ok(),
+            );
+            assert_eq!(
+                entities.items().len(),
+                expected_count,
+                "seed {seed}, tool {tool:?}"
+            );
+            if expected_count == 0 {
+                continue;
+            }
+            assert_eq!(entities.items()[0].stack.id(), expected_id);
+            assert_eq!(entities.items()[0].stack.damage(), expected_damage);
+            for _ in 0..10 {
+                entities.tick_one(0, &[], None);
+            }
+            entities.pickup(
+                &mut inventory,
+                Aabb::new([-2.0, 0.0, -2.0], [2.0, 20.0, 2.0]),
+                true,
+            );
+            assert!(entities.items().is_empty());
+            assert_eq!(
+                inventory.stack_at(0).unwrap(),
+                Some(ItemStack::new(expected_id, 1, expected_damage).unwrap())
             );
         }
     }

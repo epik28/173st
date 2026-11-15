@@ -3033,10 +3033,9 @@ impl App {
                     .ok()
                 })
                 .unwrap_or(1.0);
-            if matches!(item.stack.id(), 50 | 318) {
-                let tile = if item.stack.id() == 50 { 80 } else { 6 };
+            if let Some(tile) = dropped_sprite_tile(item.stack.id(), item.stack.damage()) {
                 let sprite = dropped_item_mesh::sprite(
-                    tile,
+                    u16::from(tile),
                     pos.map(|v| v as f32),
                     self.camera.yaw,
                     item.entity.tick.age,
@@ -4551,14 +4550,25 @@ impl App {
 }
 
 fn drop_item_is_renderable(mappings: &[BlockMapping], id: u16, metadata: u8) -> bool {
-    (matches!(id, 50 | 318) && metadata == 0)
+    dropped_sprite_tile(id, u16::from(metadata)).is_some()
         || mappings.iter().any(|m| {
             u16::from(m.key.id) == id && m.key.metadata == metadata && m.is_renderable_cube()
         })
 }
 
 fn dropped_sprite_uses_terrain(id: u16) -> bool {
-    id == 50
+    matches!(id, 6 | 18 | 50)
+}
+
+fn dropped_sprite_tile(id: u16, damage: u16) -> Option<u8> {
+    // Sapling and leaf drops use the native terrain icon as a visible fallback.
+    // Leaf block faces are alpha-rendered (not eligible for the opaque cube path),
+    // and this viewer has no native dropped-entity geometry capture for leaves.
+    if !matches!(id, 6 | 18 | 50 | 318) {
+        return None;
+    }
+    let rect = inventory_screen::item_icon_uv(id, damage).ok()?;
+    Some((rect.y as u8 / 16) * 16 + (rect.x as u8 / 16))
 }
 impl ApplicationHandler for App {
     fn resumed(&mut self, e: &ActiveEventLoop) {
@@ -4961,6 +4971,8 @@ mod tests {
         assert_eq!(sprite.len(), 6);
         assert!(super::dropped_sprite_uses_terrain(50));
         assert!(!super::dropped_sprite_uses_terrain(318));
+        assert_eq!(super::dropped_sprite_tile(50, 0), Some(80));
+        assert_eq!(super::dropped_sprite_tile(318, 0), Some(6));
 
         let mut entities = beta_core::item_entities::ItemEntities::default();
         let (mut rng, mut visual_rng) = (
@@ -4978,6 +4990,44 @@ mod tests {
         );
         assert_eq!(entities.items().len(), 1);
         assert_eq!(entities.items()[0].stack.id(), 50);
+    }
+
+    #[test]
+    fn native_leaf_drops_pass_the_production_gate_and_use_terrain_tiles() {
+        let mappings = [];
+        assert!(super::drop_item_is_renderable(&mappings, 6, 0));
+        assert!(super::drop_item_is_renderable(&mappings, 6, 3));
+        assert!(super::drop_item_is_renderable(&mappings, 18, 0));
+        assert!(super::drop_item_is_renderable(&mappings, 18, 3));
+        assert!(!super::drop_item_is_renderable(&mappings, 6, 4));
+        assert_eq!(super::dropped_sprite_tile(6, 0), Some(15));
+        assert_eq!(super::dropped_sprite_tile(6, 1), Some(63));
+        assert_eq!(super::dropped_sprite_tile(6, 2), Some(79));
+        assert_eq!(super::dropped_sprite_tile(6, 3), Some(15));
+        assert_eq!(super::dropped_sprite_tile(18, 1), Some(132));
+        assert_eq!(super::dropped_sprite_tile(18, 5), Some(132));
+        assert!(super::dropped_sprite_uses_terrain(6));
+        assert!(super::dropped_sprite_uses_terrain(18));
+
+        let mut entities = beta_core::item_entities::ItemEntities::default();
+        let (mut rng, mut visual_rng) = (
+            beta_core::java_random::JavaRandom::new(0),
+            beta_core::java_random::JavaRandom::new(42),
+        );
+        super::drop_runtime::spawn(
+            &mut entities,
+            [8, 10, 8],
+            (18, 2),
+            Some(359),
+            &mut rng,
+            &mut visual_rng,
+            |id, metadata| super::drop_item_is_renderable(&mappings, id, metadata),
+        );
+        assert_eq!(entities.items().len(), 1);
+        assert_eq!(
+            entities.items()[0].stack,
+            beta_core::items::ItemStack::new(18, 1, 2).unwrap()
+        );
     }
 
     #[test]

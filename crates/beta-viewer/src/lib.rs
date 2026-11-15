@@ -11,6 +11,7 @@ pub mod loader;
 pub mod player_air;
 pub mod player_health_nbt;
 pub mod player_inventory_save;
+pub mod save_compositor;
 pub mod save_snapshot;
 pub mod suffocation_runtime;
 pub mod water_runtime;
