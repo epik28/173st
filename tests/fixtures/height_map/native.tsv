@@ -1,0 +1,16 @@
+# Captured from lm.a(x,y,z,id,meta) on the pinned Beta 1.7.3 client; each edits list is post-edit Blocks state.
+# JAR SHA-256: af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+# name x y z old_height new_id post_edit_cells(x,y,z,id;...) expected_height native_height
+insert_y0	2	0	11	0	1	2,0,11,1	1	1
+insert_y127	2	127	11	1	1	2,0,11,1;2,127,11,1	128	128
+remove_y127	2	127	11	128	0	2,0,11,1	1	1
+remove_y0	2	0	11	1	0	-	0	0
+insert_lower	11	63	2	0	1	11,63,2,1	64	64
+transparent_at_height	11	64	2	64	20	11,63,2,1;11,64,2,20	64	64
+transparent_above	11	65	2	64	20	11,63,2,1;11,64,2,20;11,65,2,20	64	64
+insert_new_top	11	66	2	64	1	11,63,2,1;11,64,2,20;11,65,2,20;11,66,2,1	67	67
+remove_top	11	66	2	67	0	11,63,2,1;11,64,2,20;11,65,2,20	64	64
+insert_base	8	40	8	0	1	8,40,8,1	41	41
+second_top	8	45	8	41	1	8,40,8,1;8,45,8,1	46	46
+replace_top_with_glass	8	45	8	46	20	8,40,8,1;8,45,8,20	41	41
+remove_transparent_top	8	45	8	41	0	8,40,8,1	41	41

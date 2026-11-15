@@ -20,7 +20,7 @@ pub fn spawn(
     is_renderable: impl FnOnce(u16, u8) -> bool,
 ) {
     let (id, metadata) = state;
-    if !matches!(id, 1..=5 | 13 | 17 | 35 | 58)
+    if !matches!(id, 1..=5 | 13 | 17 | 35 | 50 | 58)
         || !mining::properties(id, tool).is_some_and(|p| p.can_harvest)
     {
         return;
@@ -126,6 +126,24 @@ mod tests {
             inventory.stack_at(0).unwrap(),
             Some(ItemStack::new(4, 1, 0).unwrap())
         );
+    }
+
+    #[test]
+    fn mined_torch_drops_torch_item_with_the_native_stack_state() {
+        let mut items = ItemEntities::default();
+        let (mut rng, mut visual_rng) = (JavaRandom::new(42), JavaRandom::new(43));
+        spawn(
+            &mut items,
+            [2, 12, 4],
+            (50, 5),
+            None,
+            &mut rng,
+            &mut visual_rng,
+            |id, data| (id, data) == (50, 0),
+        );
+        assert_eq!(items.items().len(), 1);
+        assert_eq!(items.items()[0].stack, ItemStack::new(50, 1, 0).unwrap());
+        assert_eq!(items.items()[0].entity.tick.pickup_delay, 10);
     }
 
     #[test]

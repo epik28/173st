@@ -1,0 +1,24 @@
+# jar_sha256	af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+# class_sha256	bb	696e7e8a848ebdbc92979be779b42ab87c39b91fd9ec6b6f7a239a8dc4a792b6
+# class_sha256	hl	403c67f6e31523ad11931b707effdaedf34a49154b9e1138b7d55ef5b3b1f665
+# class_sha256	sn	b53107a5bdd5ff92637582aaed4fd49366443a11cba96cef0a6ad719e197b7be
+# case	item_id	metadata	age	phase	x	y	z	partial	camera_yaw
+case	318	0	37	0x1.4p-1	0x1.2p1	0x1.8p1	-0x1.8p0	0x1.0p-2	0x1.2cp5
+push
+translate	0x1.2p1	0x1.80d4d6p1	-0x1.8p0
+enable	32826
+scale	0x1.0p-1	0x1.0p-1	0x1.0p-1
+texture	/gui/items.png
+bind	1
+push
+rotate	0x1.1dp7	0x0.0p0	0x1.0p0	0x0.0p0
+begin
+normal	0x0.0p0	0x1.0p0	0x0.0p0
+vertex	-0x1.0p-1	-0x1.0p-2	0x0.0p0	0x1.8p-2	0x1.0p-4
+vertex	0x1.0p-1	-0x1.0p-2	0x0.0p0	0x1.cp-2	0x1.0p-4
+vertex	0x1.0p-1	0x1.8p-1	0x0.0p0	0x1.cp-2	0x0.0p0
+vertex	-0x1.0p-1	0x1.8p-1	0x0.0p0	0x1.8p-2	0x0.0p0
+draw
+pop
+disable	32826
+pop

@@ -6,11 +6,17 @@
 
 use beta_core::{
     items::{Inventory, ItemStack, MAIN_SLOT_COUNT},
-    nbt::{Tag, TagType},
+    nbt::{self, NamedTag, Tag, TagType},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InventorySaveError {
+    InvalidRoot,
+    DuplicateRootField(&'static str),
+    InvalidData,
+    DuplicateDataField(&'static str),
+    MissingPlayer,
+    Nbt(nbt::NbtError),
     InvalidPlayer,
     DuplicatePlayerField(&'static str),
     InvalidInventoryType,
@@ -27,6 +33,12 @@ pub enum InventorySaveError {
 impl std::fmt::Display for InventorySaveError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::InvalidRoot => f.write_str("level.dat root must be an NBT compound"),
+            Self::DuplicateRootField(name) => write!(f, "duplicate root field {name}"),
+            Self::InvalidData => f.write_str("level.dat Data must be an NBT compound"),
+            Self::DuplicateDataField(name) => write!(f, "duplicate Data field {name}"),
+            Self::MissingPlayer => f.write_str("level.dat Data.Player is missing"),
+            Self::Nbt(error) => write!(f, "NBT round trip: {error}"),
             Self::InvalidPlayer => f.write_str("player data must be an NBT compound"),
             Self::DuplicatePlayerField(name) => write!(f, "duplicate player field {name}"),
             Self::InvalidInventoryType => f.write_str("Player.Inventory must be a compound list"),
@@ -52,6 +64,62 @@ impl std::fmt::Display for InventorySaveError {
 }
 
 impl std::error::Error for InventorySaveError {}
+
+impl From<nbt::NbtError> for InventorySaveError {
+    fn from(value: nbt::NbtError) -> Self {
+        Self::Nbt(value)
+    }
+}
+
+/// Return an in-memory copy of a `level.dat` root with `Data.Player.Inventory`
+/// updated. The root name, every unrelated tag, and the input tree are retained.
+/// Ambiguous or malformed root/Data/Player paths are rejected. The encoded NBT
+/// round trip validates that the result can be represented by the existing
+/// writer and reader; this does not write a file or provide full world saving.
+pub fn with_level_inventory(
+    root: &NamedTag,
+    inventory: &Inventory,
+) -> Result<NamedTag, InventorySaveError> {
+    let Tag::Compound(root_fields) = &root.value else {
+        return Err(InventorySaveError::InvalidRoot);
+    };
+    let data_index = unique_index(root_fields, "Data")?.ok_or(InventorySaveError::InvalidData)?;
+    let Tag::Compound(data_fields) = &root_fields[data_index].1 else {
+        return Err(InventorySaveError::InvalidData);
+    };
+    let player_index =
+        unique_index(data_fields, "Player")?.ok_or(InventorySaveError::MissingPlayer)?;
+
+    let updated_player = with_inventory(&data_fields[player_index].1, inventory)?;
+    let mut updated_data = data_fields.clone();
+    updated_data[player_index].1 = updated_player;
+    let mut updated_root = root.clone();
+    let Tag::Compound(updated_root_fields) = &mut updated_root.value else {
+        unreachable!("root compound checked above")
+    };
+    updated_root_fields[data_index].1 = Tag::Compound(updated_data);
+
+    let bytes = nbt::write_named(&updated_root, nbt::Limits::default())?;
+    let (round_tripped, _) = nbt::read_named(&bytes, nbt::Limits::default())?;
+    Ok(round_tripped)
+}
+
+fn unique_index(
+    fields: &[(String, Tag)],
+    name: &'static str,
+) -> Result<Option<usize>, InventorySaveError> {
+    let mut found = None;
+    for (index, (key, _)) in fields.iter().enumerate() {
+        if key == name && found.replace(index).is_some() {
+            return Err(if name == "Data" {
+                InventorySaveError::DuplicateRootField(name)
+            } else {
+                InventorySaveError::DuplicateDataField(name)
+            });
+        }
+    }
+    Ok(found)
+}
 
 /// Return a copied Player compound with only its supported main inventory updated.
 ///
@@ -260,7 +328,7 @@ fn is_empty(inventory: &Inventory) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use beta_core::items::ItemStack;
+    use beta_core::{items::ItemStack, nbt::NamedTag};
 
     fn stack(slot: usize, id: u16, count: u8, damage: u16) -> Tag {
         Tag::Compound(vec![
@@ -284,6 +352,23 @@ mod tests {
             ),
             ("UnknownPlayerField".into(), Tag::Long(1234)),
         ])
+    }
+
+    fn level(player: Tag) -> NamedTag {
+        NamedTag {
+            name: "level-root".into(),
+            value: Tag::Compound(vec![
+                (
+                    "Data".into(),
+                    Tag::Compound(vec![
+                        ("RandomSeed".into(), Tag::Long(-123456789)),
+                        ("Player".into(), player),
+                        ("FutureLevelField".into(), Tag::ByteArray(vec![0, -1, 42])),
+                    ]),
+                ),
+                ("FutureRootField".into(), Tag::String("kept".into())),
+            ]),
+        }
     }
 
     fn set(inventory: &mut Inventory, slot: usize, item: ItemStack) {
@@ -412,5 +497,154 @@ mod tests {
             assert!(with_inventory(&source, &inventory).is_err());
             assert_eq!(source, original);
         }
+    }
+
+    #[test]
+    fn level_inventory_transform_round_trips_and_preserves_unknown_tree() {
+        let mut inventory = Inventory::new();
+        set(&mut inventory, 0, ItemStack::new(1, 7, 0).unwrap());
+        set(&mut inventory, 9, ItemStack::new(17, 1, 3).unwrap());
+        set(&mut inventory, 35, ItemStack::new(17, 2, 3).unwrap());
+        let mut player_tag = player(vec![stack(0, 1, 3, 0), stack(9, 17, 1, 3)]);
+        let Tag::Compound(player_fields) = &mut player_tag else {
+            unreachable!()
+        };
+        player_fields.push((
+            "Pos".into(),
+            Tag::List {
+                element_type: TagType::Double,
+                values: vec![Tag::Double(-0.1), Tag::Double(65.0), Tag::Double(16.1)],
+            },
+        ));
+        player_fields.push(("Health".into(), Tag::Short(17)));
+        let input = level(player_tag);
+        let before = input.clone();
+
+        let output = with_level_inventory(&input, &inventory).unwrap();
+
+        assert_eq!(input, before);
+        assert_eq!(output.name, "level-root");
+        let encoded = nbt::write_named(&output, nbt::Limits::default()).unwrap();
+        let (decoded, consumed) = nbt::read_named(&encoded, nbt::Limits::default()).unwrap();
+        assert_eq!(consumed, encoded.len());
+        assert_eq!(decoded, output);
+        let Tag::Compound(root_fields) = decoded.value else {
+            panic!("root compound")
+        };
+        assert!(root_fields.contains(&("FutureRootField".into(), Tag::String("kept".into()))));
+        let Tag::Compound(data) = &root_fields
+            .iter()
+            .find(|(name, _)| name == "Data")
+            .unwrap()
+            .1
+        else {
+            panic!("Data compound")
+        };
+        assert!(data.contains(&("RandomSeed".into(), Tag::Long(-123456789))));
+        assert!(data.contains(&("FutureLevelField".into(), Tag::ByteArray(vec![0, -1, 42]))));
+        let Tag::Compound(player) = &data.iter().find(|(name, _)| name == "Player").unwrap().1
+        else {
+            panic!("Player compound")
+        };
+        assert!(player.contains(&("UnknownPlayerField".into(), Tag::Long(1234))));
+        assert!(player.contains(&("Health".into(), Tag::Short(17))));
+        assert!(player.contains(&(
+            "Pos".into(),
+            Tag::List {
+                element_type: TagType::Double,
+                values: vec![Tag::Double(-0.1), Tag::Double(65.0), Tag::Double(16.1),],
+            }
+        )));
+        let Tag::List { values, .. } = &player
+            .iter()
+            .find(|(name, _)| name == "Inventory")
+            .unwrap()
+            .1
+        else {
+            panic!("Inventory list")
+        };
+        assert_eq!(values.len(), 3);
+        let Tag::Compound(changed) = &values[0] else {
+            panic!("stack")
+        };
+        assert!(changed.contains(&("Count".into(), Tag::Byte(7))));
+        let Tag::Compound(preserved) = &values[1] else {
+            panic!("preserved stack")
+        };
+        for (name, value) in [
+            ("Slot", Tag::Byte(9)),
+            ("id", Tag::Short(17)),
+            ("Count", Tag::Byte(1)),
+            ("Damage", Tag::Short(3)),
+            ("FutureStackField", Tag::String("preserve".into())),
+        ] {
+            assert!(preserved.contains(&(name.into(), value)));
+        }
+        let Tag::Compound(added) = &values[2] else {
+            panic!("new stack")
+        };
+        assert!(added.contains(&("Slot".into(), Tag::Byte(35))));
+    }
+
+    #[test]
+    fn level_inventory_transform_rejects_ambiguous_or_malformed_path() {
+        let inventory = Inventory::new();
+        let player_tag = player(vec![]);
+        for root in [
+            NamedTag {
+                name: "".into(),
+                value: Tag::String("bad root".into()),
+            },
+            NamedTag {
+                name: "".into(),
+                value: Tag::Compound(vec![
+                    ("Data".into(), Tag::Compound(vec![])),
+                    ("Data".into(), Tag::Compound(vec![])),
+                ]),
+            },
+            NamedTag {
+                name: "".into(),
+                value: Tag::Compound(vec![("Data".into(), Tag::String("bad Data".into()))]),
+            },
+            NamedTag {
+                name: "".into(),
+                value: Tag::Compound(vec![("Data".into(), Tag::Compound(vec![]))]),
+            },
+            NamedTag {
+                name: "".into(),
+                value: Tag::Compound(vec![(
+                    "Data".into(),
+                    Tag::Compound(vec![
+                        ("Player".into(), player_tag.clone()),
+                        ("Player".into(), player_tag.clone()),
+                    ]),
+                )]),
+            },
+        ] {
+            assert!(with_level_inventory(&root, &inventory).is_err());
+        }
+    }
+
+    #[test]
+    fn level_inventory_transform_does_not_add_missing_player_or_inventory() {
+        let mut inventory = Inventory::new();
+        set(&mut inventory, 2, ItemStack::new(1, 1, 0).unwrap());
+        let no_player = NamedTag {
+            name: "".into(),
+            value: Tag::Compound(vec![(
+                "Data".into(),
+                Tag::Compound(vec![("Time".into(), Tag::Long(9))]),
+            )]),
+        };
+        assert_eq!(
+            with_level_inventory(&no_player, &inventory),
+            Err(InventorySaveError::MissingPlayer)
+        );
+
+        let no_inventory = level(Tag::Compound(vec![("Custom".into(), Tag::Int(1))]));
+        assert_eq!(
+            with_level_inventory(&no_inventory, &inventory),
+            Err(InventorySaveError::MissingInventoryForNonempty)
+        );
     }
 }

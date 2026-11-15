@@ -37,6 +37,7 @@ pub enum RayShape {
     Stairs,
     Cactus,
     TallGrass,
+    Torch,
     Liquid,
     Unsupported,
 }
@@ -216,6 +217,7 @@ pub enum BlockHitKind {
     Stairs,
     Cactus,
     TallGrass,
+    Torch,
     Liquid,
 }
 
@@ -888,6 +890,8 @@ impl BlockScene {
                                     ],
                                 )
                             }
+                            RayShape::Torch => crate::torch_shape::raycast_bounds(block.metadata)
+                                .offset(f64::from(x), f64::from(y), f64::from(z)),
                             _ => Aabb::new(
                                 [f64::from(x), f64::from(y), f64::from(z)],
                                 [f64::from(x) + 1.0, f64::from(y) + 1.0, f64::from(z) + 1.0],
@@ -918,6 +922,7 @@ impl BlockScene {
                                     RayShape::Stairs => BlockHitKind::Stairs,
                                     RayShape::Cactus => BlockHitKind::Cactus,
                                     RayShape::TallGrass => BlockHitKind::TallGrass,
+                                    RayShape::Torch => BlockHitKind::Torch,
                                     RayShape::Liquid => BlockHitKind::Liquid,
                                     RayShape::Unsupported => unreachable!("returned above"),
                                 },
@@ -955,6 +960,7 @@ impl BlockScene {
                 | BlockHitKind::Stairs
                 | BlockHitKind::Cactus
                 | BlockHitKind::TallGrass
+                | BlockHitKind::Torch
         ) {
             return Err(BlockError::HitNotEditable);
         }
@@ -969,7 +975,8 @@ impl BlockScene {
                 && matches!(current.id, 53 | 67)
                 && current.metadata < 4
             || hit.kind == BlockHitKind::Cactus && current.id == 81
-            || hit.kind == BlockHitKind::TallGrass && current.id == 31 && current.metadata <= 2)
+            || hit.kind == BlockHitKind::TallGrass && current.id == 31 && current.metadata <= 2
+            || hit.kind == BlockHitKind::Torch && current.id == 50 && current.metadata <= 15)
         {
             return Err(BlockError::HitNotEditable);
         }
@@ -1043,6 +1050,56 @@ impl BlockScene {
         placed.id = id;
         placed.metadata = metadata;
         self.set_block(x, y, z, placed)
+    }
+
+    /// Places a Beta 1.7.3 torch against the targeted normal cube.
+    ///
+    /// Torch metadata points away from the supporting face: 1 east, 2 west,
+    /// 3 south, 4 north, and 5 floor. The native torch has no ceiling state.
+    pub fn place_torch_from_hit<S: FullCubeStates>(
+        &mut self,
+        hit: BlockHit,
+        normal_cubes: &S,
+    ) -> Result<BlockEdit, BlockError> {
+        if hit.kind != BlockHitKind::FullCube || !(1..=5).contains(&hit.face) {
+            return Err(BlockError::HitNotEditable);
+        }
+        let current = self
+            .block(hit.x, hit.y, hit.z)?
+            .ok_or(BlockError::StaleHit)?;
+        if current.id != hit.id || current.metadata != hit.metadata || current.id == 0 {
+            return Err(BlockError::StaleHit);
+        }
+        if !normal_cubes.is_full_cube(current.id, current.metadata) {
+            return Err(BlockError::HitNotEditable);
+        }
+
+        let (dx, dy, dz) = face_offset(hit.face).ok_or(BlockError::HitNotEditable)?;
+        let x = hit.x.checked_add(dx).ok_or(BlockError::HitNotEditable)?;
+        let y = hit.y.checked_add(dy).ok_or(BlockError::HitNotEditable)?;
+        let z = hit.z.checked_add(dz).ok_or(BlockError::HitNotEditable)?;
+        if y >= 127 {
+            return Err(BlockError::BuildHeightExceeded { y });
+        }
+        let target = self
+            .block(x, y, z)?
+            .ok_or(BlockError::TargetUnloaded { x, y, z })?;
+        if target.id != 0 {
+            return Err(BlockError::TargetOccupied);
+        }
+
+        let metadata = match hit.face {
+            1 => 5,
+            2 => 4,
+            3 => 3,
+            4 => 2,
+            5 => 1,
+            _ => unreachable!("face validated above"),
+        };
+        let mut torch = target;
+        torch.id = 50;
+        torch.metadata = metadata;
+        self.set_block(x, y, z, torch)
     }
 
     /// Applies the captured held-item ID 1 action against a native ID 31:0
@@ -1266,6 +1323,7 @@ mod tests {
         let mut ids = [false; 256];
         ids[1] = true;
         ids[2] = true;
+        ids[85] = true;
         ids
     };
 
@@ -1886,6 +1944,235 @@ mod tests {
             let placed = world.block(1, 11, 1).unwrap().unwrap();
             assert_eq!((placed.id, placed.metadata), (id, metadata));
         }
+    }
+
+    #[test]
+    fn torch_placement_matches_native_client_fixture() {
+        let rows = include_str!("../../../tests/fixtures/torch_placement/native.tsv");
+        for row in rows.lines().filter(|line| !line.starts_with('#')) {
+            let fields: Vec<_> = row.split('\t').collect();
+            assert_eq!(fields.len(), 13, "{row}");
+            let support = fields[1].parse::<u8>().unwrap();
+            let face = fields[2].parse::<u8>().unwrap();
+            let expected_action = fields[3] == "true";
+            let (sx, sy, sz) = (8_u8, 10_u8, 8_u8);
+            let mut data = ChunkData::new();
+            if support != 0 {
+                data.set(
+                    sx,
+                    sy,
+                    sz,
+                    BlockData {
+                        id: support,
+                        ..BlockData::default()
+                    },
+                )
+                .unwrap();
+            }
+            let mut world = scene(
+                BlockSceneBounds::new(0, 0, 1, 1).unwrap(),
+                vec![BlockSceneChunk { x: 0, z: 0, data }],
+            );
+            let hit = BlockHit {
+                x: i32::from(sx),
+                y: i32::from(sy),
+                z: i32::from(sz),
+                face,
+                position: Vec3::new(8.5, 10.5, 8.5),
+                kind: BlockHitKind::FullCube,
+                id: support,
+                metadata: 0,
+            };
+            let action = world.place_torch_from_hit(hit, &|id, _| CUBES[id as usize]);
+            assert_eq!(action.is_ok(), expected_action, "{row}: {action:?}");
+            let target = face_offset(face).map(|(dx, dy, dz)| {
+                world.block(i32::from(sx) + dx, i32::from(sy) + dy, i32::from(sz) + dz)
+            });
+            let placed = target.unwrap().unwrap().unwrap();
+            let expected = fields[4];
+            assert_eq!(
+                format!("{}:{}", placed.id, placed.metadata),
+                expected,
+                "{row}"
+            );
+            let (dx, dy, dz) = face_offset(face).unwrap();
+            let (lx, ly, lz) = (i32::from(sx) + dx, i32::from(sy) + dy, i32::from(sz) + dz);
+            world
+                .relight((lx, ly, lz), MAX_RELIGHT_CELLS, |id, _| {
+                    (
+                        crate::light::opacity_level(id),
+                        crate::light::emission_level(id),
+                    )
+                })
+                .unwrap();
+            let light_cells = [
+                (lx, ly, lz),
+                (lx - 1, ly, lz),
+                (lx + 1, ly, lz),
+                (lx, ly - 1, lz),
+                (lx, ly + 1, lz),
+                (lx, ly, lz - 1),
+                (lx, ly, lz + 1),
+            ];
+            for (cell, expected) in light_cells.iter().zip(&fields[6..13]) {
+                let actual = world
+                    .block(cell.0, cell.1, cell.2)
+                    .unwrap()
+                    .unwrap()
+                    .block_light;
+                assert_eq!(actual.to_string(), *expected, "{row}; light at {cell:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn torch_raycast_matches_native_axis_probes_and_break_clears_emitted_light() {
+        let mut rows = include_str!("../../../tests/fixtures/torch_ray_shape/native.tsv").lines();
+        assert!(
+            rows.next()
+                .unwrap()
+                .starts_with("#TORCH_RAY_SHAPE_NATIVE\t1\t")
+        );
+        rows.next().unwrap();
+        for row in rows {
+            let fields: Vec<_> = row.split('\t').collect();
+            assert_eq!(fields.len(), 15, "{row}");
+            let metadata = fields[0].parse::<u8>().unwrap();
+            let numbers: Vec<f64> = fields[1..7]
+                .iter()
+                .map(|word| f64::from(f32::from_bits(u32::from_str_radix(word, 16).unwrap())))
+                .collect();
+            let [min_x, min_y, min_z, max_x, max_y, max_z] = numbers[..] else {
+                unreachable!()
+            };
+            let (cx, cy, cz) = (
+                (min_x + max_x) * 0.5,
+                (min_y + max_y) * 0.5,
+                (min_z + max_z) * 0.5,
+            );
+            let rays = [
+                (
+                    Vec3::new(min_x - 1.0, cy, cz),
+                    Vec3::new(max_x + 1.0, cy, cz),
+                ),
+                (
+                    Vec3::new(max_x + 1.0, cy, cz),
+                    Vec3::new(min_x - 1.0, cy, cz),
+                ),
+                (
+                    Vec3::new(cx, min_y - 1.0, cz),
+                    Vec3::new(cx, max_y + 1.0, cz),
+                ),
+                (
+                    Vec3::new(cx, max_y + 1.0, cz),
+                    Vec3::new(cx, min_y - 1.0, cz),
+                ),
+                (
+                    Vec3::new(cx, cy, min_z - 1.0),
+                    Vec3::new(cx, cy, max_z + 1.0),
+                ),
+                (
+                    Vec3::new(cx, cy, max_z + 1.0),
+                    Vec3::new(cx, cy, min_z - 1.0),
+                ),
+            ];
+            let mut data = ChunkData::new();
+            data.set(
+                8,
+                10,
+                8,
+                BlockData {
+                    id: 50,
+                    metadata,
+                    ..BlockData::default()
+                },
+            )
+            .unwrap();
+            let world = scene(
+                BlockSceneBounds::new(0, 0, 1, 1).unwrap(),
+                vec![BlockSceneChunk { x: 0, z: 0, data }],
+            );
+            for (ray, native) in rays.into_iter().zip(&fields[9..15]) {
+                let result = world
+                    .raycast_segment_with_shapes(
+                        Vec3::new(ray.0.x + 8.0, ray.0.y + 10.0, ray.0.z + 8.0),
+                        Vec3::new(ray.1.x + 8.0, ray.1.y + 10.0, ray.1.z + 8.0),
+                        false,
+                        &|id, _| {
+                            if id == 50 {
+                                RayShape::Torch
+                            } else {
+                                RayShape::Unsupported
+                            }
+                        },
+                    )
+                    .unwrap();
+                if *native == "miss" {
+                    assert_eq!(result, RayResult::Miss, "metadata={metadata}; ray={native}");
+                    continue;
+                }
+                let parts: Vec<_> = native.split(',').collect();
+                let RayResult::Hit(hit) = result else {
+                    panic!("metadata={metadata}; native hit={native}; Rust={result:?}")
+                };
+                assert_eq!(hit.kind, BlockHitKind::Torch, "metadata={metadata}");
+                assert_eq!(hit.face, parts[0].parse::<u8>().unwrap(), "{native}");
+                let expected = [
+                    f64::from_bits(u64::from_str_radix(parts[1], 16).unwrap()) + 8.0,
+                    f64::from_bits(u64::from_str_radix(parts[2], 16).unwrap()) + 10.0,
+                    f64::from_bits(u64::from_str_radix(parts[3], 16).unwrap()) + 8.0,
+                ];
+                assert_eq!(
+                    [hit.position.x, hit.position.y, hit.position.z],
+                    expected,
+                    "metadata={metadata}; native={native}"
+                );
+            }
+        }
+
+        let mut data = ChunkData::new();
+        data.set(
+            8,
+            10,
+            8,
+            BlockData {
+                id: 50,
+                metadata: 5,
+                ..BlockData::default()
+            },
+        )
+        .unwrap();
+        let mut world = scene(
+            BlockSceneBounds::new(0, 0, 1, 1).unwrap(),
+            vec![BlockSceneChunk { x: 0, z: 0, data }],
+        );
+        let material = |id, _| {
+            (
+                crate::light::opacity_level(id),
+                crate::light::emission_level(id),
+            )
+        };
+        world
+            .relight((8, 10, 8), MAX_RELIGHT_CELLS, material)
+            .unwrap();
+        assert_eq!(world.block(8, 10, 8).unwrap().unwrap().block_light, 14);
+        assert_eq!(world.block(9, 10, 8).unwrap().unwrap().block_light, 13);
+        let hit = BlockHit {
+            x: 8,
+            y: 10,
+            z: 8,
+            face: 1,
+            position: Vec3::new(8.5, 10.6, 8.5),
+            kind: BlockHitKind::Torch,
+            id: 50,
+            metadata: 5,
+        };
+        world.break_block(hit, &|_, _| false).unwrap();
+        world
+            .relight((8, 10, 8), MAX_RELIGHT_CELLS, material)
+            .unwrap();
+        assert_eq!(world.block(8, 10, 8).unwrap().unwrap().block_light, 0);
+        assert_eq!(world.block(9, 10, 8).unwrap().unwrap().block_light, 0);
     }
 
     #[test]

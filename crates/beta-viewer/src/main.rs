@@ -1738,6 +1738,9 @@ fn create_gpu_section_mesh(
 }
 
 fn interaction_shape(mappings: &[BlockMapping], id: u8, metadata: u8) -> RayShape {
+    if id == 50 && metadata <= 15 {
+        return RayShape::Torch;
+    }
     if id == 81 {
         return RayShape::Cactus;
     }
@@ -2548,7 +2551,15 @@ impl App {
         } else {
             None
         };
-        let placement = if !breaking && !door && hoe.is_none() && planting.is_none() {
+        let torch = !breaking
+            && !door
+            && hoe.is_none()
+            && planting.is_none()
+            && self
+                .inventory
+                .selected_stack()
+                .is_some_and(|stack| stack.id() == 50);
+        let placement = if !breaking && !door && !torch && hoe.is_none() && planting.is_none() {
             Some(
                 placement_runtime::selected_block(&self.inventory)
                     .ok_or("selected item is not a supported placeable block")?,
@@ -2640,6 +2651,8 @@ impl App {
             next_block_scene
                 .apply_block_states(&[((hit.x, hit.y, hit.z), target)])?
                 .ok_or("hoe target was not changed")?
+        } else if torch {
+            next_block_scene.place_torch_from_hit(hit, &supported)?
         } else if hit.id == 31 && hit.metadata == 0 {
             let (id, metadata) = placement.ok_or("missing selected block")?;
             next_block_scene.place_from_tallgrass_hit(hit, id, metadata)?
@@ -2792,7 +2805,7 @@ impl App {
             self.inventory
                 .set_slot(usize::from(self.inventory.selected_hotbar()), replacement)?;
         }
-        if placement.is_some() {
+        if placement.is_some() || torch {
             placement_runtime::consume_selected(&mut self.inventory);
         }
         if breaking {
@@ -2888,13 +2901,7 @@ impl App {
             self.inventory.selected_stack().map(|stack| stack.id()),
             &mut self.drop_rng,
             &mut self.drop_visual_rng,
-            |id, metadata| {
-                mappings.iter().any(|m| {
-                    u16::from(m.key.id) == id
-                        && m.key.metadata == metadata
-                        && m.is_renderable_cube()
-                })
-            },
+            |id, metadata| drop_item_is_renderable(mappings, id, metadata),
         );
     }
 
@@ -2939,16 +2946,15 @@ impl App {
         }
     }
 
-    fn dropped_item_vertices(&self) -> Vec<dropped_item_mesh::Vertex> {
+    fn dropped_item_vertices(
+        &self,
+    ) -> (
+        Vec<dropped_item_mesh::Vertex>,
+        Vec<dropped_item_mesh::Vertex>,
+    ) {
         let mut vertices = Vec::new();
+        let mut sprites = Vec::new();
         for item in self.dropped_items.items() {
-            let Some(mapping) = self.mappings.iter().find(|m| {
-                u16::from(m.key.id) == item.stack.id()
-                    && u16::from(m.key.metadata) == item.stack.damage()
-                    && m.is_renderable_cube()
-            }) else {
-                continue;
-            };
             let pos = item.entity.motion.position;
             let light = self
                 .block_scene
@@ -2970,19 +2976,47 @@ impl App {
                     .ok()
                 })
                 .unwrap_or(1.0);
-            if let Some(cube) = dropped_item_mesh::cube(
-                mapping.tiles,
-                pos.map(|v| v as f32),
-                item.entity.tick.age,
-                0.0,
-                item.entity.phase,
-                item.stack.count(),
-                light,
-            ) {
-                vertices.extend(cube);
+            if matches!(item.stack.id(), 50 | 318) {
+                let tile = if item.stack.id() == 50 { 80 } else { 6 };
+                let sprite = dropped_item_mesh::sprite(
+                    tile,
+                    pos.map(|v| v as f32),
+                    self.camera.yaw,
+                    item.entity.tick.age,
+                    0.0,
+                    item.entity.phase,
+                    light,
+                )
+                .expect("known dropped-item sprite tile");
+                if dropped_sprite_uses_terrain(item.stack.id()) {
+                    vertices.extend(sprite);
+                } else {
+                    sprites.extend(sprite);
+                }
+            } else if let Some(mapping) = self.mappings.iter().find(|m| {
+                u16::from(m.key.id) == item.stack.id()
+                    && u16::from(m.key.metadata) == item.stack.damage()
+                    && m.is_renderable_cube()
+            }) {
+                if let Some(cube) = dropped_item_mesh::cube(
+                    mapping.tiles,
+                    pos.map(|v| v as f32),
+                    item.entity.tick.age,
+                    0.0,
+                    item.entity.phase,
+                    item.stack.count(),
+                    light,
+                ) {
+                    vertices.extend(cube);
+                }
+            } else {
+                eprintln!(
+                    "beta-viewer: dropped item {} has no world render mapping",
+                    item.stack.id()
+                );
             }
         }
-        vertices
+        (vertices, sprites)
     }
 
     fn init(&mut self, el: &ActiveEventLoop) -> Result<(), Box<dyn std::error::Error>> {
@@ -3884,13 +3918,21 @@ impl App {
         } else {
             None
         };
-        let dropped_vertices = self.dropped_item_vertices();
+        let (dropped_vertices, dropped_sprite_vertices) = self.dropped_item_vertices();
         let Some(g) = self.gpu.as_mut() else { return };
         let dropped_buffer = (!dropped_vertices.is_empty()).then(|| {
             g.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("temporary dropped-item vertices"),
                     contents: bytemuck::cast_slice(&dropped_vertices),
+                    usage: wgpu::BufferUsages::VERTEX,
+                })
+        });
+        let dropped_sprite_buffer = (!dropped_sprite_vertices.is_empty()).then(|| {
+            g.device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("temporary dropped-item sprite vertices"),
+                    contents: bytemuck::cast_slice(&dropped_sprite_vertices),
                     usage: wgpu::BufferUsages::VERTEX,
                 })
         });
@@ -4301,6 +4343,12 @@ impl App {
                         p.set_vertex_buffer(0, buffer.slice(..));
                         p.draw(0..dropped_vertices.len() as u32, 0..1);
                     }
+                    if let Some(buffer) = &dropped_sprite_buffer {
+                        p.set_bind_group(0, &g.items_bind, &[]);
+                        p.set_vertex_buffer(0, buffer.slice(..));
+                        p.draw(0..dropped_sprite_vertices.len() as u32, 0..1);
+                        p.set_bind_group(0, &g.bind, &[]);
+                    }
                     if crack_vertices.is_some() {
                         p.set_pipeline(&g.crack_pipeline);
                         p.set_vertex_buffer(0, g.crack_vertex.slice(..));
@@ -4443,6 +4491,17 @@ impl App {
             }
         }
     }
+}
+
+fn drop_item_is_renderable(mappings: &[BlockMapping], id: u16, metadata: u8) -> bool {
+    (matches!(id, 50 | 318) && metadata == 0)
+        || mappings.iter().any(|m| {
+            u16::from(m.key.id) == id && m.key.metadata == metadata && m.is_renderable_cube()
+        })
+}
+
+fn dropped_sprite_uses_terrain(id: u16) -> bool {
+    id == 50
 }
 impl ApplicationHandler for App {
     fn resumed(&mut self, e: &ActiveEventLoop) {
@@ -4818,6 +4877,29 @@ impl ApplicationHandler for App {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+
+    #[test]
+    fn gravel_flint_passes_the_production_drop_renderability_gate() {
+        let mappings = [];
+        assert!(super::drop_item_is_renderable(&mappings, 318, 0));
+        assert!(!super::drop_item_is_renderable(&mappings, 318, 1));
+        assert!(!super::drop_item_is_renderable(&mappings, 999, 0));
+        let sprite = super::dropped_item_mesh::sprite(6, [0.0; 3], 0.0, 0, 0.0, 0.0, 1.0)
+            .expect("production flint sprite tile");
+        assert_eq!(sprite.len(), 6);
+    }
+
+    #[test]
+    fn torch_drop_passes_the_production_sprite_gate() {
+        let mappings = [];
+        assert!(super::drop_item_is_renderable(&mappings, 50, 0));
+        assert!(!super::drop_item_is_renderable(&mappings, 50, 1));
+        let sprite = super::dropped_item_mesh::sprite(80, [0.0; 3], 0.0, 0, 0.0, 0.0, 1.0)
+            .expect("production torch sprite tile");
+        assert_eq!(sprite.len(), 6);
+        assert!(super::dropped_sprite_uses_terrain(50));
+        assert!(!super::dropped_sprite_uses_terrain(318));
+    }
 
     #[test]
     fn cached_climate_tints_match_fresh_sampling_and_reuse_coordinates() {
@@ -5759,6 +5841,9 @@ mod tests {
         assert_eq!(interaction_shape(&mappings, 31, 3), RayShape::Unsupported);
         assert_eq!(interaction_shape(&mappings, 44, 1), RayShape::Unsupported);
         assert_eq!(interaction_shape(&mappings, 3, 0), RayShape::Unsupported);
+        assert_eq!(interaction_shape(&mappings, 50, 0), RayShape::Torch);
+        assert_eq!(interaction_shape(&mappings, 50, 15), RayShape::Torch);
+        assert_eq!(interaction_shape(&mappings, 50, 16), RayShape::Unsupported);
     }
 
     #[test]
