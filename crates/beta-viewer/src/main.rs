@@ -6,6 +6,7 @@
 mod armor_runtime;
 mod backend;
 mod block_wear_runtime;
+mod bonemeal_crop_runtime;
 mod crafting_table_screen;
 mod crop_runtime;
 mod crop_support;
@@ -5099,6 +5100,32 @@ impl ApplicationHandler for App {
                             window.set_cursor_visible(true);
                             let _ = window.set_cursor_grab(CursorGrabMode::None);
                         }
+                        return;
+                    }
+                    if let (Some(hit), Some(stack)) =
+                        (self.aimed_hit, self.inventory.selected_stack())
+                        && let Some(result) = bonemeal_crop_runtime::use_on_crop(
+                            stack,
+                            hit.id,
+                            hit.metadata,
+                            hit.face,
+                            false,
+                        )
+                    {
+                        let mut inventory = self.inventory.clone();
+                        let slot = usize::from(inventory.selected_hotbar());
+                        if inventory.set_slot(slot, result.held_after).is_err() {
+                            self.target_status = "bone meal inventory update rejected".into();
+                            return;
+                        }
+                        if let Some(age) = result.metadata_write
+                            && let Err(error) =
+                                self.publish_natural_block((hit.x, hit.y, hit.z), hit.id, age)
+                        {
+                            self.target_status = format!("bone meal update rejected: {error}");
+                            return;
+                        }
+                        self.inventory = inventory;
                         return;
                     }
                 }

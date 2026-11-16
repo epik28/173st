@@ -2299,3 +2299,14 @@ changes since the prior estimate, not for the number of test-only experiments.
   pixel-parity check was performed. Estimated overall readiness is now about
   52%, including the playable armor and recent leaf behavior; 55% remains open.
 - `python3 tools/check.py` and the repeated native armor-click capture passed.
+
+## Bone meal on wheat
+
+- Player right-click with bone meal on wheat now advances its age to 7 and
+  consumes one item even when the crop is already mature. Inventory changes
+  are prepared first and committed after scene publication. The isolated native
+  branch matches 1,728 repeated original-client cases covering faces, age,
+  counts and client/server flag. Tests and viewer Clippy passed; the event
+  route and visual effect have not been exercised interactively. Saplings,
+  grass effects, native particles and world persistence are not implemented.
+- The overall estimate remains about 52%; 55% is not yet established.
