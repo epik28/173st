@@ -24,7 +24,7 @@ pub fn deterministic(block: u8, metadata: u8) -> Option<DropSpec> {
         16 => (1, 263, 0),
         60 => (1, 3, 0),
         2 => (1, 3, 0),
-        3..=5 | 12 | 14 | 15 | 41 | 42 | 45 | 48..=50 | 57 | 58 | 81 | 86..=88 | 91 => {
+        3..=5 | 12 | 14 | 15 | 24 | 41 | 42 | 45 | 48..=50 | 57 | 58 | 81 | 86..=88 | 91 => {
             (1, u16::from(block), 0)
         }
         6 => (1, 6, metadata & 3),
@@ -50,6 +50,16 @@ pub fn deterministic(block: u8, metadata: u8) -> Option<DropSpec> {
 /// of flint.
 #[must_use]
 pub fn with_random(block: u8, metadata: u8, random: &mut JavaRandom) -> Option<DropSpec> {
+    if block == 89 {
+        if metadata > 15 {
+            return None;
+        }
+        return Some(DropSpec {
+            count: 2 + random.next_int_bound(3).ok()? as u8,
+            item_id: 348,
+            damage: 0,
+        });
+    }
     if block == 31 {
         if metadata > 15 {
             return None;

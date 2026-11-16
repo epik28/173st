@@ -4963,7 +4963,10 @@ fn dropped_sprite_tile(id: u16, damage: u16) -> Option<u8> {
     // Sapling and leaf drops use the native terrain icon as a visible fallback.
     // Leaf block faces are alpha-rendered (not eligible for the opaque cube path),
     // and this viewer has no native dropped-entity geometry capture for leaves.
-    if !matches!(id, 6 | 18 | 50 | 263 | 264 | 295 | 296 | 318 | 337) {
+    if !matches!(
+        id,
+        6 | 18 | 50 | 263 | 264 | 295 | 296 | 318 | 332 | 337 | 348
+    ) {
         return None;
     }
     let rect = inventory_screen::item_icon_uv(id, damage).ok()?;
@@ -5394,6 +5397,15 @@ mod tests {
         let sprite = super::dropped_item_mesh::sprite(6, [0.0; 3], 0.0, 0, 0.0, 0.0, 1.0)
             .expect("production flint sprite tile");
         assert_eq!(sprite.len(), 6);
+    }
+
+    #[test]
+    fn snowballs_and_glowstone_dust_pass_drop_renderability_gate() {
+        let mappings = [];
+        for id in [332, 348] {
+            assert!(super::drop_item_is_renderable(&mappings, id, 0));
+            assert!(!super::drop_item_is_renderable(&mappings, id, 1));
+        }
     }
 
     #[test]

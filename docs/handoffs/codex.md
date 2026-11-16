@@ -2357,3 +2357,30 @@ changes since the prior estimate, not for the number of test-only experiments.
   nor the recipe count alone establishes 55%.
 - `python3 tools/check.py` passed after these additions; native fixture and GUI
   workbench tests were run separately. Interactive testing remains outstanding.
+
+## Light queue investigation follow-up
+
+- A separate propagation experiment starts from original-client post-setter
+  state and queue. Eight phases for canopy/log, leaves, water and glowstone
+  match the final native block, light and height arrays. Queue behavior is not
+  fully equivalent: glowstone placement used 1,811 replay operations versus
+  1,877 native. The Rust setter and initial queue creation were not tested by
+  this experiment, so production relighting was not changed. The user-visible
+  black shadow remains unconfirmed as fixed.
+- Experimental sources and captures were kept under
+  `artifacts/light-material-queue-experiment/`; these are local artifacts, not
+  a completed gameplay feature or a reason to increase the completion estimate.
+
+## Mining the newly supported blocks
+
+- Connected harvesting and drops for sandstone, gold and iron blocks, bricks,
+  mossy cobblestone, obsidian, diamond ore/block, snow, clay, netherrack and
+  glowstone. Native gates and speed were checked for 192 tool combinations;
+  another 3,072 seeded callbacks match spawned items and subsequent world RNG.
+  Glowstone's randomized dust count precedes the item chance draws. Snowballs
+  and glowstone dust now pass the production drop-sprite gate.
+- Placement, mining and packing recipes together extend the actual building
+  cycle. Overall completion is estimated at approximately 53%; no GUI
+  playthrough, complete world persistence or user-shadow fix is claimed.
+- `python3 tools/check.py`, the original-client capture repeat, and the
+  fixture-driven harvest and tool tests passed.

@@ -34,7 +34,7 @@ pub fn spawn(
         });
         return;
     }
-    if !matches!(id, 1..=6 | 12..=18 | 31 | 35 | 50 | 56 | 58 | 60 | 82)
+    if !matches!(id, 1..=6 | 12..=18 | 24 | 31 | 35 | 41 | 42 | 45 | 48..=50 | 56..=58 | 60 | 80 | 82 | 87 | 89)
         || !mining::properties(id, tool).is_some_and(|p| p.can_harvest)
     {
         return;
@@ -43,14 +43,14 @@ pub fn spawn(
     // even when that callback yields no item. Sheared leaves use a separate
     // direct-spawn route, with no chance draw.
     let sheared_leaves = id == 18 && tool == Some(359);
-    if id != 18 {
+    if id != 18 && id != 89 {
         rng.next_float();
     }
     let Some(drop) = block_drop::with_tool_random(id, metadata, tool, rng) else {
         return;
     };
     // Leaves decide count with nextInt(20) before the per-item chance draw.
-    if id == 18 && !sheared_leaves && drop.count != 0 {
+    if (id == 18 && !sheared_leaves || id == 89) && drop.count != 0 {
         rng.next_float();
     }
     let Ok(stack) = ItemStack::new(drop.item_id, 1, u16::from(drop.damage)) else {
@@ -72,6 +72,84 @@ pub fn spawn(
 mod tests {
     use super::*;
     use beta_core::{geometry::Aabb, items::Inventory};
+
+    #[test]
+    fn additional_block_harvests_match_native_items_and_world_rng() {
+        let mut tool_cases = 0;
+        let mut drop_cases = 0;
+        for row in include_str!("../../../tests/fixtures/placeable_harvest/native.tsv")
+            .lines()
+            .filter(|row| !row.starts_with('#'))
+        {
+            let f: Vec<_> = row.split('\t').collect();
+            let block: u8 = f[1].parse().unwrap();
+            if f[0] == "tool" {
+                let item: u16 = f[3].parse().unwrap();
+                let p = mining::properties(block, (item != 0).then_some(item)).unwrap();
+                assert_eq!(
+                    p.hardness.to_bits(),
+                    u32::from_str_radix(f[5], 16).unwrap(),
+                    "{row}"
+                );
+                assert_eq!(
+                    p.speed.to_bits(),
+                    u32::from_str_radix(f[6], 16).unwrap(),
+                    "{row}"
+                );
+                assert_eq!(p.can_harvest, f[7] == "1", "{row}");
+                for (column, (underwater, on_ground)) in
+                    [(false, true), (false, false), (true, true), (true, false)]
+                        .into_iter()
+                        .enumerate()
+                {
+                    assert_eq!(
+                        mining::progress_per_tick(p, underwater, on_ground).to_bits(),
+                        u32::from_str_radix(f[8 + column], 16).unwrap(),
+                        "{row}"
+                    );
+                }
+                tool_cases += 1;
+                continue;
+            }
+            let tool = if block == 49 {
+                278
+            } else if block == 80 {
+                256
+            } else {
+                257
+            };
+            let mut rng = JavaRandom::new(f[4].parse().unwrap());
+            let mut visual = JavaRandom::new(42);
+            let mut entities = ItemEntities::default();
+            spawn(
+                &mut entities,
+                [8, 64, 8],
+                (block, 0),
+                Some(tool),
+                &mut rng,
+                &mut visual,
+                |_, _| true,
+            );
+            let drops = entities
+                .items()
+                .iter()
+                .map(|item| {
+                    format!(
+                        "{}:{}:{}",
+                        item.stack.id(),
+                        item.stack.count(),
+                        item.stack.damage()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            assert_eq!(if drops.is_empty() { "-" } else { &drops }, f[12], "{row}");
+            assert_eq!(rng.next_long(), f[13].parse::<i64>().unwrap(), "{row}");
+            drop_cases += 1;
+        }
+        assert_eq!(tool_cases, 192);
+        assert_eq!(drop_cases, 3072);
+    }
 
     #[test]
     fn grass_can_spawn_pickable_seeds() {
