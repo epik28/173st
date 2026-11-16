@@ -2323,3 +2323,21 @@ changes since the prior estimate, not for the number of test-only experiments.
   player state. Native serialization/restoration was captured twice and 15
   player-inventory tests pass. Unknown armor extensions block changes that
   could lose data. This is not connected to file publication or game saving.
+
+## Additional cube placement and food targets
+
+- Enabled inventory stacks, rendered icons and player placement for 12
+  additional opaque full cubes: 24, 41, 42, 45, 48, 49, 56, 57, 80, 82, 87
+  and 89. Two native captures cover all six placement faces, consumption and
+  native stack limits. Separate repeated native GUI renderer captures confirm
+  the selected face tiles; screen pixels were not compared. Glass and soul
+  sand remain excluded due to transparency and non-full collision geometry.
+- Food use now handles another 13 passive target block IDs. Two original-client
+  captures cover 1,248 block, metadata and face combinations; a viewer test
+  verifies routing. Interaction with targets outside the confirmed set remains
+  restricted. No GUI playthrough was performed.
+- `python3 tools/check.py` passed after implementation. This incremental
+  expansion does not change the rounded overall estimate of approximately 52%.
+- A separate native probe found a missing neighboring-crop callback when bone
+  meal updates wheat; the affected unsupported-neighbor case remains open.
+  The light investigation continues: the black-shadow cause is unconfirmed.

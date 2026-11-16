@@ -399,6 +399,18 @@ pub fn item_icon_uv(id: u16, damage: u16) -> Result<Rect, &'static str> {
         13 => 19,
         14 => 32,
         15 => 33,
+        24 => 192,
+        41 => 23,
+        42 => 22,
+        45 => 7,
+        48 => 36,
+        49 => 37,
+        56 => 50,
+        57 => 24,
+        80 => 66,
+        82 => 72,
+        87 => 103,
+        89 => 105,
         6 => [15, 63, 79, 15][usize::from(stack.damage())],
         18 => [52, 132, 52, 52][usize::from(stack.damage() & 3)],
         // Temporary flat sprites for planks, crafting table, and pressure plate.
@@ -429,9 +441,28 @@ pub fn item_icon_uv(id: u16, damage: u16) -> Result<Rect, &'static str> {
 
 pub fn item_atlas(id: u16) -> Result<ItemAtlas, &'static str> {
     match id {
-        1 | 3 | 4 | 5 | 6 | 12..=15 | 17 | 18 | 35 | 50 | 54 | 58 | 61 | 72 => {
-            Ok(ItemAtlas::Terrain)
-        }
+        1
+        | 3
+        | 4
+        | 5
+        | 6
+        | 12..=15
+        | 17
+        | 18
+        | 24
+        | 35
+        | 41
+        | 42
+        | 45
+        | 48..=50
+        | 54
+        | 56..=58
+        | 61
+        | 72
+        | 80
+        | 82
+        | 87
+        | 89 => Ok(ItemAtlas::Terrain),
         345 | 347 => Err("contextual inventory icon"),
         256..=359 => Ok(ItemAtlas::Items),
         _ => Err("unsupported inventory item ID"),
@@ -460,6 +491,18 @@ fn cube_vertices(
         13 => [19; 6],
         14 => [32; 6],
         15 => [33; 6],
+        24 => [208, 176, 192, 192, 192, 192],
+        41 => [23; 6],
+        42 => [22; 6],
+        45 => [7; 6],
+        48 => [36; 6],
+        49 => [37; 6],
+        56 => [50; 6],
+        57 => [24; 6],
+        80 => [66; 6],
+        82 => [72; 6],
+        87 => [103; 6],
+        89 => [105; 6],
         54 => [25, 25, 26, 27, 26, 26],
         58 => [4, 43, 60, 59, 60, 59],
         61 => [62, 62, 45, 44, 45, 45],

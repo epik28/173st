@@ -1,0 +1,100 @@
+#FULL_BLOCK_PLACE_NATIVE	1	af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+#case	item_id	item_damage	side	action	target_after	adjacent_after	count_before	count_after	damage_before	damage_after
+block_20_side_0	20	0	0	true	1:0	20:0	4	3	0	0
+block_20_side_1	20	0	1	true	1:0	20:0	4	3	0	0
+block_20_side_2	20	0	2	true	1:0	20:0	4	3	0	0
+block_20_side_3	20	0	3	true	1:0	20:0	4	3	0	0
+block_20_side_4	20	0	4	true	1:0	20:0	4	3	0	0
+block_20_side_5	20	0	5	true	1:0	20:0	4	3	0	0
+block_24_side_0	24	0	0	true	1:0	24:0	4	3	0	0
+block_24_side_1	24	0	1	true	1:0	24:0	4	3	0	0
+block_24_side_2	24	0	2	true	1:0	24:0	4	3	0	0
+block_24_side_3	24	0	3	true	1:0	24:0	4	3	0	0
+block_24_side_4	24	0	4	true	1:0	24:0	4	3	0	0
+block_24_side_5	24	0	5	true	1:0	24:0	4	3	0	0
+block_41_side_0	41	0	0	true	1:0	41:0	4	3	0	0
+block_41_side_1	41	0	1	true	1:0	41:0	4	3	0	0
+block_41_side_2	41	0	2	true	1:0	41:0	4	3	0	0
+block_41_side_3	41	0	3	true	1:0	41:0	4	3	0	0
+block_41_side_4	41	0	4	true	1:0	41:0	4	3	0	0
+block_41_side_5	41	0	5	true	1:0	41:0	4	3	0	0
+block_42_side_0	42	0	0	true	1:0	42:0	4	3	0	0
+block_42_side_1	42	0	1	true	1:0	42:0	4	3	0	0
+block_42_side_2	42	0	2	true	1:0	42:0	4	3	0	0
+block_42_side_3	42	0	3	true	1:0	42:0	4	3	0	0
+block_42_side_4	42	0	4	true	1:0	42:0	4	3	0	0
+block_42_side_5	42	0	5	true	1:0	42:0	4	3	0	0
+block_45_side_0	45	0	0	true	1:0	45:0	4	3	0	0
+block_45_side_1	45	0	1	true	1:0	45:0	4	3	0	0
+block_45_side_2	45	0	2	true	1:0	45:0	4	3	0	0
+block_45_side_3	45	0	3	true	1:0	45:0	4	3	0	0
+block_45_side_4	45	0	4	true	1:0	45:0	4	3	0	0
+block_45_side_5	45	0	5	true	1:0	45:0	4	3	0	0
+block_48_side_0	48	0	0	true	1:0	48:0	4	3	0	0
+block_48_side_1	48	0	1	true	1:0	48:0	4	3	0	0
+block_48_side_2	48	0	2	true	1:0	48:0	4	3	0	0
+block_48_side_3	48	0	3	true	1:0	48:0	4	3	0	0
+block_48_side_4	48	0	4	true	1:0	48:0	4	3	0	0
+block_48_side_5	48	0	5	true	1:0	48:0	4	3	0	0
+block_49_side_0	49	0	0	true	1:0	49:0	4	3	0	0
+block_49_side_1	49	0	1	true	1:0	49:0	4	3	0	0
+block_49_side_2	49	0	2	true	1:0	49:0	4	3	0	0
+block_49_side_3	49	0	3	true	1:0	49:0	4	3	0	0
+block_49_side_4	49	0	4	true	1:0	49:0	4	3	0	0
+block_49_side_5	49	0	5	true	1:0	49:0	4	3	0	0
+block_56_side_0	56	0	0	true	1:0	56:0	4	3	0	0
+block_56_side_1	56	0	1	true	1:0	56:0	4	3	0	0
+block_56_side_2	56	0	2	true	1:0	56:0	4	3	0	0
+block_56_side_3	56	0	3	true	1:0	56:0	4	3	0	0
+block_56_side_4	56	0	4	true	1:0	56:0	4	3	0	0
+block_56_side_5	56	0	5	true	1:0	56:0	4	3	0	0
+block_57_side_0	57	0	0	true	1:0	57:0	4	3	0	0
+block_57_side_1	57	0	1	true	1:0	57:0	4	3	0	0
+block_57_side_2	57	0	2	true	1:0	57:0	4	3	0	0
+block_57_side_3	57	0	3	true	1:0	57:0	4	3	0	0
+block_57_side_4	57	0	4	true	1:0	57:0	4	3	0	0
+block_57_side_5	57	0	5	true	1:0	57:0	4	3	0	0
+block_80_side_0	80	0	0	true	1:0	80:0	4	3	0	0
+block_80_side_1	80	0	1	true	1:0	80:0	4	3	0	0
+block_80_side_2	80	0	2	true	1:0	80:0	4	3	0	0
+block_80_side_3	80	0	3	true	1:0	80:0	4	3	0	0
+block_80_side_4	80	0	4	true	1:0	80:0	4	3	0	0
+block_80_side_5	80	0	5	true	1:0	80:0	4	3	0	0
+block_82_side_0	82	0	0	true	1:0	82:0	4	3	0	0
+block_82_side_1	82	0	1	true	1:0	82:0	4	3	0	0
+block_82_side_2	82	0	2	true	1:0	82:0	4	3	0	0
+block_82_side_3	82	0	3	true	1:0	82:0	4	3	0	0
+block_82_side_4	82	0	4	true	1:0	82:0	4	3	0	0
+block_82_side_5	82	0	5	true	1:0	82:0	4	3	0	0
+block_87_side_0	87	0	0	true	1:0	87:0	4	3	0	0
+block_87_side_1	87	0	1	true	1:0	87:0	4	3	0	0
+block_87_side_2	87	0	2	true	1:0	87:0	4	3	0	0
+block_87_side_3	87	0	3	true	1:0	87:0	4	3	0	0
+block_87_side_4	87	0	4	true	1:0	87:0	4	3	0	0
+block_87_side_5	87	0	5	true	1:0	87:0	4	3	0	0
+block_88_side_0	88	0	0	true	1:0	88:0	4	3	0	0
+block_88_side_1	88	0	1	true	1:0	88:0	4	3	0	0
+block_88_side_2	88	0	2	true	1:0	88:0	4	3	0	0
+block_88_side_3	88	0	3	true	1:0	88:0	4	3	0	0
+block_88_side_4	88	0	4	true	1:0	88:0	4	3	0	0
+block_88_side_5	88	0	5	true	1:0	88:0	4	3	0	0
+block_89_side_0	89	0	0	true	1:0	89:0	4	3	0	0
+block_89_side_1	89	0	1	true	1:0	89:0	4	3	0	0
+block_89_side_2	89	0	2	true	1:0	89:0	4	3	0	0
+block_89_side_3	89	0	3	true	1:0	89:0	4	3	0	0
+block_89_side_4	89	0	4	true	1:0	89:0	4	3	0	0
+block_89_side_5	89	0	5	true	1:0	89:0	4	3	0	0
+#max_stack	20	64
+#max_stack	24	64
+#max_stack	41	64
+#max_stack	42	64
+#max_stack	45	64
+#max_stack	48	64
+#max_stack	49	64
+#max_stack	56	64
+#max_stack	57	64
+#max_stack	80	64
+#max_stack	82	64
+#max_stack	87	64
+#max_stack	88	64
+#max_stack	89	64

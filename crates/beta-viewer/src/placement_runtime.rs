@@ -4,7 +4,10 @@ use beta_core::items::{Inventory, ItemStack};
 pub fn selected_block(inventory: &Inventory) -> Option<(u8, u8)> {
     let stack = inventory.selected_stack()?;
     match (stack.id(), stack.damage()) {
-        (id @ (1 | 3..=5 | 14 | 15 | 58), 0) => Some((id as u8, 0)),
+        (
+            id @ (1 | 3..=5 | 14 | 15 | 24 | 41 | 42 | 45 | 48 | 49 | 56..=58 | 80 | 82 | 87 | 89),
+            0,
+        ) => Some((id as u8, 0)),
         (17, data @ 0..=3) | (35, data @ 0..=15) => Some((stack.id() as u8, data as u8)),
         _ => None,
     }
@@ -31,6 +34,47 @@ pub fn consume_selected(inventory: &mut Inventory) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn supported_additional_cubes_place_and_consume_like_native() {
+        let mut cases = 0;
+        for line in include_str!("../../../tests/fixtures/cube_placement/native.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+        {
+            let f: Vec<_> = line.split('\t').collect();
+            let id: u16 = f[1].parse().unwrap();
+            if matches!(id, 20 | 88) {
+                continue;
+            }
+            let mut inventory = Inventory::new();
+            inventory
+                .set_slot(0, Some(ItemStack::new(id, 4, 0).unwrap()))
+                .unwrap();
+            assert_eq!(selected_block(&inventory), Some((id as u8, 0)), "{line}");
+            assert_eq!(f[4], "true");
+            assert_eq!(f[6], format!("{id}:0"));
+            consume_selected(&mut inventory);
+            assert_eq!(
+                inventory.selected_stack().unwrap().count().to_string(),
+                f[8]
+            );
+            cases += 1;
+        }
+        assert_eq!(cases, 72);
+        for line in include_str!("../../../tests/fixtures/cube_placement/native.tsv")
+            .lines()
+            .filter(|line| line.starts_with("#max_stack\t"))
+        {
+            let f: Vec<_> = line.split('\t').collect();
+            let id: u16 = f[1].parse().unwrap();
+            if matches!(id, 20 | 88) {
+                continue;
+            }
+            let stack = ItemStack::new(id, 64, 0).unwrap();
+            assert_eq!(stack.max_stack().to_string(), f[2]);
+            assert!(crate::inventory_screen::item_atlas(id).is_ok());
+        }
+    }
     #[test]
     fn selection_respects_block_identity_and_variant() {
         let mut inventory = Inventory::new();

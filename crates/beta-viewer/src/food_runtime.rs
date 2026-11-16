@@ -18,16 +18,29 @@ pub fn passive_target(target: Option<(u8, u8)>) -> bool {
                 | 5
                 | 12
                 | 13
+                | 14
+                | 15
                 | 17
                 | 18
                 | 20
                 | 24
                 | 31
                 | 35
+                | 41
+                | 42
                 | 44
+                | 45
+                | 48
                 | 49
                 | 50
+                | 56
+                | 57
+                | 60
+                | 73
+                | 74
                 | 78
+                | 79
+                | 80
                 | 81
                 | 82
                 | 86
@@ -115,6 +128,28 @@ mod tests {
         assert!(!passive_target(Some((54, 0))));
         assert!(passive_target(Some((17, 1))));
         assert!(!passive_target(Some((17, 16))));
+    }
+
+    #[test]
+    fn additional_passive_blocks_route_food_like_original() {
+        let mut count = 0;
+        for row in include_str!("../../../tests/fixtures/food_additional_passive/native.tsv")
+            .lines()
+            .skip(1)
+        {
+            let fields: Vec<u16> = row
+                .split('\t')
+                .map(|value| value.parse().unwrap())
+                .collect();
+            assert_eq!(
+                passive_target(Some((fields[0] as u8, fields[1] as u8))),
+                fields[3] == 0,
+                "{row}"
+            );
+            assert_eq!((fields[4], fields[5], fields[6]), (1, 14, 1), "{row}");
+            count += 1;
+        }
+        assert_eq!(count, 1248);
     }
     #[test]
     fn selected_slot_use_matches_native_controller() {
