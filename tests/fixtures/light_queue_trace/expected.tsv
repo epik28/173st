@@ -1,0 +1,7 @@
+state	roof-before	94e553140042826b14249bc8e71f1216760534f27006bbf2ebd9135c0686261f
+queue	close-hole	added=3408	removed=3408	mutated=14444	max=988	non_lifo=0	remaining=0	events_sha256=31e7a10d3d14ac0881814c0d2f382ce843496e3aa87a0f7bbbfc0cc899aee991
+state	close-hole	84570d0b2d921018888b1b4e6150c98dbcca3fa90b57d20ad9c17413120ee2dc
+queue	reopen-hole	added=534	removed=534	mutated=3040	max=178	non_lifo=0	remaining=0	events_sha256=2ecc9834e83a6c0ef9eb72a79f016a3437a891df28c77af8326a1a5028f4d9d3
+state	reopen-hole	94e553140042826b14249bc8e71f1216760534f27006bbf2ebd9135c0686261f
+queue	sparse	added=685	removed=685	mutated=39319	max=249	non_lifo=0	remaining=0	events_sha256=e3bae2f4a88d04433c3f57d0fb3116b0b32fc2133b4b97034aa8b06d1911bf0b
+sky	sparse	23a86a48e9413e0293566a449dccec287cf82e5c05898057b6de2473e6f39e21

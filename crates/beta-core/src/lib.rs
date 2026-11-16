@@ -42,6 +42,7 @@ pub mod random_block_runtime;
 pub mod random_chunk_tick;
 pub mod region;
 pub mod region_edit;
+pub mod sand_fall;
 pub mod sapling_birch_scene;
 pub mod sapling_generator;
 pub mod sapling_tick;
@@ -50,3 +51,6 @@ pub mod torch_shape;
 pub mod water;
 pub mod wheat_drop;
 pub mod world;
+
+#[cfg(test)]
+mod light_queue_model;

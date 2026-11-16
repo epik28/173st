@@ -4818,7 +4818,7 @@ fn dropped_sprite_tile(id: u16, damage: u16) -> Option<u8> {
     // Sapling and leaf drops use the native terrain icon as a visible fallback.
     // Leaf block faces are alpha-rendered (not eligible for the opaque cube path),
     // and this viewer has no native dropped-entity geometry capture for leaves.
-    if !matches!(id, 6 | 18 | 50 | 295 | 296 | 318) {
+    if !matches!(id, 6 | 18 | 50 | 263 | 264 | 295 | 296 | 318) {
         return None;
     }
     let rect = inventory_screen::item_icon_uv(id, damage).ok()?;
@@ -5970,6 +5970,15 @@ mod tests {
             assert!(super::drop_item_is_renderable(&[], id, 0));
             assert!(!super::dropped_sprite_uses_terrain(id));
         }
+    }
+
+    #[test]
+    fn mined_coal_and_diamonds_have_renderable_item_sprites() {
+        for id in [263, 264] {
+            assert!(super::drop_item_is_renderable(&[], id, 0));
+            assert!(!super::dropped_sprite_uses_terrain(id));
+        }
+        assert!(!super::drop_item_is_renderable(&[], 264, 1));
     }
 
     #[test]

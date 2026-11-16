@@ -18,7 +18,7 @@ pub struct ItemKind {
 impl ItemKind {
     pub fn from_native_id(id: u16) -> Result<Self, ItemError> {
         let max_stack = match id {
-            1 | 3..=6 | 13 | 17 | 18 | 35 | 50 | 54 | 58 | 61 | 72 => 64, // supported blocks and 2x2 crafting outputs
+            1 | 3..=6 | 12..=15 | 17 | 18 | 35 | 50 | 54 | 58 | 61 | 72 => 64, // supported blocks and 2x2 crafting outputs
             // Queried through iz.c() in the pinned Beta 1.7.3 client.
             256..=359 => match id {
                 262..=266

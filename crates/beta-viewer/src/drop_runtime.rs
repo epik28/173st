@@ -34,7 +34,7 @@ pub fn spawn(
         });
         return;
     }
-    if !matches!(id, 1..=6 | 13 | 17 | 18 | 35 | 50 | 58 | 60)
+    if !matches!(id, 1..=6 | 12..=18 | 35 | 50 | 56 | 58 | 60)
         || !mining::properties(id, tool).is_some_and(|p| p.can_harvest)
     {
         return;
@@ -58,6 +58,129 @@ pub fn spawn(
 mod tests {
     use super::*;
     use beta_core::{geometry::Aabb, items::Inventory};
+
+    #[test]
+    fn coal_and_diamond_ore_require_native_harvest_tools() {
+        for (block, good_tool, item) in [(16, 270, 263), (56, 257, 264)] {
+            for (tool, expected) in [(None, false), (Some(good_tool), true)] {
+                let mut entities = ItemEntities::default();
+                let (mut rng, mut visual_rng) = (JavaRandom::new(0), JavaRandom::new(1));
+                spawn(
+                    &mut entities,
+                    [0, 10, 0],
+                    (block, 0),
+                    tool,
+                    &mut rng,
+                    &mut visual_rng,
+                    |id, data| id == item && data == 0,
+                );
+                assert_eq!(
+                    !entities.items().is_empty(),
+                    expected,
+                    "block {block}, tool {tool:?}"
+                );
+                if expected {
+                    assert_eq!(entities.items()[0].stack.id(), item);
+                }
+            }
+        }
+        let mut entities = ItemEntities::default();
+        let (mut rng, mut visual_rng) = (JavaRandom::new(0), JavaRandom::new(1));
+        spawn(
+            &mut entities,
+            [0, 10, 0],
+            (56, 0),
+            Some(270),
+            &mut rng,
+            &mut visual_rng,
+            |_, _| true,
+        );
+        assert!(
+            entities.items().is_empty(),
+            "wooden pickaxe cannot harvest diamond ore"
+        );
+    }
+
+    #[test]
+    fn sand_and_raw_ores_drop_only_with_native_harvest_tools() {
+        for (block, tool, denied) in [
+            (12, None, None),
+            (14, Some(257), Some(270)),
+            (15, Some(274), Some(270)),
+        ] {
+            let mut entities = ItemEntities::default();
+            let (mut rng, mut visual_rng) = (JavaRandom::new(0), JavaRandom::new(1));
+            spawn(
+                &mut entities,
+                [0, 10, 0],
+                (block, 0),
+                tool,
+                &mut rng,
+                &mut visual_rng,
+                |id, data| id == u16::from(block) && data == 0,
+            );
+            assert_eq!(entities.items().len(), 1, "block {block}");
+            assert_eq!(
+                entities.items()[0].stack,
+                ItemStack::new(u16::from(block), 1, 0).unwrap()
+            );
+            if let Some(tool) = denied {
+                let mut rejected = ItemEntities::default();
+                spawn(
+                    &mut rejected,
+                    [0, 10, 0],
+                    (block, 0),
+                    Some(tool),
+                    &mut rng,
+                    &mut visual_rng,
+                    |_, _| true,
+                );
+                assert!(rejected.items().is_empty(), "block {block}, tool {tool}");
+            }
+        }
+    }
+
+    #[test]
+    fn mined_coal_can_be_picked_up_and_used_for_torches() {
+        let mut entities = ItemEntities::default();
+        let (mut rng, mut visual_rng) = (JavaRandom::new(0), JavaRandom::new(1));
+        spawn(
+            &mut entities,
+            [0, 10, 0],
+            (16, 0),
+            Some(270),
+            &mut rng,
+            &mut visual_rng,
+            |id, data| id == 263 && data == 0,
+        );
+        for _ in 0..10 {
+            entities.tick_one(0, &[], None);
+        }
+        let mut inventory = Inventory::new();
+        entities.pickup(
+            &mut inventory,
+            Aabb::new([-2.0, 0.0, -2.0], [2.0, 20.0, 2.0]),
+            true,
+        );
+        assert!(entities.items().is_empty());
+        let coal = inventory.stack_at(0).unwrap().unwrap();
+        assert_eq!(coal, ItemStack::new(263, 1, 0).unwrap());
+        let item = |id| {
+            Some(beta_core::basic_crafting::Stack {
+                id,
+                count: 1,
+                damage: 0,
+            })
+        };
+        assert_eq!(
+            beta_core::basic_crafting::result([item(coal.id()), None, item(280), None]),
+            Some(beta_core::basic_crafting::Stack {
+                id: 50,
+                count: 4,
+                damage: 0
+            })
+        );
+    }
 
     #[test]
     fn wheat_drops_and_rng_match_native_harvest() {

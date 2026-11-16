@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Repeat the native block item registry capture for sand and iron/gold ore."""
+from __future__ import annotations
+import hashlib
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+JAR_SHA = "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c"
+FIXTURE = ROOT / "tests/fixtures/ore_item/native.tsv"
+
+
+def capture() -> bytes:
+    jar = (ROOT / "../.local/minecraft/client-b1.7.3.jar").resolve(strict=True)
+    if hashlib.sha256(jar.read_bytes()).hexdigest() != JAR_SHA:
+        raise ValueError("pinned Beta 1.7.3 client JAR hash mismatch")
+    with tempfile.TemporaryDirectory(prefix="ore-item-") as temporary:
+        subprocess.run(["javac", "-cp", str(jar), "-d", temporary,
+                        str(ROOT / "tools/oracle/src/OreItemOracle.java")],
+                       check=True, capture_output=True, timeout=40)
+        return subprocess.run(["java", "-XX:-UsePerfData", "-cp", f"{temporary}:{jar}",
+                               "OreItemOracle", str(jar)],
+                              check=True, capture_output=True, timeout=60).stdout
+
+
+def verify() -> dict[str, object]:
+    first, second = capture(), capture()
+    if first != second or first != FIXTURE.read_bytes():
+        raise AssertionError("native ore item capture differs from fixture")
+    return {"cases": 3, "sha256": hashlib.sha256(first).hexdigest(),
+            "repeat_identical": True, "jar_sha256": JAR_SHA}
+
+
+if __name__ == "__main__":
+    import json
+    print(json.dumps(verify(), indent=2))
