@@ -34,7 +34,7 @@ pub fn spawn(
         });
         return;
     }
-    if !matches!(id, 1..=6 | 13 | 17 | 18 | 35 | 50 | 58)
+    if !matches!(id, 1..=6 | 13 | 17 | 18 | 35 | 50 | 58 | 60)
         || !mining::properties(id, tool).is_some_and(|p| p.can_harvest)
     {
         return;

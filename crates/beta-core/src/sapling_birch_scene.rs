@@ -181,4 +181,90 @@ mod tests {
         assert_eq!(scene.revision(), before);
         assert_eq!(scene.block(0, 64, 8).unwrap().unwrap().metadata, 10);
     }
+
+    #[test]
+    fn full_native_callback_world_write_trace_matches() {
+        for row in include_str!("../../../tests/fixtures/birch_sapling_callback/native.tsv")
+            .lines()
+            .skip(1)
+        {
+            let fields: Vec<_> = row.split('\t').collect();
+            let seed: i64 = fields[0].parse().unwrap();
+            let y: u8 = fields[1].parse().unwrap();
+            let kind: u8 = fields[2].parse().unwrap();
+            let meta: u8 = fields[3].parse().unwrap();
+            let mut chunk = ChunkData::new();
+            chunk
+                .set(
+                    8,
+                    y - 1,
+                    8,
+                    BlockData {
+                        id: if kind == 3 { 1 } else { 2 },
+                        ..BlockData::default()
+                    },
+                )
+                .unwrap();
+            chunk
+                .set(
+                    8,
+                    y,
+                    8,
+                    BlockData {
+                        id: 6,
+                        metadata: meta,
+                        ..BlockData::default()
+                    },
+                )
+                .unwrap();
+            if y <= 124 && (kind == 1 || kind == 2) {
+                chunk
+                    .set(
+                        9,
+                        y + 3,
+                        8,
+                        BlockData {
+                            id: if kind == 1 { 1 } else { 18 },
+                            ..BlockData::default()
+                        },
+                    )
+                    .unwrap();
+            }
+            let mut scene = BlockScene::new(
+                BlockSceneBounds::new(0, 0, 1, 1).unwrap(),
+                vec![BlockSceneChunk {
+                    x: 0,
+                    z: 0,
+                    data: chunk,
+                }],
+            )
+            .unwrap();
+            let mut rng = JavaRandom::new(seed);
+            let outcome = grow(&mut scene, &mut rng, 8, i32::from(y), 8, |id| id != 0).unwrap();
+            let final_state = scene.block(8, i32::from(y), 8).unwrap().unwrap();
+            assert_eq!(rng.next_long(), fields[4].parse().unwrap(), "{row}");
+            assert_eq!(final_state.id, fields[5].parse().unwrap(), "{row}");
+            assert_eq!(final_state.metadata, fields[6].parse().unwrap(), "{row}");
+            let mut actual = vec![format!("c,0,{y},0,0,0")];
+            actual.extend(outcome.generator_writes.iter().map(|w| {
+                format!(
+                    "{},{},{},{},{},{}",
+                    if w.dirt_method { "c" } else { "a" },
+                    w.pos.0 - 8,
+                    w.pos.1,
+                    w.pos.2 - 8,
+                    w.id,
+                    w.metadata
+                )
+            }));
+            if !outcome.generated {
+                actual.push(format!("a,0,{y},0,6,2"));
+            }
+            assert_eq!(
+                actual.join(";"),
+                fields[7],
+                "seed={seed} y={y} kind={kind} meta={meta}"
+            );
+        }
+    }
 }

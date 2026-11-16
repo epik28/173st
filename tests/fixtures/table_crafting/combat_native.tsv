@@ -1,0 +1,10 @@
+case	grid_ids	result_id:count:damage
+arrow_left	318,0,0,280,0,0,288,0,0	262:4:0
+arrow_middle	0,318,0,0,280,0,0,288,0	262:4:0
+arrow_right	0,0,318,0,0,280,0,0,288	262:4:0
+arrow_backwards	288,0,0,280,0,0,318,0,0	-
+arrow_extra	318,1,0,280,0,0,288,0,0	-
+fishing_rod	0,0,280,0,280,287,280,0,287	346:1:0
+fishing_rod_mirrored	280,0,0,287,280,0,287,0,280	346:1:0
+fishing_rod_missing	0,0,280,0,280,287,280,0,0	-
+fishing_rod_extra	1,0,280,0,280,287,280,0,287	-

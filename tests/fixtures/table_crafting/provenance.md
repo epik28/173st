@@ -28,3 +28,7 @@ metadata zero.
 the same pinned client JAR. It captures every distinct 3×3 slot pair and every
 metadata pair for wool+dye and dye+dye (36,864 cases). Two independent native
 captures were byte-identical.
+
+`combat_native.tsv` records nine original-client arrow and fishing-rod recipe
+cases from `tools/oracle/src/TableCombatCraftingOracle.java`, including mirrored
+and invalid inputs. This covers recipes only, not item use.

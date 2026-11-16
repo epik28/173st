@@ -8,6 +8,7 @@ mod backend;
 mod block_wear_runtime;
 mod crafting_table_screen;
 mod crop_runtime;
+mod crop_support;
 mod debug_inventory;
 mod door_runtime;
 mod drop_runtime;
@@ -1738,13 +1739,13 @@ fn create_gpu_section_mesh(
     })
 }
 
-type SaplingSupportDrop = ((i32, i32, i32), u8);
+type PlantSupportDrop = ((i32, i32, i32), u8);
 
 fn saplings_losing_support(
     before: &BlockScene,
     after: &BlockScene,
     changed: &[(i32, i32, i32)],
-) -> Result<Vec<SaplingSupportDrop>, Box<dyn std::error::Error>> {
+) -> Result<Vec<PlantSupportDrop>, Box<dyn std::error::Error>> {
     let mut candidates = BTreeMap::new();
     for &(x, y, z) in changed {
         let Some(above_y) = y.checked_add(1).filter(|y| *y < 128) else {
@@ -1769,6 +1770,35 @@ fn saplings_losing_support(
             .is_some()
         {
             candidates.insert((x, above_y, z), old_sapling.metadata);
+        }
+    }
+    Ok(candidates.into_iter().collect())
+}
+
+fn crops_losing_support(
+    before: &BlockScene,
+    after: &BlockScene,
+    changed: &[(i32, i32, i32)],
+) -> Result<Vec<PlantSupportDrop>, Box<dyn std::error::Error>> {
+    let mut candidates = BTreeMap::new();
+    for &(x, y, z) in changed {
+        let Some(above_y) = y.checked_add(1).filter(|y| *y < 128) else {
+            continue;
+        };
+        let (Some(old_support), Some(new_support), Some(old_crop), Some(new_crop)) = (
+            before.block(x, y, z)?,
+            after.block(x, y, z)?,
+            before.block(x, above_y, z)?,
+            after.block(x, above_y, z)?,
+        ) else {
+            continue;
+        };
+        if old_crop.id == 59
+            && old_crop.id == new_crop.id
+            && old_crop.metadata == new_crop.metadata
+            && crop_support::loses_support(old_support.id, new_support.id)
+        {
+            candidates.insert((x, above_y, z), old_crop.metadata);
         }
     }
     Ok(candidates.into_iter().collect())
@@ -2823,6 +2853,28 @@ impl App {
                 edit.dirty_chunks.dedup();
             }
         }
+        let support_crop_drops =
+            crops_losing_support(&self.block_scene, &next_block_scene, &changed_for_neighbors)?;
+        if !support_crop_drops.is_empty() {
+            let updates = support_crop_drops
+                .iter()
+                .map(|&(position, _)| {
+                    let mut air = next_block_scene
+                        .block(position.0, position.1, position.2)?
+                        .ok_or("crop became unloaded")?;
+                    air.id = 0;
+                    air.metadata = 0;
+                    Ok((position, air))
+                })
+                .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
+            if let Some(removed) = next_block_scene.apply_block_states(&updates)? {
+                edit.additional_changed.push(removed.changed);
+                edit.additional_changed.extend(removed.additional_changed);
+                edit.dirty_chunks.extend(removed.dirty_chunks);
+                edit.dirty_chunks.sort_unstable();
+                edit.dirty_chunks.dedup();
+            }
+        }
         let unsupported_torches = next_block_scene.torches_losing_support(
             &self.block_scene,
             &changed_for_neighbors,
@@ -3040,6 +3092,25 @@ impl App {
                     ),
                     kind: beta_core::block::BlockHitKind::Sapling,
                     id: 6,
+                    metadata,
+                },
+                None,
+            );
+        }
+        for ((x, y, z), metadata) in support_crop_drops {
+            self.spawn_supported_drop_with_tool(
+                BlockHit {
+                    x,
+                    y,
+                    z,
+                    face: 0,
+                    position: beta_core::geometry::Vec3::new(
+                        f64::from(x) + 0.5,
+                        f64::from(y) + 0.5,
+                        f64::from(z) + 0.5,
+                    ),
+                    kind: beta_core::block::BlockHitKind::Wheat,
+                    id: 59,
                     metadata,
                 },
                 None,
@@ -5774,6 +5845,69 @@ mod tests {
             super::saplings_losing_support(&before, &after, &[(15, 63, 15)])
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn wheat_support_loss_requires_observed_loaded_transition() {
+        let mut before = block_scene_with(&[(1, 63, 1, 60), (1, 64, 1, 59)]);
+        let mut crop = before.block(1, 64, 1).unwrap().unwrap();
+        crop.metadata = 7;
+        before.apply_block_states(&[((1, 64, 1), crop)]).unwrap();
+        let mut after = before.clone();
+        let mut support = after.block(1, 63, 1).unwrap().unwrap();
+        support.id = 0;
+        after.apply_block_states(&[((1, 63, 1), support)]).unwrap();
+        assert_eq!(
+            super::crops_losing_support(&before, &after, &[(1, 63, 1), (1, 63, 1)]).unwrap(),
+            vec![((1, 64, 1), 7)]
+        );
+        support.id = 255;
+        after.apply_block_states(&[((1, 63, 1), support)]).unwrap();
+        assert!(
+            super::crops_losing_support(&before, &after, &[(1, 63, 1)])
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn farmland_can_be_broken_and_wheat_support_loss_is_detected() {
+        let before = block_scene_with(&[(1, 63, 1, 60), (1, 64, 1, 59)]);
+        assert_eq!(interaction_shape(&[], 60, 0), RayShape::Farmland);
+        let hit = beta_core::block::BlockHit {
+            x: 1,
+            y: 63,
+            z: 1,
+            face: 1,
+            position: beta_core::geometry::Vec3::new(1.5, 63.9375, 1.5),
+            kind: beta_core::block::BlockHitKind::Farmland,
+            id: 60,
+            metadata: 0,
+        };
+        let mut after = before.clone();
+        after.break_block(hit, &|_, _| false).unwrap();
+        assert_eq!(
+            super::crops_losing_support(&before, &after, &[(1, 63, 1)]).unwrap(),
+            vec![((1, 64, 1), 0)]
+        );
+        let mut drops = beta_core::item_entities::ItemEntities::default();
+        let (mut rng, mut visual_rng) = (
+            beta_core::java_random::JavaRandom::new(0),
+            beta_core::java_random::JavaRandom::new(1),
+        );
+        super::drop_runtime::spawn(
+            &mut drops,
+            [1, 63, 1],
+            (60, 0),
+            None,
+            &mut rng,
+            &mut visual_rng,
+            |id, data| id == 3 && data == 0,
+        );
+        assert_eq!(
+            drops.items()[0].stack,
+            beta_core::items::ItemStack::new(3, 1, 0).unwrap()
         );
     }
 

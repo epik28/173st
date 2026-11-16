@@ -76,6 +76,8 @@ pub fn result(grid: [Option<Stack>; 9]) -> Option<Stack> {
     for (pattern, width, height, output, count) in [
         (&[296, 296, 296][..], 3, 1, 297, 1), // bread
         (&[338, 338, 338][..], 3, 1, 339, 3), // paper
+        (&[318, 280, 288][..], 1, 3, 262, 4), // arrows
+        (&[0, 0, 280, 0, 280, 287, 280, 0, 287][..], 3, 3, 346, 1), // fishing rod
         (&[0, 280, 287, 280, 0, 287, 0, 280, 287][..], 3, 3, 261, 1), // bow
         (&[5, 0, 5, 0, 5, 0][..], 3, 2, 281, 4), // bowl
         (&[5, 5, 5, 5, 0, 5, 5, 5, 5][..], 3, 3, 54, 1), // chest
@@ -140,6 +142,29 @@ pub fn result(grid: [Option<Stack>; 9]) -> Option<Stack> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arrows_and_fishing_rods_match_native() {
+        for line in include_str!("../../../tests/fixtures/table_crafting/combat_native.tsv")
+            .lines()
+            .skip(1)
+        {
+            let fields: Vec<_> = line.split('\t').collect();
+            let ids: Vec<u16> = fields[1].split(',').map(|s| s.parse().unwrap()).collect();
+            let grid = std::array::from_fn(|i| {
+                (ids[i] != 0).then_some(Stack {
+                    id: ids[i],
+                    count: 1,
+                    damage: 0,
+                })
+            });
+            let actual = result(grid).map_or_else(
+                || "-".to_string(),
+                |s| format!("{}:{}:{}", s.id, s.count, s.damage),
+            );
+            assert_eq!(actual, fields[2], "{}", fields[0]);
+        }
+    }
 
     #[test]
     fn dye_recipes_match_original_in_every_table_slot_pair() {

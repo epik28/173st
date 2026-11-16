@@ -1016,6 +1016,7 @@ impl BlockScene {
         if !matches!(
             hit.kind,
             BlockHitKind::FullCube
+                | BlockHitKind::Farmland
                 | BlockHitKind::Stairs
                 | BlockHitKind::Cactus
                 | BlockHitKind::TallGrass
@@ -1032,6 +1033,7 @@ impl BlockScene {
             return Err(BlockError::StaleHit);
         }
         if !(supported.is_full_cube(current.id, current.metadata)
+            || hit.kind == BlockHitKind::Farmland && current.id == 60 && current.metadata <= 15
             || hit.kind == BlockHitKind::Stairs
                 && matches!(current.id, 53 | 67)
                 && current.metadata < 4

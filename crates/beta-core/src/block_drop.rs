@@ -21,6 +21,7 @@ pub fn deterministic(block: u8, metadata: u8) -> Option<DropSpec> {
     }
     let (count, item_id, damage) = match block {
         1 => (1, 4, 0),
+        60 => (1, 3, 0),
         2 => (1, 3, 0),
         3..=5 | 12 | 41 | 42 | 45 | 48..=50 | 57 | 58 | 81 | 86..=88 | 91 => {
             (1, u16::from(block), 0)
