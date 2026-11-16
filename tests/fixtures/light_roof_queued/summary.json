@@ -1,0 +1,7 @@
+{
+  "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+  "source_sha256": "ab598f2a0c4455e31c79136000a274d36a0bd47802579a8b946d37e33e26286b",
+  "capture_sha256": "9d5c22b35711465318382f945c096763c4ff1caeba37c2932052830014d56c3a",
+  "capture_bytes": 2372443,
+  "scope": "Synthetic all-air roof scene with stone, snapshots of native state and queued regions immediately after native edits and before fd.j; compare isolated Rust st processing with native settled cell states. Excludes Rust edit/height scheduling, world save, rendering and performance claims."
+}

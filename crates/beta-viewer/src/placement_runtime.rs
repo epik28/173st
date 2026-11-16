@@ -4,7 +4,7 @@ use beta_core::items::{Inventory, ItemStack};
 pub fn selected_block(inventory: &Inventory) -> Option<(u8, u8)> {
     let stack = inventory.selected_stack()?;
     match (stack.id(), stack.damage()) {
-        (id @ (1 | 3..=5 | 58), 0) => Some((id as u8, 0)),
+        (id @ (1 | 3..=5 | 14 | 15 | 58), 0) => Some((id as u8, 0)),
         (17, data @ 0..=3) | (35, data @ 0..=15) => Some((stack.id() as u8, data as u8)),
         _ => None,
     }
@@ -108,5 +108,31 @@ mod tests {
             rows += 1;
         }
         assert_eq!(rows, 3);
+    }
+
+    #[test]
+    fn ore_stacks_match_native_placement_and_consumption() {
+        let mut cases = 0;
+        for line in include_str!("../../../tests/fixtures/ore_placement/native.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+        {
+            let fields: Vec<_> = line.split('\t').collect();
+            let id: u16 = fields[1].parse().unwrap();
+            let mut inventory = Inventory::new();
+            inventory
+                .set_slot(0, Some(ItemStack::new(id, 4, 0).unwrap()))
+                .unwrap();
+            assert_eq!(selected_block(&inventory), Some((id as u8, 0)));
+            assert_eq!(fields[4], "true");
+            assert_eq!(fields[6], format!("{id}:0"));
+            consume_selected(&mut inventory);
+            assert_eq!(
+                inventory.selected_stack().unwrap().count().to_string(),
+                fields[8]
+            );
+            cases += 1;
+        }
+        assert_eq!(cases, 12);
     }
 }

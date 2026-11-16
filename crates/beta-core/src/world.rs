@@ -192,7 +192,8 @@ pub fn load_chunk_nbt(
     let tile_entities = optional_list(level, "TileEntities")?;
 
     let data = chunk::ChunkData::from_raw(blocks, data, block_light, sky_light)
-        .expect("all raw array lengths checked");
+        .expect("all raw array lengths checked")
+        .with_source_height_map(height_map);
     Ok(LoadedChunk {
         x,
         z,
@@ -546,6 +547,13 @@ mod tests {
         assert_eq!(loaded.entities.len(), 1);
         assert_eq!(loaded.tile_entities, Vec::<nbt::Tag>::new());
         assert_eq!(loaded.height_map, [255; 256]);
+        assert_eq!(loaded.data.source_height_map(), Some(&[255; 256]));
+        let mut edited = loaded.data.clone();
+        let mut block = edited.get(0, 0, 0).unwrap();
+        block.id = 1;
+        edited.set(0, 0, 0, block).unwrap();
+        assert_eq!(edited.source_height_map(), Some(&[255; 256]));
+        assert_eq!(loaded.data.source_height_map(), Some(&[255; 256]));
         assert_eq!(loaded.data.raw_arrays().0[0], 128);
         assert_eq!(loaded.data.raw_arrays().1[0], 255);
         assert!(matches!(

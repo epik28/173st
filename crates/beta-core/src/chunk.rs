@@ -71,13 +71,28 @@ pub fn block_index(x: u8, y: u8, z: u8) -> Result<usize, ChunkError> {
 /// Container for a 16×128×16 chunk's raw block data, metadata, and lighting.
 ///
 /// Does not perform NBT serialization, light spreading ticks, or world generation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ChunkData {
     blocks: Arc<Vec<u8>>,
     data: Arc<Vec<u8>>,
     block_light: Arc<Vec<u8>>,
     sky_light: Arc<Vec<u8>>,
+    // Immutable NBT provenance, not a live HeightMap after edits.
+    source_height_map: Option<Arc<[u8; 256]>>,
 }
+
+// Equality describes the four live block/light arrays, as before source
+// provenance was retained. In particular, differing source snapshots must
+// not trigger render mesh rebuilds for otherwise identical chunks.
+impl PartialEq for ChunkData {
+    fn eq(&self, other: &Self) -> bool {
+        self.blocks == other.blocks
+            && self.data == other.data
+            && self.block_light == other.block_light
+            && self.sky_light == other.sky_light
+    }
+}
+impl Eq for ChunkData {}
 
 impl Default for ChunkData {
     fn default() -> Self {
@@ -96,6 +111,7 @@ impl ChunkData {
             data: Arc::new(vec![0; NIBBLES_LEN]),
             block_light: Arc::new(vec![0; NIBBLES_LEN]),
             sky_light: Arc::new(vec![0; NIBBLES_LEN]),
+            source_height_map: None,
         }
     }
 
@@ -122,7 +138,27 @@ impl ChunkData {
             data: Arc::new(data),
             block_light: Arc::new(block_light),
             sky_light: Arc::new(sky_light),
+            source_height_map: None,
         })
+    }
+
+    /// Attach the original NBT HeightMap to this chunk as immutable provenance.
+    ///
+    /// Editing blocks or light does not update this snapshot. Consumers must
+    /// maintain and validate a separate live map before using it for relighting.
+    #[must_use]
+    pub fn with_source_height_map(mut self, height_map: [u8; 256]) -> Self {
+        self.source_height_map = Some(Arc::new(height_map));
+        self
+    }
+
+    /// Original NBT HeightMap, including any byte values outside 0..=128.
+    ///
+    /// The snapshot is not a live height map after edits. Synthetic chunks have
+    /// no source map unless one was explicitly attached.
+    #[must_use]
+    pub fn source_height_map(&self) -> Option<&[u8; 256]> {
+        self.source_height_map.as_deref()
     }
 
     /// Retrieves the block data at the local chunk coordinate `(x, y, z)`.
@@ -204,6 +240,33 @@ impl ChunkData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_height_is_provenance_and_does_not_change_live_chunk_equality() {
+        let absent = ChunkData::new();
+        let first = absent.clone().with_source_height_map([0; 256]);
+        let second = absent.clone().with_source_height_map([128; 256]);
+        assert!(absent.source_height_map().is_none());
+        assert_eq!(first.source_height_map(), Some(&[0; 256]));
+        assert_eq!(second.source_height_map(), Some(&[128; 256]));
+        assert_eq!(absent, first);
+        assert_eq!(first, second);
+        assert_eq!(first.raw_arrays(), second.raw_arrays());
+        let mut edited = first.clone();
+        edited
+            .set(
+                0,
+                127,
+                0,
+                BlockData {
+                    id: 1,
+                    ..BlockData::default()
+                },
+            )
+            .unwrap();
+        assert_ne!(edited, first);
+        assert_eq!(edited.source_height_map(), Some(&[0; 256]));
+    }
 
     #[test]
     fn cloned_chunk_preserves_original_on_each_kind_of_edit() {

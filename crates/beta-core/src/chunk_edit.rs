@@ -187,7 +187,9 @@ mod tests {
     fn replacement_preserves_other_fields_and_round_trips_through_nbt() {
         let root = valid_root();
         let original = root.clone();
-        let chunk = chunk_with_pattern();
+        // A source snapshot is provenance only: it must not replace the
+        // existing NBT HeightMap during block-array serialization.
+        let chunk = chunk_with_pattern().with_source_height_map([42; 256]);
         let (blocks, data, block_light, sky_light) = chunk.raw_arrays();
         let expected_arrays = [blocks, data, block_light, sky_light]
             .map(|array| array.iter().map(|byte| *byte as i8).collect::<Vec<_>>());

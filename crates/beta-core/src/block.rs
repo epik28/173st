@@ -31,6 +31,7 @@ pub trait FullCubeStates {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RayShape {
     FullCube,
+    Leaves,
     LowerSlab,
     Farmland,
     Door,
@@ -213,6 +214,7 @@ impl From<ChunkError> for BlockError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockHitKind {
     FullCube,
+    Leaves,
     LowerSlab,
     Farmland,
     Door,
@@ -343,6 +345,13 @@ impl BlockScene {
     #[must_use]
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Returns the immutable NBT height snapshot for a loaded chunk, if known.
+    /// This is provenance only and is not updated when the scene is edited.
+    #[must_use]
+    pub fn source_height_map(&self, chunk_x: i32, chunk_z: i32) -> Option<&[u8; 256]> {
+        self.chunks.get(&(chunk_x, chunk_z))?.source_height_map()
     }
 
     /// Recomputes bounded block and sky light in the already loaded scene.
@@ -973,6 +982,7 @@ impl BlockScene {
                                 position: hit.position,
                                 kind: match shape {
                                     RayShape::FullCube => BlockHitKind::FullCube,
+                                    RayShape::Leaves => BlockHitKind::Leaves,
                                     RayShape::LowerSlab => BlockHitKind::LowerSlab,
                                     RayShape::Farmland => BlockHitKind::Farmland,
                                     RayShape::Door => BlockHitKind::Door,
@@ -1016,6 +1026,7 @@ impl BlockScene {
         if !matches!(
             hit.kind,
             BlockHitKind::FullCube
+                | BlockHitKind::Leaves
                 | BlockHitKind::Farmland
                 | BlockHitKind::Stairs
                 | BlockHitKind::Cactus
@@ -1033,6 +1044,7 @@ impl BlockScene {
             return Err(BlockError::StaleHit);
         }
         if !(supported.is_full_cube(current.id, current.metadata)
+            || hit.kind == BlockHitKind::Leaves && current.id == 18 && current.metadata <= 15
             || hit.kind == BlockHitKind::Farmland && current.id == 60 && current.metadata <= 15
             || hit.kind == BlockHitKind::Stairs
                 && matches!(current.id, 53 | 67)
@@ -3168,6 +3180,24 @@ mod tests {
             ),
             Err(BlockError::InvalidRay)
         );
+    }
+
+    #[test]
+    fn scene_keeps_original_height_snapshot_through_atomic_block_edit() {
+        let data = ChunkData::new().with_source_height_map([128; 256]);
+        let mut scene = BlockScene::new(
+            BlockSceneBounds::new(0, 0, 1, 1).unwrap(),
+            vec![BlockSceneChunk { x: 0, z: 0, data }],
+        )
+        .unwrap();
+        assert_eq!(scene.source_height_map(0, 0), Some(&[128; 256]));
+        let block = BlockData {
+            id: 1,
+            ..BlockData::default()
+        };
+        scene.apply_block_states(&[((3, 64, 3), block)]).unwrap();
+        assert_eq!(scene.source_height_map(0, 0), Some(&[128; 256]));
+        assert_eq!(scene.source_height_map(1, 0), None);
     }
 
     #[test]

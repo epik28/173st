@@ -2200,3 +2200,71 @@ the two-adjacent-sources row is observation-only and does not establish a rule.
 - Added a test-only native light queue model and traces: 1,500 queue operations match the pinned client; roof and sparse native traces reproduce. This does not implement propagation or fix either known lighting discrepancy. A standalone initial-stage birch helper is not connected to the game; complete tree growth still requires proper updates.
 - A Unix-only integration test snapshots a synthetic world to a new temporary folder, writes a composed candidate there, and loads the edited block and player health in a fresh process. This test has exclusive ownership of its temporary copy; multi-file publication is not crash-atomic and remains unavailable in gameplay. A native sand/gravel scheduled-tick fixture and an isolated decision model cover entity-vs-instant-fall branches, but falling-block entities, scheduling and notifications are not connected.
 - `python3 tools/check.py` and targeted original-client oracles passed. The overall estimate remains approximately 50%; the requested 55% milestone is not established.
+
+## Ore placement and isolated sparse skylight experiment
+
+- Connected placement of gold and iron ore blocks from the selected stack. Two pinned-client captures cover all six faces for each ore; viewer tests cover placement and consumption. Sand placement and falling physics remain unsupported.
+- Connected clay block drops: four clay balls are rendered, can be picked up and stack, with original block-drop fixture coverage. Complete drop RNG/physics parity and GUI playthrough remain open.
+- Added a standalone experimental sparse skylight implementation. On the artificial all-air two-chunk scene it matches native light SHA and 685 processed regions. It is not connected to production relight and does not support roof geometry, opaque blocks, edit scheduling or block light; its synthetic runtime is not a game benchmark. The existing roof and sparse production discrepancies remain open.
+- Targeted ore-placement tests and `light_sparse_experimental_check.py` passed. No GUI playthrough was performed. The overall estimate remains approximately 50%, with 55% not established.
+
+## Isolated roof propagation, falling blocks and save publication
+
+- The roof experiment starts from the native client's post-setter block state and native initial queue, then reproduces all 294,912 sky/block-light and ID cells in each close/open phase, processing 3,408/534 regions. It handles the synthetic stone/air scene only; Rust height-map updates and creation of the initial queue, arbitrary materials and production integration remain open. The original user-visible shadow is not claimed fixed.
+- A native falling-block callback fixture checks 384 synthetic scenarios; its isolated Rust model injects movement/collision and world operation outcomes, so falling entities and sand physics remain disconnected from gameplay.
+- A Linux-only standalone save-copy publication prototype stages a synthetic world into a new private directory, verifies baseline bytes, fsyncs and renames without replacement. Tests cover successful copy, preexisting destination and stale inputs. It assumes a quiescent source and exclusively controlled stable parent; crash fault injection, real entity/tick completeness and game integration remain open. Do not use it on user worlds.
+- `light_roof_experimental_check.py`, `falling_entity_check.py`, save-publication tests and targeted ore placement tests passed. Full workspace checks and GUI status are recorded separately when complete. Overall readiness remains approximately 50%; 55% is not established.
+- A subsequent separate roof-edit experiment also matches native post-edit light/IDs/height and the initial queue for the same two stone/air phases. It and the propagation experiment remain disconnected and have not been checked as a complete cumulative player edit. Falling-block collision is additionally checked for one tick on a stone floor across 12 native cases; it is not complete physics. Save-copy fault tests cover invalid inputs, symlinks and competing no-replace renames; failure after successful rename and crash recovery remain untested.
+
+Follow-up: the independent cumulative roof experiment now matches both phases
+after carrying forward Rust state; coverage is limited to synthetic stone/air
+with a native initial state and does not prove general gameplay parity. A
+35-row native falling-entity capture additionally covers multiple ticks, with
+flat-floor and free-fall limitations. Gameplay readiness is now estimated at
+approximately 51% for the accumulated functional farming, mining and crafting
+changes since the prior estimate, not for the number of test-only experiments.
+
+- An isolated metadata-only save adapter handles log and wool variants while
+  rejecting entity-bearing chunks, changed light/IDs, stale source and other
+  metadata. Two synthetic native qj/NBT reads and five adversarial tests pass;
+  this does not connect it to world saving, cover runtime entities or prove
+  lighting reconciliation. The total estimate remains approximately 51%.
+- A generalized experimental light model reproduced zero sky, block-light, ID
+  and height differences in ten pinned synthetic material/roof phases; leaf
+  metadata originally differed in 12 cells after log removal because neighbor
+  callbacks were absent. A follow-up experiment adds the native-observed leaf
+  marking callback and removes those differences in these scenes. Its queue
+  order is not compared in those phases; sparse
+  uses a separate experiment. This is not production relight or visual parity.
+
+## Leaf interactions and isolated chest serialization
+
+- Leaves can now be targeted and broken, and removing a log marks nearby leaves
+  for a bounded random decay pass. Native captures cover all leaf metadata and
+  six ray directions, as well as 2,048 log-removal marking cases; viewer tests
+  cover marking and decay. The scheduler, drop RNG and complete neighbor update
+  sequence do not yet match the original, and no interactive playthrough was run.
+- A standalone single-chest NBT codec was exercised by two original-client
+  round trips. It handles 27 slots and retains supported item extension fields;
+  it is not wired into world saving, the chest UI or gameplay.
+- Grass breaking can yield seeds; 384 native harvest scenarios verify the
+  chance and spawn RNG order for this callback. Corrected RNG consumption in
+  other supported block drop paths against 2,560 native full-harvest cases,
+  plus 256 sheared-leaf cases. Player-level RNG calls are not covered.
+- Isolated chest click and shift-transfer adapters each match eight selected
+  original-client scenarios twice; neither adapter is wired into gameplay.
+- In the existing player inventory screen, right-clicking a slot containing a
+  different item now swaps it with the cursor stack. A repeated native player
+  container capture and a viewer test cover the observed case.
+- A seven-edit grass/stone reproduction finds production skylight differences
+  in two phases. An isolated experimental model matches the resulting synthetic
+  states, with queue parity unverified. A separate native history check shows
+  that the saved height map cannot always be derived from block contents.
+  The loaded NBT map is now retained as an immutable source snapshot in the
+  chunk and scene; it becomes stale on edits and is not used by relighting.
+- Generalized lighting experiments remain separate from production, and the
+  black shadow reported by the player has not been confirmed fixed. Overall
+  readiness remains approximately 51%; the 55% milestone is not established.
+- Final workspace check (`python3 tools/check.py`) passed after these changes;
+  the targeted native comparisons above were run separately. Interactive GUI
+  verification of the new behavior remains outstanding.

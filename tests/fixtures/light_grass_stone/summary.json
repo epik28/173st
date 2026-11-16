@@ -1,0 +1,9 @@
+{
+  "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+  "source_sha256": "df5c11b27f5bbfb6d396d47375a44eb7d6c32933b6d922409fd087ed2172aa30",
+  "light_update_helper_sha256": "a9c54b3f0eacd067fad15ff340f2165faecdec0b45a54e9f56af8226dd9c7431",
+  "capture_sha256": "80514e53fb09d321b76d04fb37f5fd2f653b928bd2efe296ac2fb3c44d5d1de8",
+  "capture_bytes": 1318234,
+  "scope": "Synthetic native 5x5 grass at y=63 and seven sequential stone placements at y=64; nine loaded chunks. Native settled full state before and after each edit. Independent native prestate per Rust comparison, not an exact reproduction of user world, renderer, black artifact, or cumulative Rust behavior.",
+  "known_diagnostic": "At capture, Rust sky mismatch counts: place-5 63, place-6 through place-10 zero, place-11 126. Rust is brighter than native in the observed mismatches."
+}

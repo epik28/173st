@@ -87,6 +87,7 @@ fn parse_case(line: &str, line_number: usize) -> Result<Case, String> {
     }
     let shape = match shape_for(block_id, metadata) {
         RayShape::FullCube => "cube",
+        RayShape::Leaves => "leaves",
         RayShape::LowerSlab => "slab",
         RayShape::Farmland => "farmland",
         RayShape::Door => "door",

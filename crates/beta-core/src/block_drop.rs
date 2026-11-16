@@ -50,6 +50,16 @@ pub fn deterministic(block: u8, metadata: u8) -> Option<DropSpec> {
 /// of flint.
 #[must_use]
 pub fn with_random(block: u8, metadata: u8, random: &mut JavaRandom) -> Option<DropSpec> {
+    if block == 31 {
+        if metadata > 15 {
+            return None;
+        }
+        return Some(DropSpec {
+            count: u8::from(random.next_int_bound(8).ok()? == 0),
+            item_id: 295,
+            damage: 0,
+        });
+    }
     if block == 18 {
         if metadata > 15 {
             return None;
@@ -104,6 +114,27 @@ pub fn with_tool_random(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tall_grass_seed_drop_and_rng_match_native() {
+        let mut checked = 0;
+        for row in include_str!("../../../tests/fixtures/tall_grass_drop/native.tsv")
+            .lines()
+            .skip(1)
+        {
+            let f: Vec<_> = row.split('\t').collect();
+            let metadata = f[0].parse().unwrap();
+            let mut rng = JavaRandom::new(f[1].parse().unwrap());
+            let result = with_random(31, metadata, &mut rng).unwrap();
+            let native_item: i32 = f[3].parse().unwrap();
+            assert_eq!(f[2], "1", "{row}");
+            assert_eq!(result.count, u8::from(native_item == 295), "{row}");
+            assert_eq!(result.item_id, 295, "{row}");
+            assert_eq!(result.damage, f[4].parse().unwrap(), "{row}");
+            assert_eq!(rng.next_long(), f[5].parse().unwrap(), "{row}");
+            checked += 1;
+        }
+        assert_eq!(checked, 2048);
+    }
     #[test]
     fn audited_drops_match_native_callbacks() {
         let mut checked = 0;

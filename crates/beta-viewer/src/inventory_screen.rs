@@ -919,6 +919,13 @@ impl InventoryScreen {
                         .ok(),
                     );
                 }
+                Some(target)
+                    if target.id() != cursor.id() || target.damage() != cursor.damage() =>
+                {
+                    let _ = inventory.set_slot(slot, Some(cursor));
+                    self.cursor = Some(target);
+                    return true;
+                }
                 Some(_) => {}
             }
             if cursor.count() > 0 {
@@ -1675,6 +1682,38 @@ mod tests {
         screen.return_cursor(&mut inventory);
         assert!(screen.cursor.is_none());
         assert_eq!(inventory.selected_hotbar(), 4);
+    }
+
+    #[test]
+    fn right_click_swaps_different_player_stacks_like_native() {
+        let mut screen = InventoryScreen::default();
+        let mut inventory = Inventory::new();
+        inventory
+            .set_slot(9, Some(ItemStack::new(1, 20, 0).unwrap()))
+            .unwrap();
+        inventory
+            .set_slot(10, Some(ItemStack::new(3, 4, 0).unwrap()))
+            .unwrap();
+        assert_eq!(
+            screen.key_event(true, false, true, false, true),
+            Transition::Opened
+        );
+        assert!(screen.click(&mut inventory, 9, false));
+        assert!(screen.click(&mut inventory, 10, true));
+        let describe = |stack: Option<ItemStack>| match stack {
+            None => "-".to_owned(),
+            Some(stack) => format!("{}:{}:{}", stack.id(), stack.count(), stack.damage()),
+        };
+        let row = format!(
+            "right_swap\t{}\t{}\t{}",
+            describe(screen.cursor),
+            describe(inventory.stack_at(9).unwrap()),
+            describe(inventory.stack_at(10).unwrap())
+        );
+        assert_eq!(
+            row,
+            include_str!("../../../tests/fixtures/player_right_swap/native.tsv").trim()
+        );
     }
 
     #[test]

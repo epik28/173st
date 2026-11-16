@@ -34,21 +34,35 @@ pub fn spawn(
         });
         return;
     }
-    if !matches!(id, 1..=6 | 12..=18 | 35 | 50 | 56 | 58 | 60)
+    if !matches!(id, 1..=6 | 12..=18 | 31 | 35 | 50 | 56 | 58 | 60 | 82)
         || !mining::properties(id, tool).is_some_and(|p| p.can_harvest)
     {
         return;
     }
+    // Block.dropBlockAsItemWithChance draws a chance before the item callback,
+    // even when that callback yields no item. Sheared leaves use a separate
+    // direct-spawn route, with no chance draw.
+    let sheared_leaves = id == 18 && tool == Some(359);
+    if id != 18 {
+        rng.next_float();
+    }
     let Some(drop) = block_drop::with_tool_random(id, metadata, tool, rng) else {
         return;
     };
+    // Leaves decide count with nextInt(20) before the per-item chance draw.
+    if id == 18 && !sheared_leaves && drop.count != 0 {
+        rng.next_float();
+    }
     let Ok(stack) = ItemStack::new(drop.item_id, 1, u16::from(drop.damage)) else {
         return;
     };
     if !is_renderable(drop.item_id, drop.damage) {
         return;
     }
-    for _ in 0..drop.count {
+    for index in 0..drop.count {
+        if index > 0 && !sheared_leaves {
+            rng.next_float();
+        }
         let random = std::array::from_fn(|_| visual_rng.next_double());
         entities.spawn(spawn_block_drop(stack, block, rng, random));
     }
@@ -58,6 +72,140 @@ pub fn spawn(
 mod tests {
     use super::*;
     use beta_core::{geometry::Aabb, items::Inventory};
+
+    #[test]
+    fn grass_can_spawn_pickable_seeds() {
+        let mut saw_seeds = false;
+        let mut saw_empty = false;
+        for seed in 0..128 {
+            let mut items = ItemEntities::default();
+            let (mut rng, mut visual_rng) = (JavaRandom::new(seed * 9973), JavaRandom::new(0));
+            spawn(
+                &mut items,
+                [0, 10, 0],
+                (31, 1),
+                None,
+                &mut rng,
+                &mut visual_rng,
+                |id, meta| id == 295 && meta == 0,
+            );
+            if let Some(item) = items.items().first() {
+                assert_eq!(item.stack, ItemStack::new(295, 1, 0).unwrap());
+                saw_seeds = true;
+            } else {
+                saw_empty = true;
+            }
+        }
+        assert!(saw_seeds && saw_empty);
+    }
+
+    #[test]
+    fn grass_harvest_matches_native_world_rng_and_spawn() {
+        let mut checked = 0;
+        for row in include_str!("../../../tests/fixtures/tall_grass_harvest/native.tsv")
+            .lines()
+            .skip(1)
+        {
+            let f: Vec<_> = row.split('\t').collect();
+            let mut rng = JavaRandom::new(f[1].parse().unwrap());
+            let mut visual = JavaRandom::new(123);
+            let mut items = ItemEntities::default();
+            spawn(
+                &mut items,
+                [8, 64, 8],
+                (31, f[0].parse().unwrap()),
+                None,
+                &mut rng,
+                &mut visual,
+                |id, data| id == 295 && data == 0,
+            );
+            assert_eq!(items.items().len(), f[2].parse::<usize>().unwrap(), "{row}");
+            if let Some(item) = items.items().first() {
+                assert_eq!(item.stack.id(), f[3].parse().unwrap(), "{row}");
+                assert_eq!(item.stack.damage(), f[4].parse().unwrap(), "{row}");
+            }
+            assert_eq!(rng.next_long(), f[5].parse().unwrap(), "{row}");
+            checked += 1;
+        }
+        assert_eq!(checked, 384);
+    }
+
+    #[test]
+    fn simple_block_harvest_matches_full_native_spawn_and_rng() {
+        let mut checked = 0;
+        for row in include_str!("../../../tests/fixtures/generic_harvest/native.tsv")
+            .lines()
+            .skip(1)
+        {
+            let f: Vec<_> = row.split('\t').collect();
+            let mut rng = JavaRandom::new(f[2].parse().unwrap());
+            let mut visual = JavaRandom::new(42);
+            let mut entities = ItemEntities::default();
+            spawn(
+                &mut entities,
+                [8, 64, 8],
+                (f[0].parse().unwrap(), f[1].parse().unwrap()),
+                Some(257),
+                &mut rng,
+                &mut visual,
+                |_, _| true,
+            );
+            let drops = entities
+                .items()
+                .iter()
+                .map(|item| {
+                    format!(
+                        "{}:{}:{}",
+                        item.stack.id(),
+                        item.stack.count(),
+                        item.stack.damage()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            assert_eq!(if drops.is_empty() { "-" } else { &drops }, f[3], "{row}");
+            assert_eq!(rng.next_long(), f[4].parse().unwrap(), "{row}");
+            checked += 1;
+        }
+        assert_eq!(checked, 2560);
+    }
+
+    #[test]
+    fn sheared_leaf_harvest_matches_native_spawn_and_rng() {
+        let mut checked = 0;
+        for row in include_str!("../../../tests/fixtures/sheared_leaf_harvest/native.tsv")
+            .lines()
+            .skip(1)
+        {
+            let f: Vec<_> = row.split('\t').collect();
+            let mut rng = JavaRandom::new(f[1].parse().unwrap());
+            let mut visual = JavaRandom::new(42);
+            let mut entities = ItemEntities::default();
+            spawn(
+                &mut entities,
+                [8, 64, 8],
+                (18, f[0].parse().unwrap()),
+                Some(359),
+                &mut rng,
+                &mut visual,
+                |_, _| true,
+            );
+            assert_eq!(entities.items().len(), 1, "{row}");
+            assert_eq!(
+                entities.items()[0].stack.id(),
+                f[2].parse().unwrap(),
+                "{row}"
+            );
+            assert_eq!(
+                entities.items()[0].stack.damage(),
+                f[3].parse().unwrap(),
+                "{row}"
+            );
+            assert_eq!(rng.next_long(), f[4].parse().unwrap(), "{row}");
+            checked += 1;
+        }
+        assert_eq!(checked, 256);
+    }
 
     #[test]
     fn coal_and_diamond_ore_require_native_harvest_tools() {
@@ -138,6 +286,44 @@ mod tests {
                 assert!(rejected.items().is_empty(), "block {block}, tool {tool}");
             }
         }
+    }
+
+    #[test]
+    fn clay_block_drops_four_pickable_clay_balls() {
+        let mut entities = ItemEntities::default();
+        let (mut rng, mut visual_rng) = (JavaRandom::new(0), JavaRandom::new(1));
+        spawn(
+            &mut entities,
+            [0, 10, 0],
+            (82, 0),
+            None,
+            &mut rng,
+            &mut visual_rng,
+            |id, data| id == 337 && data == 0,
+        );
+        assert_eq!(entities.items().len(), 4);
+        assert!(
+            entities
+                .items()
+                .iter()
+                .all(|item| item.stack == ItemStack::new(337, 1, 0).unwrap())
+        );
+        for _ in 0..10 {
+            for index in 0..4 {
+                entities.tick_one(index, &[], None);
+            }
+        }
+        let mut inventory = Inventory::new();
+        entities.pickup(
+            &mut inventory,
+            Aabb::new([-2.0, 0.0, -2.0], [2.0, 20.0, 2.0]),
+            true,
+        );
+        assert!(entities.items().is_empty());
+        assert_eq!(
+            inventory.stack_at(0).unwrap(),
+            Some(ItemStack::new(337, 4, 0).unwrap())
+        );
     }
 
     #[test]
@@ -248,7 +434,9 @@ mod tests {
 
     #[test]
     fn native_gravel_outcomes_spawn_and_pick_up_with_supported_icons() {
-        for (seed, expected_id) in [(0, 318), (1, 13)] {
+        // Native full-harvest fixture includes the chance draw before gravel's
+        // nextInt(10): seed 69811 produces flint, while seed 0 gives gravel.
+        for (seed, expected_id) in [(69811, 318), (0, 13)] {
             let mut entities = ItemEntities::default();
             let mut inventory = Inventory::new();
             let (mut rng, mut visual_rng) = (JavaRandom::new(seed), JavaRandom::new(43));

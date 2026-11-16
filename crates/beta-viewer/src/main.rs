@@ -24,6 +24,8 @@ mod hud;
 #[allow(dead_code)]
 mod inventory_cube;
 mod inventory_screen;
+mod leaf_runtime;
+mod log_runtime;
 mod menu;
 mod mining_overlay;
 mod mining_runtime;
@@ -1805,6 +1807,9 @@ fn crops_losing_support(
 }
 
 fn interaction_shape(mappings: &[BlockMapping], id: u8, metadata: u8) -> RayShape {
+    if id == 18 && metadata <= 15 {
+        return RayShape::Leaves;
+    }
     if id == 59 && metadata <= 15 {
         return RayShape::Wheat;
     }
@@ -2014,7 +2019,7 @@ fn depth(device: &wgpu::Device, size: PhysicalSize<u32>) -> wgpu::TextureView {
         .create_view(&Default::default())
 }
 impl App {
-    /// Execute a bounded random pass for grass, wheat and watered farmland. Native
+    /// Execute a bounded random pass for grass, leaves, wheat and watered farmland. Native
     /// active-chunk order and the serialized world RNG are unavailable in a
     /// copied viewer scene; see `grass_runtime` for why this is not advertised
     /// as a complete World tick.
@@ -2062,6 +2067,18 @@ impl App {
                             break;
                         }
                     }
+                    18 => match leaf_runtime::tick(&self.block_scene, position) {
+                        beta_core::leaf_decay::LeafTick::ClearCheckBit(metadata) => {
+                            first = Some((position, 18, metadata));
+                            break;
+                        }
+                        beta_core::leaf_decay::LeafTick::Decay => {
+                            first = Some((position, 0, 0));
+                            break;
+                        }
+                        beta_core::leaf_decay::LeafTick::Unchanged
+                        | beta_core::leaf_decay::LeafTick::IncompleteNeighborhood => {}
+                    },
                     59 => {
                         if let Some(age) = crop_runtime::growth_age(
                             &self.block_scene,
@@ -2097,7 +2114,33 @@ impl App {
             first
         };
         if let Some((position, block, metadata)) = edit {
+            let decaying_leaf = if block == 0 {
+                self.block_scene
+                    .block(position.0, position.1, position.2)?
+                    .filter(|state| state.id == 18)
+            } else {
+                None
+            };
             self.publish_natural_block(position, block, metadata)?;
+            if let Some(leaf) = decaying_leaf {
+                self.spawn_supported_drop_with_tool(
+                    BlockHit {
+                        x: position.0,
+                        y: position.1,
+                        z: position.2,
+                        face: 0,
+                        position: beta_core::geometry::Vec3::new(
+                            f64::from(position.0) + 0.5,
+                            f64::from(position.1) + 0.5,
+                            f64::from(position.2) + 0.5,
+                        ),
+                        kind: beta_core::block::BlockHitKind::FullCube,
+                        id: 18,
+                        metadata: leaf.metadata,
+                    },
+                    None,
+                );
+            }
         }
         Ok(())
     }
@@ -2828,6 +2871,21 @@ impl App {
             let (id, metadata) = placement.ok_or("missing selected block")?;
             next_block_scene.place_block(hit, id, metadata, &supported)?
         };
+        let leaf_marks = if breaking && hit.id == 17 {
+            log_runtime::mark_leaves(&next_block_scene, (hit.x, hit.y, hit.z))
+                .ok_or("log leaf-mark neighborhood could not be inspected")?
+        } else {
+            Vec::new()
+        };
+        let leaf_metadata_changes: std::collections::BTreeSet<_> =
+            leaf_marks.iter().map(|(pos, _)| *pos).collect();
+        if let Some(marked) = next_block_scene.apply_block_states(&leaf_marks)? {
+            edit.additional_changed.push(marked.changed);
+            edit.additional_changed.extend(marked.additional_changed);
+            edit.dirty_chunks.extend(marked.dirty_chunks);
+            edit.dirty_chunks.sort_unstable();
+            edit.dirty_chunks.dedup();
+        }
         let changed_for_neighbors: Vec<_> = std::iter::once(edit.changed)
             .chain(edit.additional_changed.iter().copied())
             .collect();
@@ -2909,6 +2967,9 @@ impl App {
         let mut relight_updates = Vec::new();
         let relight_start = trace.then(Instant::now);
         for &changed in std::iter::once(&edit.changed).chain(&edit.additional_changed) {
+            if leaf_metadata_changes.contains(&changed) {
+                continue;
+            }
             let relight = next_block_scene.relight(
                 changed,
                 beta_core::block::MAX_RELIGHT_CELLS,
@@ -4818,7 +4879,7 @@ fn dropped_sprite_tile(id: u16, damage: u16) -> Option<u8> {
     // Sapling and leaf drops use the native terrain icon as a visible fallback.
     // Leaf block faces are alpha-rendered (not eligible for the opaque cube path),
     // and this viewer has no native dropped-entity geometry capture for leaves.
-    if !matches!(id, 6 | 18 | 50 | 263 | 264 | 295 | 296 | 318) {
+    if !matches!(id, 6 | 18 | 50 | 263 | 264 | 295 | 296 | 318 | 337) {
         return None;
     }
     let rect = inventory_screen::item_icon_uv(id, damage).ok()?;
@@ -5973,12 +6034,67 @@ mod tests {
     }
 
     #[test]
+    fn leaves_can_be_targeted_and_broken_despite_transparency() {
+        assert_eq!(interaction_shape(&[], 18, 2), RayShape::Leaves);
+        assert_eq!(interaction_shape(&[], 18, 16), RayShape::Unsupported);
+        let mut scene = block_scene_with(&[(8, 64, 8, 18)]);
+        let hit = beta_core::block::BlockHit {
+            x: 8,
+            y: 64,
+            z: 8,
+            face: 1,
+            position: beta_core::geometry::Vec3::new(8.5, 65.0, 8.5),
+            kind: beta_core::block::BlockHitKind::Leaves,
+            id: 18,
+            metadata: 0,
+        };
+        scene.break_block(hit, &|_, _| false).unwrap();
+        assert_eq!(scene.block(8, 64, 8).unwrap().unwrap().id, 0);
+        assert!(super::drop_item_is_renderable(&[], 6, 0));
+        assert!(super::drop_item_is_renderable(&[], 18, 0));
+    }
+
+    #[test]
     fn mined_coal_and_diamonds_have_renderable_item_sprites() {
-        for id in [263, 264] {
+        for id in [263, 264, 337] {
             assert!(super::drop_item_is_renderable(&[], id, 0));
             assert!(!super::dropped_sprite_uses_terrain(id));
         }
         assert!(!super::drop_item_is_renderable(&[], 264, 1));
+    }
+
+    #[test]
+    fn ore_blocks_place_on_all_native_supported_faces() {
+        let offsets = [
+            (0, -1, 0),
+            (0, 1, 0),
+            (0, 0, -1),
+            (0, 0, 1),
+            (-1, 0, 0),
+            (1, 0, 0),
+        ];
+        for id in [14, 15] {
+            for (face, &(dx, dy, dz)) in offsets.iter().enumerate() {
+                let mut scene = block_scene_with(&[(8, 64, 8, 1)]);
+                let hit = beta_core::block::BlockHit {
+                    x: 8,
+                    y: 64,
+                    z: 8,
+                    face: face as u8,
+                    position: beta_core::geometry::Vec3::new(8.5, 64.5, 8.5),
+                    kind: beta_core::block::BlockHitKind::FullCube,
+                    id: 1,
+                    metadata: 0,
+                };
+                scene
+                    .place_block(hit, id, 0, &|id, meta| {
+                        matches!(id, 1 | 14 | 15) && meta == 0
+                    })
+                    .unwrap();
+                let placed = scene.block(8 + dx, 64 + dy, 8 + dz).unwrap().unwrap();
+                assert_eq!((placed.id, placed.metadata), (id, 0));
+            }
+        }
     }
 
     #[test]

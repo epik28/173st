@@ -1,0 +1,14 @@
+#ORE_PLACE_NATIVE	1	af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+#case	item_id	item_damage	side	action	target_after	adjacent_after	count_before	count_after	damage_before	damage_after
+ore_14_0	14	0	0	true	1:0	14:0	4	3	0	0
+ore_14_1	14	0	1	true	1:0	14:0	4	3	0	0
+ore_14_2	14	0	2	true	1:0	14:0	4	3	0	0
+ore_14_3	14	0	3	true	1:0	14:0	4	3	0	0
+ore_14_4	14	0	4	true	1:0	14:0	4	3	0	0
+ore_14_5	14	0	5	true	1:0	14:0	4	3	0	0
+ore_15_0	15	0	0	true	1:0	15:0	4	3	0	0
+ore_15_1	15	0	1	true	1:0	15:0	4	3	0	0
+ore_15_2	15	0	2	true	1:0	15:0	4	3	0	0
+ore_15_3	15	0	3	true	1:0	15:0	4	3	0	0
+ore_15_4	15	0	4	true	1:0	15:0	4	3	0	0
+ore_15_5	15	0	5	true	1:0	15:0	4	3	0	0
