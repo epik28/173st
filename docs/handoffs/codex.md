@@ -2404,3 +2404,12 @@ changes since the prior estimate, not for the number of test-only experiments.
   approximately 53%.
 - `python3 tools/check.py` passed; targeted Java captures for placement,
   harvesting and both recipe directions were independently repeated and matched.
+
+## Shears recipe
+
+- Two diagonally placed iron ingots now craft shears in the player grid or
+  workbench. Forty-five native layouts and near-misses were captured twice;
+  a viewer test exercises ingredient consumption and the output. The existing
+  sheared-leaf harvesting route can use the crafted item. Interactive testing
+  and a complete survival loop remain open; overall readiness remains about 53%.
+- `python3 tools/check.py` and the independently repeated native capture passed.

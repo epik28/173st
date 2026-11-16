@@ -2089,6 +2089,30 @@ mod tests {
     }
 
     #[test]
+    fn two_diagonal_ingots_craft_shears_in_player_inventory() {
+        use super::CraftingHit;
+        let mut screen = InventoryScreen::default();
+        let mut inventory = Inventory::new();
+        inventory
+            .set_slot(0, Some(ItemStack::new(265, 2, 0).unwrap()))
+            .unwrap();
+        screen.key_event(true, false, true, false, true);
+        assert!(screen.click(&mut inventory, 0, false));
+        assert!(screen.click_crafting(&mut inventory, CraftingHit::Grid(0), true));
+        assert!(screen.click_crafting(&mut inventory, CraftingHit::Grid(3), true));
+        assert_eq!(
+            screen.crafting_stacks().1,
+            Some(ItemStack::new(359, 1, 0).unwrap())
+        );
+        assert!(screen.click_crafting(&mut inventory, CraftingHit::Result, false));
+        assert_eq!(
+            screen.cursor_stack(),
+            Some(ItemStack::new(359, 1, 0).unwrap())
+        );
+        assert!(screen.crafting_stacks().0.iter().all(Option::is_none));
+    }
+
+    #[test]
     fn crafting_result_requires_cursor_capacity_and_close_retains_items_if_full() {
         use super::CraftingHit;
         let mut screen = InventoryScreen::default();

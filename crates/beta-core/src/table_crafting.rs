@@ -203,6 +203,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shears_recipe_matches_native_inventory_and_workbench() {
+        let mut cases = 0;
+        for row in include_str!("../../../tests/fixtures/shears_recipe/native.tsv")
+            .lines()
+            .filter(|row| !row.starts_with('#'))
+        {
+            let f: Vec<_> = row.split('\t').collect();
+            let cells: Vec<Option<Stack>> = f[2]
+                .split(',')
+                .map(|cell| {
+                    if cell == "-" {
+                        return None;
+                    }
+                    let p: Vec<u16> = cell.split(':').map(|v| v.parse().unwrap()).collect();
+                    Some(Stack {
+                        id: p[0],
+                        count: p[1] as u8,
+                        damage: p[2],
+                    })
+                })
+                .collect();
+            let actual = if f[1] == "2x2" {
+                crate::basic_crafting::result(cells.try_into().unwrap())
+            } else {
+                result(cells.try_into().unwrap())
+            };
+            let text = actual.map_or_else(
+                || "-".to_owned(),
+                |s| format!("{}:{}:{}", s.id, s.count, s.damage),
+            );
+            assert_eq!(text, f[3], "{row}");
+            cases += 1;
+        }
+        assert_eq!(cases, 45);
+    }
+
+    #[test]
     fn lapis_and_bookshelf_recipes_match_native() {
         let mut cases = 0;
         for row in include_str!("../../../tests/fixtures/lapis_bookshelf_crafting/native.tsv")
