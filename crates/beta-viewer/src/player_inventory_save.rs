@@ -247,6 +247,143 @@ fn valid_position_tag(value: &Tag) -> bool {
     )
 }
 
+/// Read native player armor in NBT order: boots, legs, chestplate, helmet.
+/// Ambiguous slots and unsupported armor stacks are rejected; unrelated player
+/// and item fields remain untouched. This is an in-memory parser only.
+pub fn read_level_armor(
+    root: &NamedTag,
+) -> Result<[Option<beta_core::armor_equipment::ArmorPiece>; 4], InventorySaveError> {
+    let Tag::Compound(root_fields) = &root.value else {
+        return Err(InventorySaveError::InvalidRoot);
+    };
+    let data = unique_index(root_fields, "Data")?.ok_or(InventorySaveError::InvalidData)?;
+    let Tag::Compound(data_fields) = &root_fields[data].1 else {
+        return Err(InventorySaveError::InvalidData);
+    };
+    let player = unique_index(data_fields, "Player")?.ok_or(InventorySaveError::MissingPlayer)?;
+    let Tag::Compound(player_fields) = &data_fields[player].1 else {
+        return Err(InventorySaveError::InvalidPlayer);
+    };
+    let mut found = None;
+    for (index, (key, _)) in player_fields.iter().enumerate() {
+        if key == "Inventory" && found.replace(index).is_some() {
+            return Err(InventorySaveError::DuplicatePlayerField("Inventory"));
+        }
+    }
+    let Some(index) = found else {
+        return Ok([None; 4]);
+    };
+    let inventory = &player_fields[index].1;
+    validate_inventory(inventory)?;
+    let Tag::List { values, .. } = inventory else {
+        unreachable!()
+    };
+    let mut armor = [None; 4];
+    for entry in values {
+        let Tag::Compound(fields) = entry else {
+            unreachable!()
+        };
+        let slot = match unique_field(fields, "Slot")? {
+            Some(Tag::Byte(slot @ 100..=103)) => *slot as usize,
+            _ => continue,
+        };
+        let (id, damage) = match (
+            unique_field(fields, "id")?,
+            unique_field(fields, "Damage")?,
+            unique_field(fields, "Count")?,
+        ) {
+            (Some(Tag::Short(id)), Some(Tag::Short(damage)), Some(Tag::Byte(1))) => (*id, *damage),
+            _ => return Err(InventorySaveError::UnsupportedStack),
+        };
+        armor[slot - 100] = Some(
+            beta_core::armor_equipment::ArmorPiece::new(
+                u16::try_from(id).map_err(|_| InventorySaveError::UnsupportedStack)?,
+                u16::try_from(damage).map_err(|_| InventorySaveError::UnsupportedStack)?,
+            )
+            .ok_or(InventorySaveError::UnsupportedStack)?,
+        );
+    }
+    Ok(armor)
+}
+
+/// Prepare a copied level root with the supported player and armor state.
+/// Unknown armor item fields are retained only if both ID and damage remain
+/// identical; deletion or change with such fields is rejected. No disk I/O,
+/// filesystem transaction, entity update, or complete world save is performed.
+pub fn with_level_player_state_and_armor(
+    root: &NamedTag,
+    state: &PlayerSaveState,
+    armor: &[Option<beta_core::armor_equipment::ArmorPiece>; 4],
+) -> Result<NamedTag, InventorySaveError> {
+    let previous = read_level_armor(root)?;
+    for piece in armor.iter().flatten() {
+        if beta_core::armor_equipment::ArmorPiece::new(piece.id, piece.damage).is_none() {
+            return Err(InventorySaveError::UnsupportedStack);
+        }
+    }
+    let mut output = with_level_player_state(root, state)?;
+    let Tag::Compound(root_fields) = &mut output.value else {
+        unreachable!()
+    };
+    let data_index = unique_index(root_fields, "Data")?.ok_or(InventorySaveError::InvalidData)?;
+    let Tag::Compound(data_fields) = &mut root_fields[data_index].1 else {
+        unreachable!()
+    };
+    let player_index =
+        unique_index(data_fields, "Player")?.ok_or(InventorySaveError::MissingPlayer)?;
+    let Tag::Compound(player_fields) = &mut data_fields[player_index].1 else {
+        unreachable!()
+    };
+    let inventory_index = player_fields
+        .iter()
+        .position(|(name, _)| name == "Inventory")
+        .ok_or(InventorySaveError::InvalidInventoryType)?;
+    let Tag::List { values, .. } = &player_fields[inventory_index].1 else {
+        unreachable!()
+    };
+    let mut entries = Vec::with_capacity(values.len() + 4);
+    let mut seen = [false; 4];
+    for entry in values {
+        let Tag::Compound(fields) = entry else {
+            unreachable!()
+        };
+        let slot = match unique_field(fields, "Slot")? {
+            Some(Tag::Byte(slot @ 100..=103)) => *slot as usize,
+            _ => {
+                entries.push(entry.clone());
+                continue;
+            }
+        };
+        let index = slot - 100;
+        seen[index] = true;
+        if has_extra_fields(fields) && previous[index] != armor[index] {
+            return Err(InventorySaveError::UnknownFieldsWouldBeLost(slot));
+        }
+        if let Some(piece) = armor[index] {
+            let stack = ItemStack::new(piece.id, 1, piece.damage)
+                .map_err(|_| InventorySaveError::UnsupportedStack)?;
+            entries.push(update_stack(fields, slot, stack));
+        }
+    }
+    for (index, piece) in armor.iter().enumerate() {
+        if !seen[index]
+            && let Some(piece) = piece
+        {
+            let stack = ItemStack::new(piece.id, 1, piece.damage)
+                .map_err(|_| InventorySaveError::UnsupportedStack)?;
+            entries.push(new_stack(100 + index, stack));
+        }
+    }
+    player_fields[inventory_index].1 = Tag::List {
+        element_type: TagType::Compound,
+        values: entries,
+    };
+    let bytes = nbt::write_named(&output, nbt::Limits::default())?;
+    let (roundtrip, consumed) = nbt::read_named(&bytes, nbt::Limits::default())?;
+    debug_assert_eq!(consumed, bytes.len());
+    Ok(roundtrip)
+}
+
 fn unique_index(
     fields: &[(String, Tag)],
     name: &'static str,
@@ -875,6 +1012,103 @@ mod tests {
             rows.push(row);
         }
         rows
+    }
+
+    #[test]
+    fn armor_and_player_state_round_trip_matches_native_and_preserves_extensions() {
+        use beta_core::armor_equipment::ArmorPiece;
+        let source = level(player(vec![stack(0, 1, 3, 0)]));
+        let original = source.clone();
+        let armor = [
+            ArmorPiece::new(301, 1),
+            ArmorPiece::new(300, 2),
+            ArmorPiece::new(299, 3),
+            ArmorPiece::new(298, 4),
+        ];
+        let updated = with_level_player_state_and_armor(&source, &native_state(), &armor).unwrap();
+        assert_eq!(source, original);
+        assert_eq!(read_level_armor(&updated).unwrap(), armor);
+        let Tag::Compound(root) = &updated.value else {
+            panic!()
+        };
+        let Tag::Compound(data) = find_field(root, "Data") else {
+            panic!()
+        };
+        let Tag::Compound(player) = find_field(data, "Player") else {
+            panic!()
+        };
+        assert_eq!(
+            find_field(data, "FutureLevelField"),
+            &Tag::ByteArray(vec![0, -1, 42])
+        );
+        assert_eq!(find_field(player, "UnknownPlayerField"), &Tag::Long(1234));
+        let Tag::List { values, .. } = find_field(player, "Inventory") else {
+            panic!()
+        };
+        let mut projection = Vec::new();
+        for entry in values {
+            let Tag::Compound(fields) = entry else {
+                panic!()
+            };
+            let Tag::Byte(slot) = find_field(fields, "Slot") else {
+                panic!()
+            };
+            if (100..=103).contains(slot) {
+                let Tag::Short(id) = find_field(fields, "id") else {
+                    panic!()
+                };
+                let Tag::Byte(count) = find_field(fields, "Count") else {
+                    panic!()
+                };
+                let Tag::Short(damage) = find_field(fields, "Damage") else {
+                    panic!()
+                };
+                projection.push(format!("{slot}\t{id}\t{count}\t{damage}"));
+            }
+        }
+        assert_eq!(
+            projection.join("\n"),
+            include_str!("../../../tests/fixtures/armor_save/native.tsv").trim()
+        );
+    }
+
+    #[test]
+    fn unknown_armor_extension_rejects_removal_or_change_atomically() {
+        use beta_core::armor_equipment::ArmorPiece;
+        let armor_entry = stack(100, 301, 1, 1);
+        let source = level(player(vec![armor_entry]));
+        let original = source.clone();
+        let mut armor = read_level_armor(&source).unwrap();
+        let state = PlayerSaveState {
+            position: [0.0; 3],
+            health: 20,
+            air: 300,
+            fire: 0,
+            inventory: Inventory::new(),
+        };
+        let unchanged = with_level_player_state_and_armor(&source, &state, &armor).unwrap();
+        assert_eq!(read_level_armor(&unchanged).unwrap(), armor);
+        for piece in [None, ArmorPiece::new(301, 2), ArmorPiece::new(305, 1)] {
+            armor[0] = piece;
+            assert_eq!(
+                with_level_player_state_and_armor(&source, &state, &armor),
+                Err(InventorySaveError::UnknownFieldsWouldBeLost(100))
+            );
+            assert_eq!(source, original);
+        }
+    }
+
+    #[test]
+    fn armor_parser_refuses_malformed_duplicate_and_non_armor_entries() {
+        let invalid = [
+            vec![stack(100, 1, 1, 0)],
+            vec![stack(100, 301, 1, 1), stack(100, 301, 1, 1)],
+            vec![stack(100, 301, 2, 1)],
+            vec![stack(100, 301, 1, 999)],
+        ];
+        for entries in invalid {
+            assert!(read_level_armor(&level(player(entries))).is_err());
+        }
     }
 
     #[test]

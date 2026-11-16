@@ -2319,3 +2319,7 @@ changes since the prior estimate, not for the number of test-only experiments.
   over 582 material, triggering-block and remote-world cases; the viewer
   adapter's material and loaded-scene tests pass. Other neighbor triggers,
   natural-tick edits and interactive verification remain open.
+- An in-memory player NBT adapter can read and prepare armor slots alongside
+  player state. Native serialization/restoration was captured twice and 15
+  player-inventory tests pass. Unknown armor extensions block changes that
+  could lose data. This is not connected to file publication or game saving.
