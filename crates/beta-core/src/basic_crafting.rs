@@ -23,7 +23,21 @@ pub fn result(slots: [Option<Stack>; 4]) -> Option<Stack> {
         return None;
     }
     let ids = slots.map(|stack| stack.map(|s| s.id).unwrap_or(0));
-    let (id, count, damage) = if ids.iter().filter(|&&id| id == 17).count() == 1
+    let (id, count, damage) = if ids.iter().filter(|&&id| id != 0).count() == 1
+        && ids.iter().any(|&id| matches!(id, 41 | 42 | 57))
+    {
+        let block = *ids.iter().find(|&&id| id != 0)?;
+        (
+            match block {
+                41 => 266,
+                42 => 265,
+                57 => 264,
+                _ => unreachable!(),
+            },
+            9,
+            0,
+        )
+    } else if ids.iter().filter(|&&id| id == 17).count() == 1
         && ids.iter().filter(|&&id| id != 0).count() == 1
     {
         (5, 4, 0)
@@ -68,6 +82,10 @@ pub fn result(slots: [Option<Stack>; 4]) -> Option<Stack> {
             [5, 5, 0, 0] | [0, 0, 5, 5] => (72, 1, 0),
             [5, 5, 5, 5] => (58, 1, 0),
             [287, 287, 287, 287] => (35, 1, 0),
+            [336, 336, 336, 336] => (45, 1, 0),
+            [332, 332, 332, 332] => (80, 1, 0),
+            [337, 337, 337, 337] => (82, 1, 0),
+            [348, 348, 348, 348] => (89, 1, 0),
             _ => return None,
         }
     };

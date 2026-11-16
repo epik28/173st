@@ -2341,3 +2341,19 @@ changes since the prior estimate, not for the number of test-only experiments.
 - A separate native probe found a missing neighboring-crop callback when bone
   meal updates wheat; the affected unsupported-neighbor case remains open.
   The light investigation continues: the black-shadow cause is unconfirmed.
+
+## Block packing recipes and crop-neighbor evidence
+
+- Added native-observed crafting of brick, snow, clay and glowstone blocks in
+  2×2 grids, metal/diamond blocks in 3×3 grids, and unpacking of metal/diamond
+  blocks. The fixture covers 114 layouts and negative cases, and a workbench
+  test crafts an iron block. The additional blocks' complete mining behavior
+  and an interactive playthrough are still outstanding.
+- A native bone-meal experiment covers the order of six neighboring callbacks,
+  drops and RNG across four seeds. Its isolated Rust test consumes a supplied
+  crop-survival decision; the game path is not fixed, because a native live
+  sky-visibility query and atomic publication are not yet available.
+- The overall estimate remains approximately 52%; neither the diagnostic test
+  nor the recipe count alone establishes 55%.
+- `python3 tools/check.py` passed after these additions; native fixture and GUI
+  workbench tests were run separately. Interactive testing remains outstanding.

@@ -529,6 +529,22 @@ mod tests {
     }
 
     #[test]
+    fn iron_ingots_form_a_placeable_block_through_workbench() {
+        let mut screen = CraftingTableScreen::new();
+        screen.open();
+        let mut inventory = Inventory::new();
+        inventory.set_slot(0, Some(stack(265, 9))).unwrap();
+        assert!(screen.click_main(&mut inventory, 0, false));
+        for slot in 0..9 {
+            assert!(screen.click_slot(CraftingTableHit::Grid(slot), true));
+        }
+        assert_eq!(screen.result_stack(), Some(stack(42, 1)));
+        assert!(screen.click_slot(CraftingTableHit::Result, false));
+        assert_eq!(screen.cursor_stack(), Some(stack(42, 1)));
+        assert!(screen.grid_stacks().iter().all(Option::is_none));
+    }
+
+    #[test]
     fn chest_and_furnace_results_render_as_native_cube_icons() {
         use crate::inventory_screen::stack_vertices;
         for (material, output) in [(5, 54), (4, 61)] {

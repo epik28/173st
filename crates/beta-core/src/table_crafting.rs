@@ -16,6 +16,15 @@ pub fn result(grid: [Option<Stack>; 9]) -> Option<Stack> {
         return None;
     }
     let ids = grid.map(|s| s.map_or(0, |stack| stack.id));
+    for (ingredient, block) in [(265, 42), (266, 41), (264, 57)] {
+        if ids.iter().all(|&id| id == ingredient) {
+            return Some(Stack {
+                id: block,
+                count: 1,
+                damage: 0,
+            });
+        }
+    }
     // Native dye recipes are shapeless, including slots that do not fit
     // inside a 2×2 window of the crafting table.
     let mut items = grid.iter().flatten().copied();
@@ -181,6 +190,48 @@ pub fn result(grid: [Option<Stack>; 9]) -> Option<Stack> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn block_pack_recipes_match_original_inventory_and_table() {
+        let mut cases = 0;
+        for row in include_str!("../../../tests/fixtures/block_pack_crafting/native.tsv")
+            .lines()
+            .filter(|row| !row.starts_with('#'))
+        {
+            let f: Vec<_> = row.split('\t').collect();
+            let inputs: Vec<Option<Stack>> = f[2]
+                .split(',')
+                .map(|cell| {
+                    if cell == "-" {
+                        return None;
+                    }
+                    let parts: Vec<u16> = cell.split(':').map(|v| v.parse().unwrap()).collect();
+                    Some(Stack {
+                        id: parts[0],
+                        count: parts[1] as u8,
+                        damage: parts[2],
+                    })
+                })
+                .collect();
+            let actual = if f[1] == "inventory2x2" {
+                crate::basic_crafting::result(inputs.try_into().unwrap())
+            } else {
+                result(inputs.try_into().unwrap())
+            };
+            let expected = if f[3] == "-" {
+                None
+            } else {
+                Some(Stack {
+                    id: f[3].parse().unwrap(),
+                    count: f[4].parse().unwrap(),
+                    damage: f[5].parse().unwrap(),
+                })
+            };
+            assert_eq!(actual, expected, "{row}");
+            cases += 1;
+        }
+        assert_eq!(cases, 114);
+    }
 
     #[test]
     fn armor_recipes_match_native_shapes_and_extra_items() {
