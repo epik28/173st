@@ -2286,3 +2286,16 @@ changes since the prior estimate, not for the number of test-only experiments.
   features and verification rather than a count of isolated prototypes.
 - The workspace check and targeted native birch, leaf, falling-motion and
   armor-recipe captures passed; interactive verification is still outstanding.
+
+## Armor equipment in the player inventory
+
+- Connected the four player armor slots to in-memory equipment, icon and
+  durability rendering, and the existing armor damage/wear model. A native
+  fixture covers 192 equip, unequip and replacement scenarios across armor
+  types and mouse buttons; a Rust integration test equips a chestplate, applies
+  damage, then removes it with its wear intact. Unsupported saved armor keeps
+  the existing safeguard and cannot be edited through these slots.
+- Armor and world edits still do not persist on exit. No GUI playthrough or
+  pixel-parity check was performed. Estimated overall readiness is now about
+  52%, including the playable armor and recent leaf behavior; 55% remains open.
+- `python3 tools/check.py` and the repeated native armor-click capture passed.

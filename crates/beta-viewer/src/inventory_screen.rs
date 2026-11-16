@@ -260,6 +260,30 @@ pub fn native_layout(width: u32, height: u32, scale: u32) -> InventoryLayout {
     InventoryLayout { panel, slots }
 }
 
+/// Native armor icon rectangles in visual order: helmet, chestplate, legs, boots.
+pub fn armor_layout(width: u32, height: u32, scale: u32) -> [Rect; 4] {
+    let panel = native_layout(width, height, scale).panel;
+    let s = scale.max(1) as f32;
+    std::array::from_fn(|row| Rect {
+        x: panel.x + 8.0 * s,
+        y: panel.y + (8 + row * 18) as f32 * s,
+        width: 16.0 * s,
+        height: 16.0 * s,
+    })
+}
+
+/// Convert a supported worn armor value to the equivalent UI stack.
+pub fn armor_piece_stack(piece: beta_core::armor_equipment::ArmorPiece) -> Option<ItemStack> {
+    ItemStack::new(piece.id, 1, piece.damage).ok()
+}
+
+/// Convert a single supported armor stack to its in-memory worn value.
+pub fn armor_stack_piece(stack: ItemStack) -> Option<beta_core::armor_equipment::ArmorPiece> {
+    (stack.count() == 1)
+        .then(|| beta_core::armor_equipment::ArmorPiece::new(stack.id(), stack.damage()))
+        .flatten()
+}
+
 /// Native 2×2 player crafting grid and output slot, in physical viewport pixels.
 pub fn crafting_layout(width: u32, height: u32, scale: u32) -> CraftingLayout {
     let panel = native_layout(width, height, scale).panel;
@@ -879,6 +903,72 @@ impl InventoryScreen {
                     && y >= slot.y - scale.max(1) as f32
                     && y < slot.y + slot.height + scale.max(1) as f32
             })
+    }
+
+    /// Return the visible armor slot under the pointer (helmet first).
+    pub fn armor_slot_at(
+        &self,
+        width: u32,
+        height: u32,
+        scale: u32,
+        x: f32,
+        y: f32,
+    ) -> Option<usize> {
+        if !self.open {
+            return None;
+        }
+        armor_layout(width, height, scale).iter().position(|rect| {
+            x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height
+        })
+    }
+
+    /// Edit the current damage model's armor slots (NBT order boots first).
+    /// Both mouse buttons have the same armor-slot behavior in native Beta.
+    /// This only updates in-memory state; saving armor NBT remains separate.
+    pub fn click_armor(
+        &mut self,
+        slots: &mut [Option<beta_core::armor_equipment::ArmorPiece>; 4],
+        display_slot: usize,
+    ) -> bool {
+        if !self.open || display_slot >= 4 {
+            return false;
+        }
+        let slot = 3 - display_slot;
+        let held = self.cursor;
+        let worn = slots[slot];
+        match held {
+            None => {
+                let Some(piece) = worn else { return false };
+                let Some(stack) = armor_piece_stack(piece) else {
+                    return false;
+                };
+                slots[slot] = None;
+                self.cursor = Some(stack);
+            }
+            Some(stack) => {
+                if !(298..=317).contains(&stack.id())
+                    || usize::from((stack.id() - 298) % 4) != display_slot
+                    || stack.count() != 1
+                {
+                    return false;
+                }
+                let Some(piece) = armor_stack_piece(stack) else {
+                    return false;
+                };
+                let replacement = match worn {
+                    Some(old) => {
+                        let Some(stack) = armor_piece_stack(old) else {
+                            return false;
+                        };
+                        Some(stack)
+                    }
+                    None => None,
+                };
+                slots[slot] = Some(piece);
+                self.cursor = replacement;
+            }
+        }
+        true
     }
 
     pub fn click(&mut self, inventory: &mut Inventory, slot: usize, right: bool) -> bool {
@@ -1682,6 +1772,94 @@ mod tests {
         screen.return_cursor(&mut inventory);
         assert!(screen.cursor.is_none());
         assert_eq!(inventory.selected_hotbar(), 4);
+    }
+
+    #[test]
+    fn armor_clicks_match_all_native_fixture_rows() {
+        use beta_core::armor_equipment::ArmorPiece;
+        let stack_text = |stack: Option<ItemStack>| match stack {
+            None => "-".to_owned(),
+            Some(stack) => format!("{}:{}:{}", stack.id(), stack.count(), stack.damage()),
+        };
+        let mut count = 0;
+        for line in include_str!("../../../tests/fixtures/armor_click/native.tsv").lines() {
+            let fields: Vec<_> = line.split('\t').collect();
+            let kind = fields[0];
+            let id: u16 = fields[1].parse().unwrap();
+            let display: usize = fields[2].parse().unwrap();
+            let mut screen = InventoryScreen::default();
+            assert_eq!(
+                screen.key_event(true, false, true, false, true),
+                Transition::Opened
+            );
+            let mut armor = [None; 4];
+            match kind {
+                "equip" => screen.cursor = Some(ItemStack::new(id, 1, 0).unwrap()),
+                "unequip" => armor[3 - display] = ArmorPiece::new(id, 2),
+                "replace" => {
+                    armor[3 - display] = ArmorPiece::new(298 + display as u16, 2);
+                    screen.cursor = Some(ItemStack::new(id, 1, 3).unwrap());
+                }
+                _ => panic!("unknown fixture row"),
+            }
+            screen.click_armor(&mut armor, display);
+            assert_eq!(stack_text(screen.cursor), fields[4], "{line}");
+            assert_eq!(
+                stack_text(armor[3 - display].and_then(super::armor_piece_stack)),
+                fields[5],
+                "{line}"
+            );
+            count += 1;
+        }
+        assert_eq!(count, 192);
+    }
+
+    #[test]
+    fn armor_slot_hit_test_respects_visible_order_and_closed_state() {
+        let mut screen = InventoryScreen::default();
+        let layout = super::armor_layout(800, 600, 2);
+        let first = layout[0];
+        assert_eq!(
+            screen.armor_slot_at(800, 600, 2, first.x + 1.0, first.y + 1.0),
+            None
+        );
+        screen.key_event(true, false, true, false, true);
+        for (index, rect) in layout.iter().enumerate() {
+            assert_eq!(
+                screen.armor_slot_at(800, 600, 2, rect.x + 1.0, rect.y + 1.0),
+                Some(index)
+            );
+        }
+    }
+
+    #[test]
+    fn equipped_chestplate_affects_damage_and_wears() {
+        use crate::armor_runtime::ArmorRuntime;
+        use beta_core::fall_damage::UnarmoredHealth;
+        let mut screen = InventoryScreen::default();
+        screen.key_event(true, false, true, false, true);
+        screen.cursor = Some(ItemStack::new(307, 1, 0).unwrap());
+        let mut armor = ArmorRuntime {
+            health: UnarmoredHealth {
+                health: 20,
+                previous_health: 20,
+                hurt_timer: 0,
+                max_hurt_timer: 20,
+                last_damage: 0,
+                hurt_animation: 0,
+            },
+            slots: [None; 4],
+            remainder: 0,
+        };
+        assert!(screen.click_armor(&mut armor.slots, 1));
+        assert!(screen.cursor.is_none());
+        let damage = armor.apply_damage(8).unwrap();
+        assert!(damage < 8);
+        let wear = armor.slots[2].unwrap().damage;
+        assert!(wear > 0);
+        assert!(screen.click_armor(&mut armor.slots, 1));
+        assert_eq!(screen.cursor.unwrap().damage(), wear);
+        assert!(armor.slots[2].is_none());
     }
 
     #[test]

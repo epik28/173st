@@ -3998,10 +3998,10 @@ impl App {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        // 36 inventory stacks plus the cursor, each with three six-vertex quads.
+        // 36 inventory stacks, four armor slots and the cursor.
         let durability_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native durability overlay vertices"),
-            size: 37 * 3 * 6 * 20,
+            size: 41 * 3 * 6 * 20,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -4466,6 +4466,33 @@ impl App {
                         vertices.terrain_cubes.extend(craft_cubes);
                         vertices.terrain_items.extend(craft_terrain);
                         vertices.items.extend(craft_items);
+                        if !table_open && let Some(armor) = self.fall_health.as_ref() {
+                            let scale = hud::gui_scale(g.config.width, g.config.height);
+                            let layout = inventory_screen::armor_layout(
+                                g.config.width,
+                                g.config.height,
+                                scale,
+                            );
+                            let stacks =
+                                armor
+                                    .slots
+                                    .iter()
+                                    .rev()
+                                    .enumerate()
+                                    .filter_map(|(row, piece)| {
+                                        let stack = inventory_screen::armor_piece_stack((*piece)?)?;
+                                        Some((layout[row], stack))
+                                    });
+                            let (cubes, terrain, items, _) = inventory_screen::stack_vertices(
+                                stacks,
+                                g.config.width,
+                                g.config.height,
+                                scale,
+                            );
+                            vertices.terrain_cubes.extend(cubes);
+                            vertices.terrain_items.extend(terrain);
+                            vertices.items.extend(items);
+                        }
                         g.queue.write_buffer(
                             &g.inventory_vertex,
                             0,
@@ -4621,6 +4648,26 @@ impl App {
         } else {
             Vec::new()
         };
+        if self.inventory_screen.is_open()
+            && let Some(armor) = self.fall_health.as_ref()
+        {
+            let scale = hud::gui_scale(g.config.width, g.config.height);
+            let layout = inventory_screen::armor_layout(g.config.width, g.config.height, scale);
+            for (row, piece) in armor.slots.iter().rev().enumerate() {
+                if let Some(piece) = piece
+                    && let Some(stack) = inventory_screen::armor_piece_stack(*piece)
+                {
+                    inventory_screen::append_durability_vertices(
+                        &mut durability,
+                        stack,
+                        layout[row].x,
+                        layout[row].y,
+                        scale,
+                        (g.config.width, g.config.height),
+                    );
+                }
+            }
+        }
         let inventory_durability_count = durability.len() as u32;
         if inventory_open && let (Some(stack), Some(mouse)) = (cursor_stack, self.cursor_position) {
             let scale = hud::gui_scale(g.config.width, g.config.height);
@@ -4635,7 +4682,7 @@ impl App {
             );
         }
         let durability_count = durability.len() as u32;
-        assert!(durability.len() <= 37 * 3 * 6);
+        assert!(durability.len() <= 41 * 3 * 6);
         if !durability.is_empty() {
             g.queue
                 .write_buffer(&g.durability_vertex, 0, bytemuck::cast_slice(&durability));
@@ -5001,7 +5048,17 @@ impl ApplicationHandler for App {
                     }
                     return;
                 }
-                if let Some(hit) = self.inventory_screen.crafting_slot_at(
+                if let Some(slot) = self.inventory_screen.armor_slot_at(
+                    g.config.width,
+                    g.config.height,
+                    scale,
+                    x,
+                    y,
+                ) {
+                    if let Some(armor) = self.fall_health.as_mut() {
+                        self.inventory_screen.click_armor(&mut armor.slots, slot);
+                    }
+                } else if let Some(hit) = self.inventory_screen.crafting_slot_at(
                     g.config.width,
                     g.config.height,
                     scale,
