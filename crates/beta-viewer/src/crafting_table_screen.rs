@@ -442,6 +442,33 @@ mod tests {
     }
 
     #[test]
+    fn dye_mixing_works_in_opposite_table_corners() {
+        let mut screen = CraftingTableScreen::new();
+        screen.open();
+        let mut inventory = Inventory::new();
+        inventory
+            .set_slot(0, Some(ItemStack::new(351, 1, 1).unwrap()))
+            .unwrap();
+        inventory
+            .set_slot(1, Some(ItemStack::new(351, 1, 15).unwrap()))
+            .unwrap();
+        assert!(screen.click_main(&mut inventory, 0, false));
+        assert!(screen.click_slot(CraftingTableHit::Grid(0), false));
+        assert!(screen.click_main(&mut inventory, 1, false));
+        assert!(screen.click_slot(CraftingTableHit::Grid(8), false));
+        assert_eq!(
+            screen.result_stack(),
+            Some(ItemStack::new(351, 2, 9).unwrap())
+        );
+        assert!(screen.click_slot(CraftingTableHit::Result, false));
+        assert_eq!(
+            screen.cursor_stack(),
+            Some(ItemStack::new(351, 2, 9).unwrap())
+        );
+        assert!(screen.grid_stacks().iter().all(Option::is_none));
+    }
+
+    #[test]
     fn crafting_wooden_pickaxe_consumes_materials_and_returns_tool() {
         let mut screen = CraftingTableScreen::new();
         screen.open();

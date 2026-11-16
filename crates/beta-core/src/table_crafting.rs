@@ -8,13 +8,22 @@ use crate::basic_crafting::Stack;
 pub fn result(grid: [Option<Stack>; 9]) -> Option<Stack> {
     if grid.iter().flatten().any(|stack| {
         stack.count == 0
-            || (stack.damage != 0
-                && !matches!(stack.id, 4 | 5 | 17)
-                && !(stack.id == 263 && stack.damage == 1))
+            || !(stack.damage == 0
+                || matches!(stack.id, 4 | 5 | 17)
+                || stack.id == 351 && stack.damage <= 15
+                || stack.id == 263 && stack.damage == 1)
     }) {
         return None;
     }
     let ids = grid.map(|s| s.map_or(0, |stack| stack.id));
+    // Native dye recipes are shapeless, including slots that do not fit
+    // inside a 2×2 window of the crafting table.
+    let mut items = grid.iter().flatten().copied();
+    if let (Some(a), Some(b), None) = (items.next(), items.next(), items.next())
+        && ((matches!(a.id, 35 | 351) && b.id == 351) || (a.id == 351 && b.id == 35))
+    {
+        return crate::basic_crafting::result([Some(a), Some(b), None, None]);
+    }
     for (material, outputs) in [
         (5, [270, 268, 269, 271, 290]),
         (4, [274, 272, 273, 275, 291]),
@@ -131,6 +140,40 @@ pub fn result(grid: [Option<Stack>; 9]) -> Option<Stack> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dye_recipes_match_original_in_every_table_slot_pair() {
+        let mut cases = 0;
+        for line in include_str!("../../../tests/fixtures/table_crafting/dye_native.tsv")
+            .lines()
+            .skip(1)
+        {
+            let fields: Vec<_> = line.split('\t').collect();
+            let first_id = fields[0].parse().unwrap();
+            let first_damage = fields[1].parse().unwrap();
+            let second_damage = fields[2].parse().unwrap();
+            let first_slot: usize = fields[3].parse().unwrap();
+            let second_slot: usize = fields[4].parse().unwrap();
+            let mut grid = [None; 9];
+            grid[first_slot] = Some(Stack {
+                id: first_id,
+                count: 1,
+                damage: first_damage,
+            });
+            grid[second_slot] = Some(Stack {
+                id: 351,
+                count: 1,
+                damage: second_damage,
+            });
+            let actual = result(grid).map_or_else(
+                || "-".to_string(),
+                |s| format!("{}:{}:{}", s.id, s.count, s.damage),
+            );
+            assert_eq!(actual, fields[5], "{line}");
+            cases += 1;
+        }
+        assert_eq!(cases, 36864);
+    }
 
     #[test]
     fn tool_recipes_match_original_client() {

@@ -1984,7 +1984,7 @@ fn depth(device: &wgpu::Device, size: PhysicalSize<u32>) -> wgpu::TextureView {
         .create_view(&Default::default())
 }
 impl App {
-    /// Execute a bounded random pass for grass and supported wheat. Native
+    /// Execute a bounded random pass for grass, wheat and watered farmland. Native
     /// active-chunk order and the serialized world RNG are unavailable in a
     /// copied viewer scene; see `grass_runtime` for why this is not advertised
     /// as a complete World tick.
@@ -2041,6 +2041,24 @@ impl App {
                         ) {
                             first = Some((position, 59, age));
                             break;
+                        }
+                    }
+                    60 => {
+                        if let Some(beta_core::farmland_tick::FarmlandChange::Moisture(moisture)) =
+                            beta_viewer::farmland_runtime::tick_known_water(
+                                &self.block_scene,
+                                position,
+                                &mut self.grass_rng,
+                            )
+                        {
+                            let current = self
+                                .block_scene
+                                .block(position.0, position.1, position.2)?
+                                .ok_or("farmland target became unloaded")?;
+                            if current.metadata != moisture {
+                                first = Some((position, 60, moisture));
+                                break;
+                            }
                         }
                     }
                     _ => {}

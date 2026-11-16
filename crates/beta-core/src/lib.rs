@@ -42,6 +42,7 @@ pub mod random_block_runtime;
 pub mod random_chunk_tick;
 pub mod region;
 pub mod region_edit;
+pub mod sapling_birch_scene;
 pub mod sapling_generator;
 pub mod sapling_tick;
 pub mod table_crafting;
