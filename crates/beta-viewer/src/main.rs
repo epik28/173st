@@ -16,6 +16,7 @@ mod drop_runtime;
 #[allow(dead_code)]
 mod dropped_item_mesh;
 mod drowning_runtime;
+mod farmland_cover_runtime;
 mod fire_runtime;
 mod food_runtime;
 mod grass_runtime;
@@ -2900,6 +2901,25 @@ impl App {
             edit.additional_changed.push(marked.changed);
             edit.additional_changed.extend(marked.additional_changed);
             edit.dirty_chunks.extend(marked.dirty_chunks);
+            edit.dirty_chunks.sort_unstable();
+            edit.dirty_chunks.dedup();
+        }
+        // The original farmland neighbor callback checks the material directly
+        // above it. Apply its observed conversion before plant-support checks.
+        let mut covered = BTreeMap::new();
+        for &(x, y, z) in std::iter::once(&edit.changed).chain(&edit.additional_changed) {
+            if let Some(below_y) = y.checked_sub(1)
+                && let Some(Some(state)) =
+                    farmland_cover_runtime::cover_edit(&next_block_scene, (x, below_y, z))
+            {
+                covered.insert((x, below_y, z), state);
+            }
+        }
+        let covered: Vec<_> = covered.into_iter().collect();
+        if let Some(converted) = next_block_scene.apply_block_states(&covered)? {
+            edit.additional_changed.push(converted.changed);
+            edit.additional_changed.extend(converted.additional_changed);
+            edit.dirty_chunks.extend(converted.dirty_chunks);
             edit.dirty_chunks.sort_unstable();
             edit.dirty_chunks.dedup();
         }

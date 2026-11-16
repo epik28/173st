@@ -2310,3 +2310,12 @@ changes since the prior estimate, not for the number of test-only experiments.
   route and visual effect have not been exercised interactively. Saplings,
   grass effects, native particles and world persistence are not implemented.
 - The overall estimate remains about 52%; 55% is not yet established.
+
+## Covered farmland
+
+- Player block edits now check the farmland directly underneath the changed
+  block: a solid material converts it to dirt before dependent plant support,
+  relighting and mesh updates. The native neighbor callback was captured twice
+  over 582 material, triggering-block and remote-world cases; the viewer
+  adapter's material and loaded-scene tests pass. Other neighbor triggers,
+  natural-tick edits and interactive verification remain open.
