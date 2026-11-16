@@ -70,6 +70,45 @@ pub fn result(grid: [Option<Stack>; 9]) -> Option<Stack> {
             }
         }
     }
+    for (material, first_armor) in [(334, 298), (265, 306), (264, 310), (266, 314)] {
+        let patterns: [(&[u16], usize); 4] = [
+            (&[material, material, material, material, 0, material], 2),
+            (
+                &[
+                    material, 0, material, material, material, material, material, material,
+                    material,
+                ],
+                3,
+            ),
+            (
+                &[
+                    material, material, material, material, 0, material, material, 0, material,
+                ],
+                3,
+            ),
+            (&[material, 0, material, material, 0, material], 2),
+        ];
+        for (kind, (pattern, height)) in patterns.iter().enumerate() {
+            for y in 0..=3 - height {
+                if (0..3).all(|row| {
+                    (0..3).all(|column| {
+                        let expected = if row >= y && row < y + height {
+                            pattern[(row - y) * 3 + column]
+                        } else {
+                            0
+                        };
+                        ids[row * 3 + column] == expected
+                    })
+                }) {
+                    return Some(Stack {
+                        id: first_armor + kind as u16,
+                        count: 1,
+                        damage: 0,
+                    });
+                }
+            }
+        }
+    }
     // Other common shaped recipes whose ingredients and outputs are in the
     // supported item registry. Match only exact shapes, translated and (for
     // symmetric recipes) reflected like the native shaped-recipe matcher.
@@ -142,6 +181,49 @@ pub fn result(grid: [Option<Stack>; 9]) -> Option<Stack> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn armor_recipes_match_native_shapes_and_extra_items() {
+        let patterns = [
+            &["###", "# #"][..],
+            &["# #", "###", "###"][..],
+            &["###", "# #", "# #"][..],
+            &["# #", "# #"][..],
+        ];
+        for row in include_str!("../../../tests/fixtures/table_armor_crafting/native.tsv")
+            .lines()
+            .skip(1)
+        {
+            let fields: Vec<_> = row.split('\t').collect();
+            let material = fields[0].parse().unwrap();
+            let shape: usize = fields[1].parse().unwrap();
+            let y: usize = fields[3].parse().unwrap();
+            let mut grid = [None; 9];
+            for (dy, line) in patterns[shape].iter().enumerate() {
+                for (x, c) in line.bytes().enumerate() {
+                    if c == b'#' {
+                        grid[(y + dy) * 3 + x] = Some(Stack {
+                            id: material,
+                            count: 1,
+                            damage: 0,
+                        });
+                    }
+                }
+            }
+            if fields[4] == "1" {
+                *grid.iter_mut().find(|slot| slot.is_none()).unwrap() = Some(Stack {
+                    id: 1,
+                    count: 1,
+                    damage: 0,
+                });
+            }
+            let actual = result(grid).map_or_else(
+                || "-".to_owned(),
+                |s| format!("{}:{}:{}", s.id, s.count, s.damage),
+            );
+            assert_eq!(actual, fields[5], "{row}");
+        }
+    }
 
     #[test]
     fn arrows_and_fishing_rods_match_native() {

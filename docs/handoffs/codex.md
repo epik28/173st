@@ -2268,3 +2268,21 @@ changes since the prior estimate, not for the number of test-only experiments.
 - Final workspace check (`python3 tools/check.py`) passed after these changes;
   the targeted native comparisons above were run separately. Interactive GUI
   verification of the new behavior remains outstanding.
+
+## Armor recipes and neighboring leaf updates
+
+- The workbench now supports all four pieces of leather, iron, diamond and gold
+  armor. Native recipes were captured twice with placement and extra-item cases;
+  the workbench interaction test crafts and consumes an iron chestplate. Armor
+  equipment and the whole survival loop are not implied by these recipes.
+- Removing a leaf, including natural decay, marks loaded adjacent leaves for a
+  future decay check. The callback matches 2,048 original-client cases; the
+  random scheduler is still bounded and does not match the complete world tick.
+- A native birch-world capture exposes missing ordered callbacks and lighting
+  changes in the existing isolated tree generator. Tree growth remains disabled.
+  A restricted falling-block planner and single-chest UI state adapter have
+  independent tests but are not connected to gameplay, rendering or world save.
+- Overall completion remains approximately 51%, pending broader playable
+  features and verification rather than a count of isolated prototypes.
+- The workspace check and targeted native birch, leaf, falling-motion and
+  armor-recipe captures passed; interactive verification is still outstanding.

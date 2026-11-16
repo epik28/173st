@@ -2162,16 +2162,28 @@ impl App {
         let mut next = current;
         next.id = id;
         next.metadata = metadata;
-        let edit = next_block_scene
+        let mut edit = next_block_scene
             .apply_block_states(&[(position, next)])?
             .ok_or("natural tick did not change its target")?;
+        if current.id == 18 && id != 18 {
+            let marks = beta_viewer::leaf_mark_runtime::mark_leaves(&next_block_scene, position)
+                .ok_or("leaf-mark neighborhood could not be inspected")?;
+            if let Some(marked) = next_block_scene.apply_block_states(&marks)? {
+                edit.additional_changed.push(marked.changed);
+                edit.additional_changed.extend(marked.additional_changed);
+                edit.dirty_chunks.extend(marked.dirty_chunks);
+            }
+        }
         let mut next_scene_chunks = self.scene_chunks.clone();
         let changed: Vec<_> = std::iter::once(edit.changed)
             .chain(edit.additional_changed.iter().copied())
             .collect();
         sync_edited_blocks(&next_block_scene, &mut next_scene_chunks, &changed)?;
         let mut dirty = edit.dirty_chunks;
-        for changed in changed.iter().filter(|_| current.id != id) {
+        for changed in changed
+            .iter()
+            .filter(|&&changed| current.id != id && changed == position)
+        {
             let relight = next_block_scene.relight(
                 *changed,
                 beta_core::block::MAX_RELIGHT_CELLS,
@@ -2871,11 +2883,15 @@ impl App {
             let (id, metadata) = placement.ok_or("missing selected block")?;
             next_block_scene.place_block(hit, id, metadata, &supported)?
         };
-        let leaf_marks = if breaking && hit.id == 17 {
-            log_runtime::mark_leaves(&next_block_scene, (hit.x, hit.y, hit.z))
-                .ok_or("log leaf-mark neighborhood could not be inspected")?
-        } else {
-            Vec::new()
+        let leaf_marks = match (breaking, hit.id) {
+            (true, 17) => log_runtime::mark_leaves(&next_block_scene, (hit.x, hit.y, hit.z))
+                .ok_or("log leaf-mark neighborhood could not be inspected")?,
+            (true, 18) => beta_viewer::leaf_mark_runtime::mark_leaves(
+                &next_block_scene,
+                (hit.x, hit.y, hit.z),
+            )
+            .ok_or("leaf-mark neighborhood could not be inspected")?,
+            _ => Vec::new(),
         };
         let leaf_metadata_changes: std::collections::BTreeSet<_> =
             leaf_marks.iter().map(|(pos, _)| *pos).collect();
