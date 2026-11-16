@@ -31,6 +31,25 @@ pub fn result(slots: [Option<Stack>; 4]) -> Option<Stack> {
         && ids.iter().filter(|&&id| id != 0).count() == 1
     {
         (351, 3, 15)
+    } else if ids.iter().filter(|&&id| id == 351).count() == 2
+        && ids.iter().filter(|&&id| id != 0).count() == 2
+    {
+        let mut dyes = slots.iter().flatten().map(|stack| stack.damage);
+        let a = dyes.next()?;
+        let b = dyes.next()?;
+        let mixed = match (a.min(b), a.max(b)) {
+            (0, 15) => 8,
+            (1, 4) => 5,
+            (1, 11) => 14,
+            (1, 15) => 9,
+            (2, 4) => 6,
+            (2, 15) => 10,
+            (4, 15) => 12,
+            (5, 9) => 13,
+            (8, 15) => 7,
+            _ => return None,
+        };
+        (351, 2, mixed)
     } else if ids.iter().filter(|&&id| id == 35).count() == 1
         && ids.iter().filter(|&&id| id == 351).count() == 1
         && ids.iter().filter(|&&id| id != 0).count() == 2
@@ -185,5 +204,55 @@ mod tests {
             cases += 1;
         }
         assert_eq!(cases, 3072);
+    }
+
+    #[test]
+    fn dye_mixes_match_native_for_all_pairs_and_slot_positions() {
+        let mut cases = 0;
+        for line in include_str!("../../../tests/fixtures/basic_crafting/dye_mix_native.tsv")
+            .lines()
+            .skip(1)
+        {
+            let fields: Vec<_> = line.split('\t').collect();
+            let first_damage = fields[0].parse().unwrap();
+            let second_damage = fields[1].parse().unwrap();
+            let first_slot: usize = fields[2].parse().unwrap();
+            let second_slot: usize = fields[3].parse().unwrap();
+            let mut slots = [None; 4];
+            slots[first_slot] = Some(Stack {
+                id: 351,
+                count: 1,
+                damage: first_damage,
+            });
+            slots[second_slot] = Some(Stack {
+                id: 351,
+                count: 1,
+                damage: second_damage,
+            });
+            assert_eq!(result(slots), parse_stack(fields[4]), "{line}");
+            cases += 1;
+        }
+        assert_eq!(cases, 3072);
+        assert_eq!(
+            result([
+                Some(Stack {
+                    id: 351,
+                    count: 1,
+                    damage: 0
+                }),
+                Some(Stack {
+                    id: 351,
+                    count: 1,
+                    damage: 15
+                }),
+                Some(Stack {
+                    id: 3,
+                    count: 1,
+                    damage: 0
+                }),
+                None,
+            ]),
+            None
+        );
     }
 }

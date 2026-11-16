@@ -1,0 +1,13 @@
+{
+  "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+  "source_sha256": "8b57a4bb5dffb014f829ede01fdc08fae26fe7b2b2006ac85a254a5c9fd7cfce",
+  "helper_sha256": "a9c54b3f0eacd067fad15ff340f2165faecdec0b45a54e9f56af8226dd9c7431",
+  "expected": {
+    "sky_sha256": "23a86a48e9413e0293566a449dccec287cf82e5c05898057b6de2473e6f39e21",
+    "negative_nonzero": "26880",
+    "nonnegative_nonzero": "26880",
+    "minus1_64_5": "15",
+    "zero_64_5": "15"
+  },
+  "scope": "Synthetic all-air two-chunk scene, all skylight forcibly initialized to zero after native chunk initialization; this is an artificial prestate, not a validated saved-world state. The native st queue receives the same initial x=-3..-1, y=0..127, z=4..6 region as Rust relight(-2,64,5). The digest hashes every sky nibble unpacked as a byte in x,y,z order. Block light, height changes, gameplay edits, mesh and GPU are outside scope."
+}

@@ -54,6 +54,16 @@ javac -cp ../.local/minecraft/client-b1.7.3.jar -d /tmp tools/oracle/src/Craftin
 java -cp /tmp:../.local/minecraft/client-b1.7.3.jar CraftingMaterialOracle ../.local/minecraft/client-b1.7.3.jar
 ```
 
+`dye_mix_native.tsv` captures all 16 × 16 dye metadata pairs in all 12 ordered
+distinct positions in the native 2×2 player container. The oracle verifies the
+pinned original JAR and captures recipe output independently of Rust:
+
+```sh
+mkdir -p /tmp/173st-dye-oracle
+javac -cp ../.local/minecraft/client-b1.7.3.jar -d /tmp/173st-dye-oracle tools/oracle/src/DyeMixOracle.java
+java -cp /tmp/173st-dye-oracle:../.local/minecraft/client-b1.7.3.jar DyeMixOracle ../.local/minecraft/client-b1.7.3.jar > tests/fixtures/basic_crafting/dye_mix_native.tsv
+```
+
 `wool_dye_native.tsv` captures all 3,072 combinations of wool and dye metadata
 and distinct positions in the 2×2 grid using the pinned client and
 `tools/oracle/src/WoolDyeOracle.java`. White wool accepts all 16 dyes; colored

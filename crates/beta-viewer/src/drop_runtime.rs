@@ -17,9 +17,23 @@ pub fn spawn(
     tool: Option<u16>,
     rng: &mut JavaRandom,
     visual_rng: &mut JavaRandom,
-    is_renderable: impl FnOnce(u16, u8) -> bool,
+    is_renderable: impl Fn(u16, u8) -> bool,
 ) {
     let (id, metadata) = state;
+    if id == 59 {
+        if !mining::properties(id, tool).is_some_and(|p| p.can_harvest)
+            || !is_renderable(295, 0)
+            || !is_renderable(296, 0)
+        {
+            return;
+        }
+        let _ = beta_core::wheat_drop::harvest_with(metadata, rng, |item, rng| {
+            let stack = ItemStack::new(item, 1, 0).expect("native crop drop is a valid stack");
+            let random = std::array::from_fn(|_| visual_rng.next_double());
+            entities.spawn(spawn_block_drop(stack, block, rng, random));
+        });
+        return;
+    }
     if !matches!(id, 1..=6 | 13 | 17 | 18 | 35 | 50 | 58)
         || !mining::properties(id, tool).is_some_and(|p| p.can_harvest)
     {
@@ -44,6 +58,51 @@ pub fn spawn(
 mod tests {
     use super::*;
     use beta_core::{geometry::Aabb, items::Inventory};
+
+    #[test]
+    fn wheat_drops_and_rng_match_native_harvest() {
+        let mut cases = 0;
+        for row in include_str!("../../../tests/fixtures/wheat_drop/native.tsv")
+            .lines()
+            .filter(|row| !row.starts_with('#'))
+        {
+            let fields: Vec<_> = row.split('\t').collect();
+            let meta: u8 = fields[0].parse().unwrap();
+            let seed: i64 = fields[1].parse().unwrap();
+            let expected: Vec<u16> = if fields[2] == "-" {
+                Vec::new()
+            } else {
+                fields[2]
+                    .split(',')
+                    .map(|item| item.split(':').next().unwrap().parse().unwrap())
+                    .collect()
+            };
+            let mut entities = ItemEntities::default();
+            let mut rng = JavaRandom::new(seed);
+            let mut visual_rng = JavaRandom::new(1);
+            spawn(
+                &mut entities,
+                [8, 10, 8],
+                (59, meta),
+                None,
+                &mut rng,
+                &mut visual_rng,
+                |id, data| matches!(id, 295 | 296) && data == 0,
+            );
+            assert_eq!(
+                entities
+                    .items()
+                    .iter()
+                    .map(|item| item.stack.id())
+                    .collect::<Vec<_>>(),
+                expected,
+                "{row}"
+            );
+            assert_eq!(rng.next_int(), fields[3].parse::<i32>().unwrap(), "{row}");
+            cases += 1;
+        }
+        assert_eq!(cases, 2048);
+    }
 
     #[test]
     fn crafted_planks_and_table_can_be_recovered_after_breaking() {

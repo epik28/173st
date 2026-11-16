@@ -7,6 +7,7 @@ mod armor_runtime;
 mod backend;
 mod block_wear_runtime;
 mod crafting_table_screen;
+mod crop_runtime;
 mod debug_inventory;
 mod door_runtime;
 mod drop_runtime;
@@ -1774,6 +1775,9 @@ fn saplings_losing_support(
 }
 
 fn interaction_shape(mappings: &[BlockMapping], id: u8, metadata: u8) -> RayShape {
+    if id == 59 && metadata <= 15 {
+        return RayShape::Wheat;
+    }
     if id == 6 && metadata <= 15 {
         return RayShape::Sapling;
     }
@@ -1980,7 +1984,7 @@ fn depth(device: &wgpu::Device, size: PhysicalSize<u32>) -> wgpu::TextureView {
         .create_view(&Default::default())
 }
 impl App {
-    /// Execute a bounded, explicitly limited grass-only random pass. Native
+    /// Execute a bounded random pass for grass and supported wheat. Native
     /// active-chunk order and the serialized world RNG are unavailable in a
     /// copied viewer scene; see `grass_runtime` for why this is not advertised
     /// as a complete World tick.
@@ -2016,21 +2020,36 @@ impl App {
                 if !(3..=124).contains(&position.1)
                     || !(min_x..=max_x).contains(&position.0)
                     || !(min_z..=max_z).contains(&position.2)
-                    || world.block(position.0, position.1, position.2)? != 2
                 {
                     continue;
                 }
-                if let Some(change) =
-                    beta_core::grass_tick::tick(&world, position, &mut self.grass_rng)?
-                {
-                    first = Some(change);
-                    break;
+                match world.block(position.0, position.1, position.2)? {
+                    2 => {
+                        if let Some(change) =
+                            beta_core::grass_tick::tick(&world, position, &mut self.grass_rng)?
+                        {
+                            first = Some((change.position, change.block, 0));
+                            break;
+                        }
+                    }
+                    59 => {
+                        if let Some(age) = crop_runtime::growth_age(
+                            &self.block_scene,
+                            position,
+                            self.sky_subtraction,
+                            &mut self.grass_rng,
+                        ) {
+                            first = Some((position, 59, age));
+                            break;
+                        }
+                    }
+                    _ => {}
                 }
             }
             first
         };
-        if let Some(change) = edit {
-            self.publish_natural_block(change.position, change.block)?;
+        if let Some((position, block, metadata)) = edit {
+            self.publish_natural_block(position, block, metadata)?;
         }
         Ok(())
     }
@@ -2039,18 +2058,19 @@ impl App {
         &mut self,
         position: (i32, i32, i32),
         id: u8,
+        metadata: u8,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let current = self
             .block_scene
             .block(position.0, position.1, position.2)?
             .ok_or("natural tick targeted an unloaded cell")?;
-        if current.id == id {
+        if current.id == id && current.metadata == metadata {
             return Ok(());
         }
         let mut next_block_scene = self.block_scene.clone();
         let mut next = current;
         next.id = id;
-        next.metadata = 0;
+        next.metadata = metadata;
         let edit = next_block_scene
             .apply_block_states(&[(position, next)])?
             .ok_or("natural tick did not change its target")?;
@@ -2060,7 +2080,7 @@ impl App {
             .collect();
         sync_edited_blocks(&next_block_scene, &mut next_scene_chunks, &changed)?;
         let mut dirty = edit.dirty_chunks;
-        for changed in &changed {
+        for changed in changed.iter().filter(|_| current.id != id) {
             let relight = next_block_scene.relight(
                 *changed,
                 beta_core::block::MAX_RELIGHT_CELLS,
@@ -4709,7 +4729,7 @@ fn dropped_sprite_tile(id: u16, damage: u16) -> Option<u8> {
     // Sapling and leaf drops use the native terrain icon as a visible fallback.
     // Leaf block faces are alpha-rendered (not eligible for the opaque cube path),
     // and this viewer has no native dropped-entity geometry capture for leaves.
-    if !matches!(id, 6 | 18 | 50 | 318) {
+    if !matches!(id, 6 | 18 | 50 | 295 | 296 | 318) {
         return None;
     }
     let rect = inventory_screen::item_icon_uv(id, damage).ok()?;
@@ -5788,6 +5808,16 @@ mod tests {
             drops.items()[0].stack,
             beta_core::items::ItemStack::new(6, 1, 3).unwrap()
         );
+    }
+
+    #[test]
+    fn wheat_selection_and_drops_use_viewer_paths() {
+        assert_eq!(interaction_shape(&[], 59, 7), RayShape::Wheat);
+        assert_eq!(interaction_shape(&[], 59, 16), RayShape::Unsupported);
+        for id in [295, 296] {
+            assert!(super::drop_item_is_renderable(&[], id, 0));
+            assert!(!super::dropped_sprite_uses_terrain(id));
+        }
     }
 
     #[test]

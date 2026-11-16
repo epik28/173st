@@ -38,6 +38,7 @@ pub enum RayShape {
     Cactus,
     TallGrass,
     Sapling,
+    Wheat,
     Torch,
     Liquid,
     Unsupported,
@@ -219,6 +220,7 @@ pub enum BlockHitKind {
     Cactus,
     TallGrass,
     Sapling,
+    Wheat,
     Torch,
     Liquid,
 }
@@ -929,6 +931,10 @@ impl BlockScene {
                                 [f64::from(x), f64::from(y), f64::from(z)],
                                 [f64::from(x) + 1.0, f64::from(y) + 0.5, f64::from(z) + 1.0],
                             ),
+                            RayShape::Wheat => Aabb::new(
+                                [f64::from(x), f64::from(y), f64::from(z)],
+                                [f64::from(x) + 1.0, f64::from(y) + 0.25, f64::from(z) + 1.0],
+                            ),
                             RayShape::TallGrass | RayShape::Sapling => {
                                 let min = f64::from(0.5_f32 - 0.4_f32);
                                 let max = f64::from(0.5_f32 + 0.4_f32);
@@ -974,6 +980,7 @@ impl BlockScene {
                                     RayShape::Cactus => BlockHitKind::Cactus,
                                     RayShape::TallGrass => BlockHitKind::TallGrass,
                                     RayShape::Sapling => BlockHitKind::Sapling,
+                                    RayShape::Wheat => BlockHitKind::Wheat,
                                     RayShape::Torch => BlockHitKind::Torch,
                                     RayShape::Liquid => BlockHitKind::Liquid,
                                     RayShape::Unsupported => unreachable!("returned above"),
@@ -1013,6 +1020,7 @@ impl BlockScene {
                 | BlockHitKind::Cactus
                 | BlockHitKind::TallGrass
                 | BlockHitKind::Sapling
+                | BlockHitKind::Wheat
                 | BlockHitKind::Torch
         ) {
             return Err(BlockError::HitNotEditable);
@@ -1030,6 +1038,7 @@ impl BlockScene {
             || hit.kind == BlockHitKind::Cactus && current.id == 81
             || hit.kind == BlockHitKind::TallGrass && current.id == 31 && current.metadata <= 2
             || hit.kind == BlockHitKind::Sapling && current.id == 6
+            || hit.kind == BlockHitKind::Wheat && current.id == 59 && current.metadata <= 15
             || hit.kind == BlockHitKind::Torch && current.id == 50 && current.metadata <= 15)
         {
             return Err(BlockError::HitNotEditable);
@@ -2378,6 +2387,150 @@ mod tests {
             position: Vec3::new(8.5, 10.8, 8.5),
             kind: BlockHitKind::Sapling,
             id: 6,
+            metadata: 2,
+        };
+        let mut stale = hit;
+        stale.metadata = 1;
+        assert!(matches!(
+            world.break_block(stale, &|_, _| false),
+            Err(BlockError::StaleHit)
+        ));
+        world.break_block(hit, &|_, _| false).unwrap();
+        assert_eq!(world.block(8, 10, 8).unwrap().unwrap().id, 0);
+    }
+
+    #[test]
+    fn wheat_raycast_matches_native_axis_probes() {
+        let mut rows = include_str!("../../../tests/fixtures/wheat_ray/native.tsv").lines();
+        assert!(
+            rows.next()
+                .unwrap()
+                .starts_with("#WHEAT_RAY_SHAPE_NATIVE\t1\t")
+        );
+        rows.next().unwrap();
+        for row in rows {
+            let fields: Vec<_> = row.split('\t').collect();
+            assert_eq!(fields.len(), 15, "{row}");
+            let metadata = fields[0].parse::<u8>().unwrap();
+            let numbers: Vec<f64> = fields[1..7]
+                .iter()
+                .map(|word| f64::from(f32::from_bits(u32::from_str_radix(word, 16).unwrap())))
+                .collect();
+            let [min_x, min_y, min_z, max_x, max_y, max_z] = numbers[..] else {
+                unreachable!()
+            };
+            let (cx, cy, cz) = (
+                (min_x + max_x) * 0.5,
+                (min_y + max_y) * 0.5,
+                (min_z + max_z) * 0.5,
+            );
+            let rays = [
+                (
+                    Vec3::new(min_x - 1.0, cy, cz),
+                    Vec3::new(max_x + 1.0, cy, cz),
+                ),
+                (
+                    Vec3::new(max_x + 1.0, cy, cz),
+                    Vec3::new(min_x - 1.0, cy, cz),
+                ),
+                (
+                    Vec3::new(cx, min_y - 1.0, cz),
+                    Vec3::new(cx, max_y + 1.0, cz),
+                ),
+                (
+                    Vec3::new(cx, max_y + 1.0, cz),
+                    Vec3::new(cx, min_y - 1.0, cz),
+                ),
+                (
+                    Vec3::new(cx, cy, min_z - 1.0),
+                    Vec3::new(cx, cy, max_z + 1.0),
+                ),
+                (
+                    Vec3::new(cx, cy, max_z + 1.0),
+                    Vec3::new(cx, cy, min_z - 1.0),
+                ),
+            ];
+            let mut data = ChunkData::new();
+            data.set(
+                8,
+                10,
+                8,
+                BlockData {
+                    id: 59,
+                    metadata,
+                    ..BlockData::default()
+                },
+            )
+            .unwrap();
+            let world = scene(
+                BlockSceneBounds::new(0, 0, 1, 1).unwrap(),
+                vec![BlockSceneChunk { x: 0, z: 0, data }],
+            );
+            for (ray, native) in rays.into_iter().zip(&fields[9..15]) {
+                let result = world
+                    .raycast_segment_with_shapes(
+                        Vec3::new(ray.0.x + 8.0, ray.0.y + 10.0, ray.0.z + 8.0),
+                        Vec3::new(ray.1.x + 8.0, ray.1.y + 10.0, ray.1.z + 8.0),
+                        false,
+                        &|id, _| {
+                            if id == 59 {
+                                RayShape::Wheat
+                            } else {
+                                RayShape::Unsupported
+                            }
+                        },
+                    )
+                    .unwrap();
+                if *native == "miss" {
+                    assert_eq!(result, RayResult::Miss, "metadata={metadata}; ray={native}");
+                    continue;
+                }
+                let parts: Vec<_> = native.split(',').collect();
+                let RayResult::Hit(hit) = result else {
+                    panic!("metadata={metadata}; native hit={native}; Rust={result:?}")
+                };
+                assert_eq!(hit.kind, BlockHitKind::Wheat, "metadata={metadata}");
+                assert_eq!(hit.face, parts[0].parse::<u8>().unwrap(), "{native}");
+                let expected = [
+                    f64::from_bits(u64::from_str_radix(parts[1], 16).unwrap()) + 8.0,
+                    f64::from_bits(u64::from_str_radix(parts[2], 16).unwrap()) + 10.0,
+                    f64::from_bits(u64::from_str_radix(parts[3], 16).unwrap()) + 8.0,
+                ];
+                assert_eq!(
+                    [hit.position.x, hit.position.y, hit.position.z],
+                    expected,
+                    "metadata={metadata}; native={native}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn breaking_wheat_requires_matching_current_state() {
+        let mut data = ChunkData::new();
+        data.set(
+            8,
+            10,
+            8,
+            BlockData {
+                id: 59,
+                metadata: 2,
+                ..BlockData::default()
+            },
+        )
+        .unwrap();
+        let mut world = scene(
+            BlockSceneBounds::new(0, 0, 1, 1).unwrap(),
+            vec![BlockSceneChunk { x: 0, z: 0, data }],
+        );
+        let hit = BlockHit {
+            x: 8,
+            y: 10,
+            z: 8,
+            face: 1,
+            position: Vec3::new(8.5, 10.8, 8.5),
+            kind: BlockHitKind::Wheat,
+            id: 59,
             metadata: 2,
         };
         let mut stale = hit;
