@@ -1,0 +1,26 @@
+#SAFE_CUBE_PLACE_NATIVE	1	af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+#case	item_id	item_damage	side	action	target_after	adjacent_after	count_before	count_after	damage_before	damage_after
+block_22_side_0	22	0	0	true	1:0	22:0	4	3	0	0
+block_22_side_1	22	0	1	true	1:0	22:0	4	3	0	0
+block_22_side_2	22	0	2	true	1:0	22:0	4	3	0	0
+block_22_side_3	22	0	3	true	1:0	22:0	4	3	0	0
+block_22_side_4	22	0	4	true	1:0	22:0	4	3	0	0
+block_22_side_5	22	0	5	true	1:0	22:0	4	3	0	0
+block_25_side_0	25	0	0	true	1:0	25:0	4	3	0	0
+block_25_side_1	25	0	1	true	1:0	25:0	4	3	0	0
+block_25_side_2	25	0	2	true	1:0	25:0	4	3	0	0
+block_25_side_3	25	0	3	true	1:0	25:0	4	3	0	0
+block_25_side_4	25	0	4	true	1:0	25:0	4	3	0	0
+block_25_side_5	25	0	5	true	1:0	25:0	4	3	0	0
+block_43_side_0	43	0	0	true	1:0	43:0	4	3	0	0
+block_43_side_1	43	0	1	true	1:0	43:0	4	3	0	0
+block_43_side_2	43	0	2	true	1:0	43:0	4	3	0	0
+block_43_side_3	43	0	3	true	1:0	43:0	4	3	0	0
+block_43_side_4	43	0	4	true	1:0	43:0	4	3	0	0
+block_43_side_5	43	0	5	true	1:0	43:0	4	3	0	0
+block_47_side_0	47	0	0	true	1:0	47:0	4	3	0	0
+block_47_side_1	47	0	1	true	1:0	47:0	4	3	0	0
+block_47_side_2	47	0	2	true	1:0	47:0	4	3	0	0
+block_47_side_3	47	0	3	true	1:0	47:0	4	3	0	0
+block_47_side_4	47	0	4	true	1:0	47:0	4	3	0	0
+block_47_side_5	47	0	5	true	1:0	47:0	4	3	0	0

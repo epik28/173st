@@ -5,7 +5,23 @@ pub fn selected_block(inventory: &Inventory) -> Option<(u8, u8)> {
     let stack = inventory.selected_stack()?;
     match (stack.id(), stack.damage()) {
         (
-            id @ (1 | 3..=5 | 14 | 15 | 24 | 41 | 42 | 45 | 48 | 49 | 56..=58 | 80 | 82 | 87 | 89),
+            id @ (1
+            | 3..=5
+            | 14
+            | 15
+            | 22
+            | 24
+            | 41
+            | 42
+            | 45
+            | 47
+            | 48
+            | 49
+            | 56..=58
+            | 80
+            | 82
+            | 87
+            | 89),
             0,
         ) => Some((id as u8, 0)),
         (17, data @ 0..=3) | (35, data @ 0..=15) => Some((stack.id() as u8, data as u8)),
@@ -34,6 +50,32 @@ pub fn consume_selected(inventory: &mut Inventory) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lapis_and_bookshelf_place_like_original() {
+        let mut count = 0;
+        for row in include_str!("../../../tests/fixtures/safe_cube_placement/native.tsv")
+            .lines()
+            .filter(|row| row.starts_with("block_22_") || row.starts_with("block_47_"))
+        {
+            let f: Vec<_> = row.split('\t').collect();
+            let id: u16 = f[1].parse().unwrap();
+            let mut inventory = Inventory::new();
+            inventory
+                .set_slot(0, Some(ItemStack::new(id, 4, 0).unwrap()))
+                .unwrap();
+            assert_eq!(selected_block(&inventory), Some((id as u8, 0)));
+            assert_eq!(f[4], "true");
+            assert_eq!(f[6], format!("{id}:0"));
+            consume_selected(&mut inventory);
+            assert_eq!(
+                inventory.selected_stack().unwrap().count().to_string(),
+                f[8]
+            );
+            count += 1;
+        }
+        assert_eq!(count, 12);
+    }
     #[test]
     fn supported_additional_cubes_place_and_consume_like_native() {
         let mut cases = 0;

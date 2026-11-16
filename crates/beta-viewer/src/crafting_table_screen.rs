@@ -545,6 +545,45 @@ mod tests {
     }
 
     #[test]
+    fn lapis_dye_forms_a_block_through_workbench() {
+        let mut screen = CraftingTableScreen::new();
+        screen.open();
+        let mut inventory = Inventory::new();
+        inventory
+            .set_slot(0, Some(ItemStack::new(351, 9, 4).unwrap()))
+            .unwrap();
+        assert!(screen.click_main(&mut inventory, 0, false));
+        for slot in 0..9 {
+            assert!(screen.click_slot(CraftingTableHit::Grid(slot), true));
+        }
+        assert_eq!(screen.result_stack(), Some(stack(22, 1)));
+        assert!(screen.click_slot(CraftingTableHit::Result, false));
+        assert_eq!(screen.cursor_stack(), Some(stack(22, 1)));
+        assert!(screen.grid_stacks().iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn books_and_planks_form_a_bookshelf_through_workbench() {
+        let mut screen = CraftingTableScreen::new();
+        screen.open();
+        let mut inventory = Inventory::new();
+        inventory.set_slot(0, Some(stack(5, 6))).unwrap();
+        inventory.set_slot(1, Some(stack(340, 3))).unwrap();
+        assert!(screen.click_main(&mut inventory, 0, false));
+        for slot in [0, 1, 2, 6, 7, 8] {
+            assert!(screen.click_slot(CraftingTableHit::Grid(slot), true));
+        }
+        assert!(screen.click_main(&mut inventory, 1, false));
+        for slot in [3, 4, 5] {
+            assert!(screen.click_slot(CraftingTableHit::Grid(slot), true));
+        }
+        assert_eq!(screen.result_stack(), Some(stack(47, 1)));
+        assert!(screen.click_slot(CraftingTableHit::Result, false));
+        assert_eq!(screen.cursor_stack(), Some(stack(47, 1)));
+        assert!(screen.grid_stacks().iter().all(Option::is_none));
+    }
+
+    #[test]
     fn chest_and_furnace_results_render_as_native_cube_icons() {
         use crate::inventory_screen::stack_vertices;
         for (material, output) in [(5, 54), (4, 61)] {

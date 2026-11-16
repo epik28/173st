@@ -34,7 +34,11 @@ pub fn spawn(
         });
         return;
     }
-    if !matches!(id, 1..=6 | 12..=18 | 24 | 31 | 35 | 41 | 42 | 45 | 48..=50 | 56..=58 | 60 | 80 | 82 | 87 | 89)
+    // Native bookshelf drop count is zero, so no item or chance RNG is used.
+    if id == 47 {
+        return;
+    }
+    if !matches!(id, 1..=6 | 12..=18 | 22 | 24 | 31 | 35 | 41 | 42 | 45 | 48..=50 | 56..=58 | 60 | 80 | 82 | 87 | 89)
         || !mining::properties(id, tool).is_some_and(|p| p.can_harvest)
     {
         return;
@@ -72,6 +76,65 @@ pub fn spawn(
 mod tests {
     use super::*;
     use beta_core::{geometry::Aabb, items::Inventory};
+
+    #[test]
+    fn lapis_and_bookshelf_drops_match_native_rng() {
+        let mut checked = 0;
+        for row in include_str!("../../../tests/fixtures/safe_cube_harvest/native.tsv")
+            .lines()
+            .filter(|row| row.starts_with("drop\t22\t") || row.starts_with("drop\t47\t"))
+        {
+            let f: Vec<_> = row.split('\t').collect();
+            let id: u8 = f[1].parse().unwrap();
+            let mut rng = JavaRandom::new(f[4].parse().unwrap());
+            let mut visual = JavaRandom::new(42);
+            let mut entities = ItemEntities::default();
+            spawn(
+                &mut entities,
+                [8, 64, 8],
+                (id, 0),
+                Some(257),
+                &mut rng,
+                &mut visual,
+                |_, _| true,
+            );
+            let drops = entities
+                .items()
+                .iter()
+                .map(|item| {
+                    format!(
+                        "{}:{}:{}",
+                        item.stack.id(),
+                        item.stack.count(),
+                        item.stack.damage()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            assert_eq!(if drops.is_empty() { "-" } else { &drops }, f[12], "{row}");
+            assert_eq!(rng.next_long(), f[13].parse::<i64>().unwrap(), "{row}");
+            checked += 1;
+        }
+        assert_eq!(checked, 512);
+        let mut tool_cases = 0;
+        for row in include_str!("../../../tests/fixtures/safe_cube_harvest/native.tsv")
+            .lines()
+            .filter(|row| row.starts_with("tool\t22\t") || row.starts_with("tool\t47\t"))
+        {
+            let f: Vec<_> = row.split('\t').collect();
+            let item: u16 = f[3].parse().unwrap();
+            let props =
+                mining::properties(f[1].parse().unwrap(), (item != 0).then_some(item)).unwrap();
+            assert_eq!(props.can_harvest, f[7] == "1", "{row}");
+            assert_eq!(
+                props.speed.to_bits(),
+                u32::from_str_radix(f[6], 16).unwrap(),
+                "{row}"
+            );
+            tool_cases += 1;
+        }
+        assert_eq!(tool_cases, 32);
+    }
 
     #[test]
     fn additional_block_harvests_match_native_items_and_world_rng() {

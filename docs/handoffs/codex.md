@@ -2370,6 +2370,12 @@ changes since the prior estimate, not for the number of test-only experiments.
 - Experimental sources and captures were kept under
   `artifacts/light-material-queue-experiment/`; these are local artifacts, not
   a completed gameplay feature or a reason to increase the completion estimate.
+- Follow-up: the experimental block-light enqueue now incorporates the target
+  block's emission, as in native. The prior glowstone operation-count mismatch
+  disappears (1,877 each); its captured 11,097 ordered queue events also match.
+  All eight experimental material phases match state and operation counts.
+  This still begins after the native setter and does not prove the production
+  edit-to-queue path or fix the reported black shadow.
 
 ## Mining the newly supported blocks
 
@@ -2384,3 +2390,17 @@ changes since the prior estimate, not for the number of test-only experiments.
   playthrough, complete world persistence or user-shadow fix is claimed.
 - `python3 tools/check.py`, the original-client capture repeat, and the
   fixture-driven harvest and tool tests passed.
+
+## Lapis block and bookshelf
+
+- Added native-observed recipes, inventory rendering and placement for the
+  lapis block and bookshelf. Lapis blocks unpack to nine lapis dye; bookshelf
+  uses planks and books. Placement, item textures, limits and recipe layouts
+  were captured from the original. Viewer workbench tests exercise crafting.
+- Harvesting lapis blocks follows the existing native tool gates and drops the
+  block; bookshelves correctly yield no item in this Beta version. A 512-seed
+  test compares resulting drops and world RNG, plus 32 native tool cases.
+  Interactive testing is outstanding. The rounded completion estimate remains
+  approximately 53%.
+- `python3 tools/check.py` passed; targeted Java captures for placement,
+  harvesting and both recipe directions were independently repeated and matched.

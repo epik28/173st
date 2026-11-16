@@ -16,6 +16,16 @@ pub fn result(grid: [Option<Stack>; 9]) -> Option<Stack> {
         return None;
     }
     let ids = grid.map(|s| s.map_or(0, |stack| stack.id));
+    if grid
+        .iter()
+        .all(|cell| cell.is_some_and(|stack| stack.id == 351 && stack.damage == 4))
+    {
+        return Some(Stack {
+            id: 22,
+            count: 1,
+            damage: 0,
+        });
+    }
     for (ingredient, block) in [(265, 42), (266, 41), (264, 57)] {
         if ids.iter().all(|&id| id == ingredient) {
             return Some(Stack {
@@ -130,6 +140,7 @@ pub fn result(grid: [Option<Stack>; 9]) -> Option<Stack> {
         (&[5, 0, 5, 0, 5, 0][..], 3, 2, 281, 4), // bowl
         (&[5, 5, 5, 5, 0, 5, 5, 5, 5][..], 3, 3, 54, 1), // chest
         (&[4, 4, 4, 4, 0, 4, 4, 4, 4][..], 3, 3, 61, 1), // furnace
+        (&[5, 5, 5, 340, 340, 340, 5, 5, 5][..], 3, 3, 47, 1), // bookshelf
     ] {
         for y in 0..=3 - height {
             for x in 0..=3 - width {
@@ -190,6 +201,47 @@ pub fn result(grid: [Option<Stack>; 9]) -> Option<Stack> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lapis_and_bookshelf_recipes_match_native() {
+        let mut cases = 0;
+        for row in include_str!("../../../tests/fixtures/lapis_bookshelf_crafting/native.tsv")
+            .lines()
+            .chain(
+                include_str!("../../../tests/fixtures/lapis_bookshelf_crafting/unpack-native.tsv")
+                    .lines(),
+            )
+            .filter(|row| !row.starts_with('#'))
+        {
+            let f: Vec<_> = row.split('\t').collect();
+            let inputs: Vec<Option<Stack>> = f[2]
+                .split(',')
+                .map(|cell| {
+                    if cell == "-" {
+                        return None;
+                    }
+                    let p: Vec<u16> = cell.split(':').map(|v| v.parse().unwrap()).collect();
+                    Some(Stack {
+                        id: p[0],
+                        count: p[1] as u8,
+                        damage: p[2],
+                    })
+                })
+                .collect();
+            let actual = if f[1] == "2x2" {
+                crate::basic_crafting::result(inputs.try_into().unwrap())
+            } else {
+                result(inputs.try_into().unwrap())
+            };
+            let text = actual.map_or_else(
+                || "-".to_owned(),
+                |s| format!("{}:{}:{}", s.id, s.count, s.damage),
+            );
+            assert_eq!(text, f[3], "{row}");
+            cases += 1;
+        }
+        assert_eq!(cases, 31);
+    }
 
     #[test]
     fn block_pack_recipes_match_original_inventory_and_table() {

@@ -1,0 +1,19 @@
+#LAPIS_UNPACK_NATIVE	1	af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+#class_sha256	aa	8de8d32824f6ebc4cec9b0aca886cc0c3569cefeb77e22e8f94ef39d27b86cb3
+#class_sha256	hk	b5ca5cf35bd1e32b549cfdcebbb6731f69bc3c0361b79443be0271ff3c3444af
+#class_sha256	mq	2853358316aa569eb0e297be5a38f2abe55193bf392ca962c83b540337afc64b
+#class_sha256	iz	3e8a07bf8c43729c8367bab454af876e698505620f230e012432c04e3828d6d6
+#case	grid	slots_id:count:damage	result_id:count:damage
+unpack_inventory_slot0	2x2	22:1:0,-,-,-	351:9:4
+unpack_inventory_slot1	2x2	-,22:1:0,-,-	351:9:4
+unpack_inventory_slot2	2x2	-,-,22:1:0,-	351:9:4
+unpack_inventory_slot3	2x2	-,-,-,22:1:0	351:9:4
+unpack_table_slot0	3x3	22:1:0,-,-,-,-,-,-,-,-	351:9:4
+unpack_table_slot1	3x3	-,22:1:0,-,-,-,-,-,-,-	351:9:4
+unpack_table_slot2	3x3	-,-,22:1:0,-,-,-,-,-,-	351:9:4
+unpack_table_slot3	3x3	-,-,-,22:1:0,-,-,-,-,-	351:9:4
+unpack_table_slot4	3x3	-,-,-,-,22:1:0,-,-,-,-	351:9:4
+unpack_table_slot5	3x3	-,-,-,-,-,22:1:0,-,-,-	351:9:4
+unpack_table_slot6	3x3	-,-,-,-,-,-,22:1:0,-,-	351:9:4
+unpack_table_slot7	3x3	-,-,-,-,-,-,-,22:1:0,-	351:9:4
+unpack_table_slot8	3x3	-,-,-,-,-,-,-,-,22:1:0	351:9:4

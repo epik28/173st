@@ -23,7 +23,10 @@ pub fn result(slots: [Option<Stack>; 4]) -> Option<Stack> {
         return None;
     }
     let ids = slots.map(|stack| stack.map(|s| s.id).unwrap_or(0));
-    let (id, count, damage) = if ids.iter().filter(|&&id| id != 0).count() == 1
+    let (id, count, damage) = if ids.iter().filter(|&&id| id != 0).count() == 1 && ids.contains(&22)
+    {
+        (351, 9, 4)
+    } else if ids.iter().filter(|&&id| id != 0).count() == 1
         && ids.iter().any(|&id| matches!(id, 41 | 42 | 57))
     {
         let block = *ids.iter().find(|&&id| id != 0)?;
