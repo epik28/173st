@@ -55,6 +55,7 @@ pub mod sapling_tick;
 pub mod table_crafting;
 pub mod torch_shape;
 pub mod water;
+pub mod weather;
 pub mod wheat_drop;
 pub mod world;
 
