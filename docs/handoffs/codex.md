@@ -2432,6 +2432,8 @@ changes since the prior estimate, not for the number of test-only experiments.
   yet establish the original world's shared RNG state and call order, nor does
   it provide all native biome/height/rain-at-position queries. Rain visuals,
   crop hydration by rain, and lightning gameplay therefore remain unsupported.
-- Targeted beta-core checks and repeated oracle output comparison are pending.
-  The overall estimate stays at approximately 53% until the model is integrated
-  into a complete, native-parity gameplay path.
+- `python3 tools/check.py` passed: 300 Python tests (18 opt-in skips), workspace
+  formatting, check, Clippy, all-target Rust tests and doc tests. The Java
+  oracles reproduced both checked-in fixtures byte-for-byte. The overall
+  estimate stays at approximately 53% until the model is integrated into a
+  complete, native-parity gameplay path.
