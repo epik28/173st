@@ -2,8 +2,8 @@
 
 ## LIGHT-UPDATE-002-C01 — comparison of native sampled drawing light (эта сессия)
 
-- Задача: `LIGHT-UPDATE-002-C01`; коммит: `4e8f2ac` (ветка `codex/verification`,
-  родитель `7da8d78`).
+- Задача: `LIGHT-UPDATE-002-C01`; коммит с изменениями: `1de62a3` (ветка
+  `codex/verification`, родитель `7da8d78`).
 - Задача получена из очереди как `resume`: `python3 tools/tasks.py next codex` →
   `LIGHT-UPDATE-002-C01`. Сессия `agent_session.py status` уже была активна с
   ролью `codex` в worktree `/home/andrew/173st/codex`, ветка
