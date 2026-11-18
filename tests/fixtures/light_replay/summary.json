@@ -1,0 +1,12 @@
+{
+  "capture_sha256": "8c2422d8dd16eb05967800b337df4eb56e70b56199e7c5e5828b08d97d2e0da5",
+  "edits_sha256": "599a5ce0dec239acf0dd28ba007bf63e837f3bb2ca95f76f071cd2cee59f4696",
+  "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+  "scope": "Native replay of the 23 recorded 2026-11-11 interactive edits on a disposable copied world.",
+  "source_sha256": {
+    "LightMaterialEditV2Oracle.java": "b471979a3de2343716fac08926e050e9ba3503af96cc50afa1580f36938d8b58",
+    "LightSavedWorldReplayOracle.java": "7315fbb4eb4d2780715423a4ca0b13b8974201f993ca508bf336d52458e5f763",
+    "LightUpdateOracle.java": "a9c54b3f0eacd067fad15ff340f2165faecdec0b45a54e9f56af8226dd9c7431"
+  },
+  "trace_sha256": "7f5d9f03d5b251299eb6544f995d5afc937b08aa1e38bdfa6e2c619780025354"
+}
