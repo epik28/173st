@@ -1,0 +1,11 @@
+{
+  "scope": "Native writer that applies the pinned replay edits to disposable region copies",
+  "writer_sha256": "c82ca199611da376af30f0c84c9df492ac8991936db0728a9ca46f67b5edf725",
+  "source_copy": "viewer/world-select-1794414677062889324",
+  "regions": [
+    "r.-1.-1.mcr",
+    "r.-1.0.mcr",
+    "r.0.-1.mcr",
+    "r.0.0.mcr"
+  ]
+}

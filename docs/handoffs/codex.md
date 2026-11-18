@@ -1,5 +1,55 @@
 # Отчёт Codex
 
+## LIGHT-UPDATE-002-C01 — нативная post-edit копия мира и доступность GUI (эта сессия)
+
+- Задача всё ещё выдаётся очередью как `resume`: `LIGHT-UPDATE-002-C01`.
+  Ветка `codex/verification`, worktree `/home/andrew/173st/codex`, сессия
+  `codex` активна. Модель Hy4 flash Free (opencode). По явному разрешению
+  пользователя для read-only разведки GUI был запущен отдельный агент; он не
+  изменил ни одного версионного файла и не делал коммитов.
+- Устранён конкретный блокер для парного кадра: раньше не было способа получить
+  **состояние мира после 23 правок на диске**. Новый
+  `tools/oracle/src/LightReplaySaveWriter.java` грузит disposable-копию четырёх
+  регионов через нативные `qj/ij/nu`, применяет список правок настоящими
+  `fd.a`/`st.a`/`fd.j` и записывает изменённые массивы Blocks/Data/SkyLight/
+  BlockLight/HeightMap обратно через нативный `qj`/NBT. Исходный мир и Prism
+  не открываются; всё остаётся в игнорируемом `artifacts/`.
+- `tools/oracle/light_replay_save_check.py` проверяет SHA writer’а из
+  `tests/fixtures/light_replay/save_writer.json`, делает два независимых прогона
+  и после перечитывания каждого записанного чанка сверяет все пять массивов.
+  Нативный `qj` проставляет в заголовок метки времени, поэтому два прогона
+  отличаются максимум четырьмя байтами таймстемпа на регион; хеш полезной
+  нагрузки с обнулением байтов 4096..8191 совпадает. Итог: **PASS**, два
+  одинаковых по содержимому набора регионов в
+  `artifacts/light-replay/post-edit-world/`.
+- Новый `crates/beta-viewer/examples/light_replay_world_probe.rs` грузит эту
+  нативную post-edit копию через production-загрузчик selected world:
+  `cargo run --locked --offline -p beta-viewer --example light_replay_world_probe
+  -- artifacts/light-replay/post-edit-world ../.local/minecraft/terrain.png` →
+  **PASS**: 25 чанков, 97 mapping, spawn `[-9,64,-5]`; клетки `(−9,66,−3)`,
+  `(−4,67,4)`, `(0,69,0)` — камень id=1, `(0,68,0)` и `(0,70,0)` — бревно id=17.
+  Это подтверждает, что мир, записанный оригинальным клиентом, читается Rust и
+  содержит ожидаемое состояние после правок.
+- GUI-разведка подтверждена лично: свежий Xvfb работает (старые ошибки
+ listener/ownership не воспроизводятся), `python3 tools/viewer_smoke.py
+  --binary target/debug/beta-viewer --enter-world` под
+  `env -u WAYLAND_DISPLAY xvfb-run -a -s '-screen 0 854x480x24'` → PASS; вьюер
+  открыл именно тот же world pin (`.preview-source-hashes.tsv` побайтно совпал),
+  кадр `artifacts/light-replay/pre-edit-smoke/world-preview.png` 854×480,
+  mean=0.322, SHA-256 `c309c32bedf0c89fe4e31d616b5a77cb006a033f43f001db7b154b360f25f9ef`
+  — не чёрный. Это пре-edit сцена, а не парное сравнение.
+- Оставшийся блокер парного кадра — не GUI и не отсутствие post-edit мира:
+  нет автоматической подачи правок в интерактивный вьюер, камера пользовательского
+  кадра не зафиксирована, а нативный menu-harness вообще не грузит сохранения.
+  Для полного парного кадра нужен отдельный replay-драйвер GUI с известной
+  камерой; в этой сессии он не реализован.
+- `python3 -m unittest tests.python.test_light_replay_save -v` → 3 PASS.
+  `python3 tools/check.py` → PASS: 317 Python-тестов (18 opt-in пропусков) и
+  все Rust fmt/check/clippy -D warnings/all-target/doc проверки.
+- Ограничение: нативная post-edit копия проверена на уровне загруженных Rust-данных,
+  но парного original/Rust кадра, GPU-буферов и пользовательского чёрного фрагмента
+  нет. C01 остаётся открытым, процент готовности не менялся (≈53%).
+
 ## LIGHT-UPDATE-002-C01 — проверка гипотезы dirty-чанков (эта сессия)
 
 - Задача: `LIGHT-UPDATE-002-C01`; коммит с изменениями: `66978bc` (родитель
