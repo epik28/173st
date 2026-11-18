@@ -1,5 +1,53 @@
 # Отчёт Codex
 
+## LIGHT-UPDATE-002-C01 — парные кадры original/Rust в игровом мире (эта сессия)
+
+- Задача: `LIGHT-UPDATE-002-C01`; коммит с изменениями: (будет записан после
+  коммита), ветка `codex/verification`, родитель `278b7b1`. Продолжение по
+  `docs/agent-prompts/codex-continuation.md`; модель Hy4 flash Free (opencode).
+  Для read-only разведки нативного харнесса по явному разрешению пользователя
+  был запущен отдельный агент; он не менял репозиторий и не делал коммитов.
+- Прочитаны `AGENTS.md`, `docs/agent-readme.md`, `docs/workflow.md`,
+  `docs/project-requirements.md`, `docs/parity-testing.md`, `docs/progress.md`,
+  `docs/completion-estimate.md`, `docs/tasks/CODEX.md`, очередь и карточка.
+  Ветка, worktree, сессия `codex` и чистое дерево проверены в начале.
+- **Реальная capability**: `crates/beta-viewer/src/saved_player.rs` теперь читает
+  `Player.Rotation` (два float: yaw, pitch) и `main.rs` применяет их к контроллеру
+  и камере при загрузке сохранения. Раньше мир всегда открывался с yaw/pitch=0.
+  Нативный bytecode `sn.e` подтверждает порядок: элемент 0 → aS (yaw),
+  элемент 1 → aT (pitch). Невалидные/non-finite значения и |pitch|>90 отклоняются.
+  2 теста PASS. В общую оценку процент не зачислен: изменение не интегрировано
+  в `main`, а правила разрешают повышение только при принятой интеграции.
+- Разведка показала, что Java-агент для позы не нужен: оригинальный клиент сам
+  читает `Player.Pos`/`Player.Rotation` из `level.dat`. Поэтому
+  `tools/oracle/light_replay_pose_check.py` в disposable-копиях фиксирует одинаковую
+  позу `Pos=[-8.5,66.62,-4.5]`, `Rotation=[0,0]`; оба `level.dat` получили SHA-256
+  `bebd04703fc1929f4d8fc3759db6d1d384bdc67e7654e8493e6e0d43f1719dbe`.
+  Диагностика вьюера подтвердила `position=[-8.5,65,-4.5]`, `saved_rotation=[0,0]`.
+- `tools/oracle/native_world_frame_capture.py` — новый харнесс, который повторно
+  использует закреплённый Java 8/LWJGL-стек из `native_menu_capture.py`, кладёт
+  настоящий save в `<user.home>/.minecraft/saves/light-replay-frame/{level.dat,region/}`
+  и делает проверенные клики Singleplayer (427,178) → первая строка (427,226) →
+  Play (348,438). Заголовок окна оригинала не меняется, поэтому готовность кадра
+  определяется по разности изображений; process завершается в `finally`.
+  Под отдельным Xvfb получены настоящие in-world кадры: pre
+  `bafa48c5d8db1d18d1f6c58c02cc84472651f53da17e2b1543deacc210b4a369` (mean 0.326)
+  и post `2e3cb290a51f414e5551caad87ca318623ae3e16557b89d38e6ec6c85c50f0af`
+  (mean 0.339). На кадре видны поставленные каменные блоки.
+- `tools/oracle/light_replay_pair_check.py` связывает четыре кадра (original/Rust,
+  до/после) с SHA клиентского JAR, replay-захвата, `level.dat` и регионов в
+  `artifacts/light-replay/pair-report.json`. В отчёте прямо записано, что это
+  **не pixel-parity**: ракурсы двух клиентов не совпадают пиксель-в-пиксель,
+  пользовательская камера не зафиксирована, HUD/рука/original-toast не сравниваются.
+- Ни на одном из снятых кадров чёрной области нет; дефект пользователя с его
+  камеры не воспроизведён и не исключён. GPU-буферы, меш/вершинный свет и image
+  height-map по-прежнему не сняты. C01 остаётся открытым.
+- `python3 -m unittest` новых guard-тестов → 10 PASS (2 saved-player, 2 pose,
+  3 frame, 3 native pair). `cargo clippy --locked --offline --workspace
+  --all-targets -- -D warnings`, `cargo fmt --all -- --check`, `git diff --check`
+  → PASS. `python3 tools/check.py` → PASS: 325 Python-тестов (18 opt-in пропусков)
+  и все Rust fmt/check/clippy/all-target/doc проверки.
+
 ## LIGHT-UPDATE-002-C01 — парные Rust-кадры до/после правок (эта сессия)
 
 - Задача: `LIGHT-UPDATE-002-C01`; коммит с изменениями: `a49f01f` (родитель

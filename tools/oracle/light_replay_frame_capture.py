@@ -86,10 +86,15 @@ def capture(output, world, with_region_subdir):
 
 
 def main():
-    if not POST_WORLD.is_dir():
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--pre-world', type=Path, default=SOURCE_WORLD)
+    parser.add_argument('--post-world', type=Path, default=POST_WORLD)
+    args = parser.parse_args()
+    if not args.post_world.is_dir():
         raise ValueError('run light_replay_save_check.py first')
-    capture(ARTIFACTS / 'light-replay/pre-edit-frame', SOURCE_WORLD, True)
-    capture(ARTIFACTS / 'light-replay/post-edit-frame', POST_WORLD, True)
+    capture(ARTIFACTS / 'light-replay/pre-edit-frame', args.pre_world, True)
+    capture(ARTIFACTS / 'light-replay/post-edit-frame', args.post_world, True)
     pre = sha(ARTIFACTS / 'light-replay/pre-edit-frame/world-preview.png')
     post = sha(ARTIFACTS / 'light-replay/post-edit-frame/world-preview.png')
     report = {

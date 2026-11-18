@@ -273,6 +273,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         inventory_resume_capture: false,
         cursor_position: None,
     };
+    // Restore the saved view direction alongside the saved position. Native
+    // Beta stores Player.Rotation and reapplies it when the world is opened;
+    // ignoring it left every loaded world facing yaw/pitch zero.
+    eprintln!(
+        "viewer start: position={start_position:?} saved_player={} saved_rotation={:?}",
+        metadata.player.is_some(),
+        saved_player::rotation_from_player(metadata.player.as_ref())
+    );
+    if let Some([yaw, pitch]) = saved_player::rotation_from_player(metadata.player.as_ref()) {
+        app.controller.state.yaw_degrees = yaw;
+        app.native_pitch_degrees = pitch;
+        app.camera.yaw = -yaw.to_radians();
+        app.camera.pitch = -pitch.to_radians();
+    }
     event.run_app_on_demand(&mut app)?;
     Ok(())
 }

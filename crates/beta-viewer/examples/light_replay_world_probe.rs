@@ -51,14 +51,13 @@ fn main() -> ExitCode {
                 mappings.len(),
                 metadata.spawn
             );
-            let cells = [
+            for (x, y, z) in [
                 (-9, 66, -3),
                 (-4, 67, 4),
                 (0, 68, 0),
                 (0, 69, 0),
                 (0, 70, 0),
-            ];
-            for (x, y, z) in cells {
+            ] {
                 match scene.block_at(x, y, z) {
                     Ok(block) => println!(
                         "cell ({x},{y},{z}): id={} meta={} block={} sky={}",

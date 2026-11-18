@@ -76,6 +76,33 @@ pub fn position_from_player(
     Some(position)
 }
 
+/// Decode the native player `Rotation` list into (yaw, pitch) degrees.
+///
+/// Beta stores the live player's `rotationYaw`/`rotationPitch` in `Player.Rotation`
+/// as two floats. Malformed, non-finite or out-of-domain values are rejected so
+/// a corrupt save cannot produce an arbitrary camera. The yaw is deliberately
+/// not normalised: the original accepts unwrapped values, and camera maths is
+/// periodic in 360 degrees.
+pub fn rotation_from_player(player: Option<&Tag>) -> Option<[f32; 2]> {
+    let Tag::Compound(fields) = player? else {
+        return None;
+    };
+    let Tag::List {
+        element_type: beta_core::nbt::TagType::Float,
+        values,
+    } = field(fields, "Rotation")?
+    else {
+        return None;
+    };
+    let [Tag::Float(yaw), Tag::Float(pitch)] = values.as_slice() else {
+        return None;
+    };
+    if !yaw.is_finite() || !pitch.is_finite() || !(-90.0..=90.0).contains(pitch) {
+        return None;
+    }
+    Some([*yaw, *pitch])
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedInventory {
     pub inventory: Inventory,
@@ -190,6 +217,55 @@ fn field<'a>(fields: &'a [(String, Tag)], name: &str) -> Option<&'a Tag> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_rotation_is_restored_without_normalising_yaw() {
+        let player = Tag::Compound(vec![(
+            "Rotation".into(),
+            Tag::List {
+                element_type: beta_core::nbt::TagType::Float,
+                values: vec![Tag::Float(-449.4), Tag::Float(-64.35)],
+            },
+        )]);
+        assert_eq!(rotation_from_player(Some(&player)), Some([-449.4, -64.35]));
+    }
+
+    #[test]
+    fn malformed_or_out_of_domain_rotation_is_rejected() {
+        assert_eq!(rotation_from_player(None), None);
+        assert_eq!(rotation_from_player(Some(&Tag::String("bad".into()))), None);
+        assert_eq!(rotation_from_player(Some(&Tag::Compound(vec![]))), None);
+        assert_eq!(
+            rotation_from_player(Some(&Tag::Compound(vec![(
+                "Rotation".into(),
+                Tag::List {
+                    element_type: beta_core::nbt::TagType::Float,
+                    values: vec![Tag::Float(0.0)],
+                }
+            )]))),
+            None
+        );
+        assert_eq!(
+            rotation_from_player(Some(&Tag::Compound(vec![(
+                "Rotation".into(),
+                Tag::List {
+                    element_type: beta_core::nbt::TagType::Float,
+                    values: vec![Tag::Float(0.0), Tag::Float(91.0)],
+                }
+            )]))),
+            None
+        );
+        assert_eq!(
+            rotation_from_player(Some(&Tag::Compound(vec![(
+                "Rotation".into(),
+                Tag::List {
+                    element_type: beta_core::nbt::TagType::Double,
+                    values: vec![Tag::Double(0.0), Tag::Double(0.0)],
+                }
+            )]))),
+            None
+        );
+    }
 
     #[test]
     fn saved_armor_disables_unarmored_damage_and_malformed_slots_are_unknown() {
