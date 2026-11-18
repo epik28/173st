@@ -1,5 +1,58 @@
 # Отчёт Codex
 
+## LIGHT-UPDATE-002-C01 — comparison of native sampled drawing light (эта сессия)
+
+- Задача: `LIGHT-UPDATE-002-C01`; коммит: `4e8f2ac` (ветка `codex/verification`,
+  родитель `7da8d78`).
+- Задача получена из очереди как `resume`: `python3 tools/tasks.py next codex` →
+  `LIGHT-UPDATE-002-C01`. Сессия `agent_session.py status` уже была активна с
+  ролью `codex` в worktree `/home/andrew/173st/codex`, ветка
+  `codex/verification`; чужую отметку не трогал. Модель: Hy4 flash Free
+  (opencode), без делегирования.
+- Закрыт один из задокументированных пробелов C01: сравнение **света, используемого
+  при рисовании**. В закреплённом нативном захвате
+  `artifacts/light-replay/native.tsv` (SHA-256
+  `8c2422d8dd16eb05967800b337df4eb56e70b56199e7c5e5828b08d97d2e0da5`) для
+  каждой из 23 правок сохранены 125 клеток вокруг правки (`sample`, 5×5×5, до и
+  после) с native combined light `fd.a(x,y,z,false)`. Раньше эти строки
+  пропускались зондом и не сравнивались с Rust.
+- Добавлен production-зонд `crates/beta-core/examples/light_replay_sample_probe.rs`:
+  строит Rust-сцену из того же нативного pre-edit snapshot, применяет одну правку,
+  выполняет relight и сверяет с нативом sky/block-light, ID, material
+  opacity/emission и combined light (`combined_light(block, sky, 0)`). Отдельно
+  сохранены счётчики light/ID/metadata, чтобы известное расхождение листвы не
+  выдавалось за прохождение света.
+- Добавлен `tools/oracle/light_replay_sample_check.py`: проверяет JAR/edits/source/
+  capture SHA из `tests/fixtures/light_replay/summary.json`, нарезает захват на 23
+  одношаговых case и прогоняет зонд. Отчёт — только в игнорируемом
+  `artifacts/light-replay/sample-report.json`.
+- Результат: `python3 tools/oracle/light_replay_sample_check.py` → **PASS**:
+  Rust совпал со всеми **5750** нативными sample-клетками (23×250) по light, ID,
+  material и combined brightness. Единственное расхождение — уже известный
+  шаг 22 (break листвы `(0,69,0)`): 31 sample-клетка id=18 имеет metadata bit8
+  (native 8/10, Rust 0/2), при этом sky/block/combined совпадают. В отчёте это
+  `metadata_differences`, а не light-pass.
+- Дополнительно проверены нативные `height`-записи: computed column-top по правилу
+  Rust `sky_column_top` совпал с сохранённым native HeightMap во всех 46 фазах
+  (23×before/after), 0 расхождений. Это CPU-проверка; новый native fixture не
+  вводился, height-map/mesh/GPU-данные, реально загружаемые в рендерер, не сняты.
+- Тесты: `python3 -m unittest tests.python.test_light_replay_sample -v` → 5 PASS
+  (pin'ы, нарезка 23 case, guards на неверный JAR/отсутствующий capture и
+  мутация, доказывающая, что light/ID-расхождения проваливают проверку, а
+  metadata-only — нет). `python3 tools/check.py` → PASS: 309 Python-тестов
+  (18 opt-in пропусков) и все Rust fmt/check/clippy -D warnings/all-target/doc.
+  `cargo fmt --all -- --check`, `cargo clippy --locked --offline -p beta-core
+  --all-targets -- -D warnings`, `git diff --check` → PASS.
+- Ограничения: это cell-level нативная проверка на копии сохранения, теперь с
+  brightness клеток вокруг правок. Камера, viewport, height-map/mesh/GPU-буферы,
+  парный кадр оригинала и пользовательский чёрный фрагмент по-прежнему не
+  сняты; причина кадра не установлена. C01 остаётся открытым, процент готовности
+  не менялся (≈53%): добавлены только доказательства, не новая игровая возможность.
+- Следующий шаг C01: снять парный original/Rust кадр с зафиксированной камерой и
+  трассировать height-map/mesh/vertex-light для тёмной области; без GUI/capture в
+  этой среде это остаётся незавершённой визуальной приёмкой. Новую карточку из
+  очереди не начинал: `tasks.py next codex` продолжает выдавать `C01`.
+
 ## LIGHT-UPDATE-002-C01 — нативный replay записанной последовательности правок
 
 - Найден и закреплён точный журнал интерактивного прогона
