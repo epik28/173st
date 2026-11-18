@@ -1,68 +1,80 @@
-# Codex: 173st
+# 173st agent guide
 
-Общий каталог проекта называется `173st/`; в нём расположены отдельные Git
-worktree: `codex/` (ветка `codex/verification`) и `agy/` (ветка
-`agy/development`). Пути указаны относительно общего каталога и могут
-располагаться где угодно на машине пользователя.
+This is an unofficial Rust reimplementation of Minecraft Java Edition Beta 1.7.3.
+The original client is the behavioral reference. Local game files are inputs for
+read-only research and must never be committed or distributed.
 
-Перед изменениями прочитай:
+## What exists now
 
-1. `docs/project-requirements.md` — общие требования и этапы.
-2. `docs/workflow.md` — владение файлами и интеграция.
-3. `docs/progress.md` — текущее состояние.
-4. `docs/tasks/queue.json`, `docs/roadmap.md`, `docs/tasks/CODEX.md` и общий контракт текущей задачи.
+The repository has a Rust core for Java-compatible RNG, NBT/McRegion and saved
+world data, block geometry and edits, selected lighting, items/inventory/crafting,
+health and survival callbacks, and bounded water simulation/movement. The viewer
+loads a selected save, renders a fixed spawn-centered 5×5 chunk area, and provides
+a main menu, movement, selected block interactions, inventory and crafting UI.
 
-После чтения самостоятельно выполняй доступные карточки роли `codex`:
-`python3 tools/tasks.py next codex`. После каждой карточки обновляй только свой
-`docs/tasks/status/codex.json`, фиксируй результаты коммитом и выбирай следующую.
-Не останавливайся после первой карточки, если доступна следующая; не запрашивай
-повторное разрешение на уже описанную работу. Ожидание зависимостей — по очереди и workflow.
-Готовность agy читай из Git через команду очереди, без ручной передачи SHA пользователем.
+This is a partial implementation. The current estimate is about 53% in
+`docs/completion-estimate.md`. Full world generation and streaming, complete
+save writing, full block/entity/fluid/weather behavior, complete visual/audio
+parity, and multiplayer are not done. Weather currently has a native-checked
+core model but is not connected to the game loop. Known lighting discrepancies
+remain tracked in `docs/tasks/LIGHT-UPDATE-002.md`; do not claim the user's
+shadow issue is fixed without a matching interactive reproduction.
 
-Твоя основная роль: независимые Java-эталоны, runner сравнений, тесты, ревью,
-проверка интеграции и ведение общего прогресса. Исполнитель agy реализует Rust-движок.
-Обсуждение задачи и документация сами по себе не дают право объявлять тест пройденным.
+## Before working
 
-- На старте владеешь `tools/oracle/`, `tools/parity/`, `docs/handoffs/codex.md`.
-- Также ведёшь `tests/python/test_rng_runner.py` и `docs/tasks/status/codex.json`.
-  Результаты в `docs/tasks/status/agy.json` изменяет только agy; инициализация
-  новых pending-карточек общим коммитом описана отдельно в workflow.
-- Как интегратор ведёшь workspace, lockfile, общий контракт и `docs/progress.md`.
-  Об изменении контракта сообщай до продолжения зависимой работы исполнителя.
-- Перед работой выполни `python3 tools/agent_session.py start codex`.
-  Отметка занятости относится только к твоему worktree; исполнителю agy не требуется ждать.
-  Команда проверяет ветку, но сама её не переключает.
-- Не редактируй соседний worktree и не перемещай его ветку. Общие интерфейсы
-  согласовываются по контракту; общая история Git не изолирует смысловые конфликты.
-- Проверяй результат исполнителя по конкретному коммиту в своей ветке. При интеграции
-  проверь объединённый код. Операции с `main` выполняет только интегратор в своей сессии.
-- Прямые исправления движка Codex записывай отдельно в отчёте о вкладе моделей.
-- Отсутствие Java/JAR/адаптера — пропуск или ошибка, а не успешное сравнение.
-- Не ослабляй эталоны под реализацию. Исправления тестов обосновывай отдельно.
-- Сохраняй секреты в существующих Git credential helper или SSH agent, не в репозитории.
-- По новому разрешению пользователя от 2026-11-09 координатор может запускать
-  одновременно до трёх внутренних исполнителей. Каждому назначать отдельный
-  worktree/ветку, карточку и непересекающиеся области файлов. Без вложенного
-  делегирования; координатор сам принимает и проверяет работу. Основной чат
-  остаётся на выбранной пользователем GPT-6. `gpt-5.6-luna` сейчас недоступна;
-  после сообщения пользователю исполнители используют доступную
-  `gpt-6-luna`, reasoning `low`. Выбирай модели отдельно для каждой роли:
-  не переключай основной чат на модель исполнителя.
-  Названия ролей `codex`/`agy` сохраняются для совместимости очереди и не
-  определяют модель. См. workflow.
+1. Run `pwd`, `git status --short --branch`, and
+   `python3 tools/agent_session.py status`. Work only in the assigned worktree
+   and branch.
+2. Read `docs/project-requirements.md`, `docs/workflow.md`,
+   `docs/progress.md`, `docs/completion-estimate.md`, and
+   `docs/tasks/queue.json`.
+3. Ask the queue for the current task; never rely on an old task name in these
+   instructions:
+   `python3 tools/tasks.py next codex` or `python3 tools/tasks.py next agy`.
+4. Read the returned task card and all contracts/fixtures it names. Check the
+   peer role's committed status through the queue; do not infer it from a stale
+   file in this worktree.
+5. Start the session for your role if it is free:
+   `python3 tools/agent_session.py start codex` or `... start agy`.
+   If already occupied, verify you own that session and resume it; never clear
+   another agent's session.
 
-Базовая проверка: `python3 tools/check.py`. Проверка окружения: `python3 tools/doctor.py`.
-После завершения доступных карточек или ожидания по очереди, при чистом `git status`,
-заверши сессию: `python3 tools/agent_session.py finish codex`.
-Результат записывай в `docs/handoffs/codex.md`: задача, commit, изменённые файлы,
-точные команды и результаты, ограничения, помощь других агентов и следующий шаг.
-Отвечай пользователю по-русски.
-По просьбе пользователя завершай отчёт каждого принятого пакета приблизительным
-процентом готовности всей игры по `docs/completion-estimate.md`; обновляй оценку
-по возможностям, а не числу тестов/коммитов.
+As of 2026-11-18, the queue reports Codex resuming
+`LIGHT-UPDATE-002-C01` (native investigation of the edit-shadow regression)
+and agy taking `MENU-PARITY-001-A01` (native main-menu presentation). Treat this
+only as a snapshot; the queue is authoritative.
 
-По указанию пользователя от 2026-11-08 подробные отчёты и push в GitHub
-выполняются при приросте готовности на 5–10 процентных пунктов. Локальные
-коммиты, приёмка и обновление оценки продолжаются после каждого пакета.
-Базовая точка текущего интервала — около 35% (LIGHT-UPDATE-001, push 9921303). Краткие рабочие
-сообщения и сообщения о блокировках разрешены между отчётами.
+## Roles and handoff
+
+- **Codex** owns independent Java oracles, parity runners, review, integration,
+  overall progress and `main`.
+- **agy** owns the assigned Rust implementation in `crates/beta-core/src/`
+  and its examples. It reports implementation details in
+  `docs/handoffs/agy.md`.
+- Each role works in its own Git worktree and commits its own task. Do not edit
+  the peer worktree, move its branch, or consume its uncommitted files.
+- Only the task owner edits its role status JSON. Codex updates shared progress
+  and accepts integration. Confirm shared API, fixture, dependency, workspace,
+  and lockfile changes with Codex before an implementation depends on them.
+- Follow the model, tools and concurrency explicitly assigned for the task.
+  Do not spawn or delegate agents unless the current user request and system
+  instructions explicitly permit it.
+
+## Evidence and completion
+
+Use the original pinned client for behavioral claims. Keep fixtures independent
+of the Rust implementation. Do not loosen comparisons to make code pass.
+Distinguish `pass`, `fail`, `skip`, `error` and
+`not_implemented`; a missing JAR or oracle is not a pass. Unit tests establish
+only the tested component, not game-loop integration or visual parity.
+
+Run relevant targeted checks and, for broad changes, `python3 tools/check.py`.
+Record the exact commands, results, commit, files, limitations and next step in
+your role handoff. Commit completed work. Update the readiness estimate only
+when verified gameplay capability changes; tests, documentation and commits
+alone do not increase it. Push only according to the user's current checkpoint
+instruction and after checking the published baseline.
+
+Do not alter or play in the user's source save or Prism instance. Use the
+disposable copies under ignored `artifacts/`. Never commit local JARs, extracted
+assets, saves, credentials, or secrets. Reply to the user in Russian.
