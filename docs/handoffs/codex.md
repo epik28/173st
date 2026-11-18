@@ -2,6 +2,8 @@
 
 ## LIGHT-UPDATE-002-C01 — проверка гипотезы dirty-чанков (эта сессия)
 
+- Задача: `LIGHT-UPDATE-002-C01`; коммит с изменениями: `66978bc` (родитель
+  `05879cb`, ветка `codex/verification`).
 - Задача по-прежнему выдаётся очередью как `resume`: `python3 tools/tasks.py next codex`
   → `LIGHT-UPDATE-002-C01`. Ветка `codex/verification`, worktree
   `/home/andrew/173st/codex`, сессия `codex` активна. Модель Hy4 flash Free
