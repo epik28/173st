@@ -1,4 +1,9 @@
-# 173st agent guide
+# 173st agent entry point
+
+Start with the role-neutral [agent README](docs/agent-readme.md), then follow
+the role-specific instructions in this file's worktree copy and
+[docs/workflow.md](docs/workflow.md). The task queue, not this file, defines
+the current task.
 
 This is an unofficial Rust reimplementation of Minecraft Java Edition Beta 1.7.3.
 The original client is the behavioral reference. Local game files are inputs for
@@ -12,8 +17,9 @@ health and survival callbacks, and bounded water simulation/movement. The viewer
 loads a selected save, renders a fixed spawn-centered 5×5 chunk area, and provides
 a main menu, movement, selected block interactions, inventory and crafting UI.
 
-This is a partial implementation. The current estimate is about 53% in
-`docs/completion-estimate.md`. Full world generation and streaming, complete
+This is a partial implementation. On `main`, the current estimate is about 50%
+in `docs/completion-estimate.md`; other worktrees may be ahead or behind. Full
+world generation and streaming, complete
 save writing, full block/entity/fluid/weather behavior, complete visual/audio
 parity, and multiplayer are not done. Weather currently has a native-checked
 core model but is not connected to the game loop. Known lighting discrepancies
