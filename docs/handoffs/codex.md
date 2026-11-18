@@ -2,8 +2,8 @@
 
 ## LIGHT-UPDATE-002-C01 — парные Rust-кадры до/после правок (эта сессия)
 
-- Задача: `LIGHT-UPDATE-002-C01`; коммит с изменениями: (будет записан после
-  коммита), ветка `codex/verification`. Режим — продолжение по указанию
+- Задача: `LIGHT-UPDATE-002-C01`; коммит с изменениями: `a49f01f` (родитель
+  `298a408`), ветка `codex/verification`. Режим — продолжение по указанию
   пользователя, модель Hy4 flash Free (opencode), без делегирования.
 - Добавлен `tools/oracle/light_replay_frame_capture.py`: он кладёт пре-edit и
   нативную post-edit копию мира в disposable Prism-подобный каталог
