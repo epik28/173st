@@ -2,6 +2,8 @@
 
 ## LIGHT-UPDATE-002-C01 — нативная post-edit копия мира и доступность GUI (эта сессия)
 
+- Задача: `LIGHT-UPDATE-002-C01`; коммит с изменениями: `5f82cd3` (родитель
+  `cc3a8e9`, ветка `codex/verification`).
 - Задача всё ещё выдаётся очередью как `resume`: `LIGHT-UPDATE-002-C01`.
   Ветка `codex/verification`, worktree `/home/andrew/173st/codex`, сессия
   `codex` активна. Модель Hy4 flash Free (opencode). По явному разрешению
