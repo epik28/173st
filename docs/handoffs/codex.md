@@ -40,8 +40,10 @@
   совпадают. Расхождение явно записано в отчёте и статусе как известное,
   вне light-only контракта; сравнение не ослаблялось и не объявлялось pass
   для metadata.
-- `python3 -m unittest tests.python.test_light_replay -v` → 3 PASS;
-  `python3 tools/check.py` → PASS: 303 Python-теста (18 opt-in skips) и все
+- `python3 -m unittest tests.python.test_light_replay -v` → 4 PASS, включая
+  отрицательные пути: неверный JAR, подменённый список правок и источник вне
+  `artifacts/` отклоняются до запуска Java/Rust;
+  `python3 tools/check.py` → PASS: 304 Python-теста (18 opt-in skips) и все
   Rust fmt/check/clippy/all-target/doc проверки; `git diff --check` → PASS.
 - Модель этой сессии: Hy4 flash Free (opencode); delegate/внешних агентов не
   было. Оценка готовности остаётся ≈53%: добавлены только доказательства, не

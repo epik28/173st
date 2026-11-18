@@ -3,7 +3,10 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import sys
+import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'tools/oracle/light_replay_check.py'
@@ -47,6 +50,33 @@ class LightReplayFixtureTests(unittest.TestCase):
                                              'place\t-99\t66\t-3\t0\t1\t0', 1))
         with self.assertRaisesRegex(ValueError, 'must contain 23 steps'):
             replay.parse_edits('\n'.join(edits.splitlines()[:10]))
+
+    def test_guard_paths_reject_wrong_jar_edits_and_source(self):
+        with tempfile.TemporaryDirectory(dir=replay.ARTIFACTS) as local:
+            source = Path(local)
+            with tempfile.TemporaryDirectory() as outside:
+                argv = ['light_replay_check.py', outside, '--native-only']
+                with mock.patch.object(sys, 'argv', argv):
+                    with self.assertRaisesRegex(ValueError, 'under artifacts'):
+                        replay.main()
+
+            wrong_jar = source / 'wrong.jar'
+            wrong_jar.write_bytes(b'not the pinned client jar')
+            argv = ['light_replay_check.py', str(source), '--native-only']
+            with mock.patch.object(sys, 'argv', argv), \
+                 mock.patch.object(replay, 'JAR', wrong_jar):
+                with self.assertRaisesRegex(ValueError, 'wrong client JAR'):
+                    replay.main()
+
+            tampered = source / 'edits.tsv'
+            tampered.write_text((FIXTURE / 'edits.tsv').read_text(encoding='ascii')
+                                .replace('place\t-9\t66\t-3\t0\t1\t0',
+                                         'place\t-9\t66\t-3\t0\t1\t1', 1),
+                                encoding='ascii')
+            with mock.patch.object(sys, 'argv', argv), \
+                 mock.patch.object(replay, 'EDITS', tampered):
+                with self.assertRaisesRegex(ValueError, 'pinned edit list changed'):
+                    replay.main()
 
 
 if __name__ == '__main__':
