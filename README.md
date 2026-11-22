@@ -108,6 +108,7 @@ this checks Rust UI integration, not visual parity with the original client.
 - [Task queue](docs/tasks/queue.json)
 - [Task cards](docs/tasks/)
 - [References](docs/references.md)
+- [Agent onboarding and task workflow](docs/agent-readme.md)
 
 The workspace uses separate `codex/verification` and `agy/development` worktrees
 under a shared `173st/` directory. Agent-specific instructions are in [AGENTS.md](AGENTS.md)
