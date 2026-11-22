@@ -69,6 +69,90 @@
   `python3 tools/parity/run.py entities --strict`,
   `python3 tools/parity/verify_report.py artifacts/parity/entities/run-*/report.json --protocol`
   и `python3 tools/check.py`.
+## CRAFTS-001-C02 — строгий parity-runner и доказательства приёмки (эта сессия)
+
+- Задача: `CRAFTS-001-C02`; ветка `agents/crafts-c02`, worktree
+  `/home/andrew/173st/crafts-c02`. Модель Hy4 flash Free (opencode), без
+  делегирования. Чужие worktree, ref и статус-JSON не трогались.
+- Принятые prerequisites: `CRAFTS-001-C01` (`8a499b9`, нативный oracle) и
+  `CRAFTS-001-A01` (`d205702`, 151 рецепт + зонд). Родительская ревизия этой
+  работы — `d20570210730ebc6f7ead03d960605c189856578`. SHA коммита C02
+  сообщается координатору в итоговом отчёте и записывается в конце раздела.
+- Прочитаны полностью `docs/tasks/CRAFTS-001.md`, `docs/parity-testing.md`,
+  `AGENTS.md`, `docs/handoffs/codex.md`, `docs/handoffs/agy.md`, а также
+  `tools/oracle/crafting_registry_check.py`,
+  `tools/oracle/src/RecipeRegistryOracle.java`,
+  `crates/beta-core/examples/crafting_registry_probe.rs`,
+  `tests/fixtures/crafting_registry/*` и существующие группы
+  `tools/parity/color_run.py`/`color_review.py`/`items_run.py`/`items_review.py`.
+- Изменённые файлы (только владение C02): `tools/parity/crafting_run.py`
+  (новый), `tools/parity/crafting_review.py` (новый), аддитивная группа
+  `crafting` в `tools/parity/run.py`, `tests/python/test_crafting_runner.py`
+  (новый), `tests/fixtures/crafting_registry/input.tsv` (байтовая копия
+  `native.tsv`, SHA `fd43f114…c47c49`), этот handoff. Java-оракул,
+  Rust-реализация, зонд, `native.tsv`, `limits.tsv`, `audit.json`,
+  `provenance.md`, `docs/tasks/status/*` не изменялись.
+- Реализация runner'а: runner вызывает **обе стороны по-настоящему**:
+  1. `python3 tools/oracle/crafting_registry_check.py` — компилирует Java 8
+     адаптер, делает два независимых нативных capture через `hk.a()/hk.b()`,
+     сверяет их побайтово, проверяет SHA JAR и всех десяти class code source,
+     заново подтверждает замороженный `native.tsv`;
+  2. `cargo run --locked --offline -p beta-core --example crafting_registry_probe`
+     с тем же `input.tsv` на stdin (два прогона для проверки
+     детерминированности) — 683 самописывающихся case + 2 header, всего 685 строк.
+  Сравнение строгое и упорядоченное: 151 строка `positive` сопоставляется с
+  151 нативной записью по индексу, поля `result_id/result_count/result_damage`
+  обязаны совпадать дословно; дополнительно проверяются канонический порядок
+  recipe/variant, SHA в шапке, формат всех 683 строк и согласие `count_one`/
+  `wildcard_alt` со своим `positive`. Допусков, нормализации и подмножеств нет.
+- Отчёт сохраняется в `artifacts/parity/crafting/run-*/report.json` (не в Git) и
+  содержит `schema_version`, suite/scenario/scope, статус и причину,
+  `reference_side/version/jar_sha256`, runtime-версии, platform/toolchain,
+  `adapter_sha256`, `class_sha256` (10 классов), `probe_sha256`,
+  `rust_binary_sha256`, `rust_revision`/`rust_dirty`, `source_hashes` до/после,
+  `input_sha256`, `fixture_sha256`, `comparison_policy`, `fixture_origin`,
+  `case_count=151`, `probe_case_count=683`, `mismatch_count`,
+  `first_mismatch`, `variant_disagreement_count`, `duration_ms`,
+  `reference_output_sha256`, `rust_output_sha256`, `rust_repeat_output_sha256`,
+  все `processes` с командами/кодами/таймаутами/хешами логов и `log_paths`.
+  --strict возвращает ненулевой код для `fail`, `error`, `not_implemented` и
+  `skip`; `pass` возможен только при реальном выполнении обеих сторон.
+- `crafting_review.py` проверяет сохранённый отчёт: схему, обязательные
+  процессы, команды/cwd/коды, хеши логов, JAR/class/adapter/probe/fixture/input
+  хеши, детерминированность Rust-вывода, сходимость source snapshot и
+  повторный вызов компаратора. `--mutations` отклоняет шесть синтетических
+  мутаций: изменённое поле результата, переставленную строку, отсутствующую
+  строку, лишнюю строку, неверный хеш и удалённый процесс.
+- Точные команды и результаты (чистая ревизия, итоговый путь отчёта и SHA
+  уточняются после финального прогона — см. добавление ниже):
+  - `python3 tools/parity/run.py list` → группа `crafting` видна;
+  - `python3 tools/parity/run.py crafting --strict` → **pass**, exit 0,
+    `case_count=151`, `probe_case_count=683`, `mismatch_count=0`;
+  - `python3 tools/parity/crafting_review.py <report> --mutations` → PASS,
+    mutations rejected=6;
+  - `python3 -m unittest tests.python.test_crafting_runner -v` → PASS;
+  - `python3 tools/oracle/crafting_registry_check.py` → PASS;
+  - `cargo test --locked --offline -p beta-core` → PASS;
+  - `python3 tools/check.py`, `git diff --check` → см. итоговую запись.
+- Хеши: JAR `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`;
+  `native.tsv`/`input.tsv` `fd43f11455c9d138fc7dadc9595485bd1fc0341ae4aae4aef87888ccf4c47c49`;
+  зонд `crates/beta-core/examples/crafting_registry_probe.rs`
+  `8d7de95514295ed7ea5e99fa17a5f20729b1bac0b53e4fe7b128bb44ef777a2b`.
+- Что доказано: Java и Rust действительно выполнялись в одном прогоне; два
+  нативных capture байтово совпали; все 151 нативных результатов рецептов
+  совпадают с Rust зондом дословно и в порядке; 683 строки зонда
+  детерминированы; любая из шести мутаций доказательства отклоняется.
+- Ограничения: сравнение покрывает только таблицу рецептов и её lookup на
+  зафиксированном TSV; 683 строки near-miss проверяются как Rust-семантика
+  (канонический порядок и согласие вариантов), а не как отдельный Java-запрос —
+  отдельного Java-адаптера для 683 сеток в C01 нет и он не мог быть добавлен
+  без нарушения владения файлами. Нет плавки/топлива, прочности, голода, GUI
+  pixel parity, world/save записей. `tools/check.py` может показать
+  падения artifact-dependent тестов других сессий в свежем worktree — это
+  не исправлялось и не маскировалось.
+- Следующий шаг: координатору (C03) принять этот SHA, выполнить интеграцию в
+  `main` и повторить приёмку на общей ревизии; обновлять progress/estimate
+  только после принятой интеграции.
 
 ## CRAFTS-001-C01 — нативный reflective oracle полного реестра рецептов (эта сессия)
 
