@@ -98,6 +98,90 @@
   `python3 tools/parity/run.py entities --strict`,
   `python3 tools/parity/verify_report.py artifacts/parity/entities/run-*/report.json --protocol`,
   `python3 tools/check.py` и `cargo build --workspace --all-targets --locked --offline`.
+## FLUIDS-001-A02 — bounded fluid runtime и подключение к viewer (эта сессия)
+
+- Задача: `FLUIDS-001-A02`. Worktree `/home/andrew/173st/fluids-a02`, ветка
+  `agents/fluids-a02`, модель Hy4 flash Free (opencode), без делегирования.
+  Родительская ревизия `02c5583` (FLUIDS-001-C01 и A01 приняты в
+  `codex/verification`). Чужие worktree, refs, fixtures, oracle/runner и
+  статусы не трогались.
+- SHA коммита с кодом: `ae3bc0a89727de5961410632e1bc79db749f5089`
+  (`FLUIDS-001-A02: bounded water/lava fluid runtime in viewer game loop`).
+  Этот handoff с точным SHA записан следующим коммитом.
+- Файлы: новый `crates/beta-viewer/src/fluid_runtime.rs` (типы
+  `FluidRuntime`, `CapturedFluidSeedAction`, `FluidSeedResult`, 8 тестов),
+  регистрация модуля в `crates/beta-viewer/src/lib.rs`, точечные правки
+  `crates/beta-viewer/src/main.rs` (поле `App::fluid_runtime`, хелперы
+  `fluid_step_cells` / `fluid_seed_cells` / `tick_fluid` / `publish_fluid_result`,
+  конвертер принятого `CapturedSeedAction` в-fluid, 20 Hz цикл `frame`).
+  Принятый `water_runtime.rs`, `water_schedule_probe.rs`, все водные/fluid
+  фикстуры и тесты этого worktree не изменялись.
+- Что делает viewer теперь: игровой цикл вызывает `FluidRuntime::step`, который
+  передаёт снимок клеток и упорядоченную очередь в
+  `beta_core::fluids::transition_fluid_ticks`; все правила перехода живут в
+  чистом API, во вьюере их нет. Сохранены 20 Hz fixed step (`FLUID_TICK = 50
+  ms`), три зафиксированные seed-операции (теперь с water id 8 и lava id 10,
+  унаследованным от still-блока 9/11); вьюер не создаёт очередь по
+  произвольному правилу.
+  Задержки берутся из `beta_core::fluids::tick_delay`: 5 для воды, 30 для
+  лавы; дубли запросов дают событие `Schedule`, но одну запись в очереди.
+  Очередь поддерживается отсортированной по due time стабильной сортировкой и
+  пересортировывается после шага, если обработанный пакет поставил более
+  ранний due (иначе следующий вызов чистого API отверг бы очередь).
+  `FluidCell::Unloaded` — явное состояние: seed-операции на нём дают
+  `FluidError::UnloadedCell`, шаг не превращает его в редактируемую ячейку.
+  Любая ошибка оставляет часы, очередь и события прежними; в кадре
+  публикуются только изменённые клетки, а dirty-множество состоит из
+  затронутых чанков (плюс соседние по краю для корректного fluid mesh, как в
+  принятом water-пути). Изменяется только in-memory disposable scene; записи в
+  сохранение или Prism-инстанс нет.
+- Точные команды и результаты в этой worktree:
+  - `cargo test --locked --offline -p beta-viewer --all-targets` → PASS:
+    113 lib (из них 8 новых `fluid_runtime::tests`), 201 viewer binary
+    (3 ignored) и все example-таргеты, 0 failures; прежние water-тесты
+    (`native_flow_tick_changes_only_the_fluid_mesh_in_its_touched_chunk`,
+    `extended_schedule_fixture_matches_complete_native_transcripts`,
+    `captured_horizontal_edits_and_existing_due_times_match_native`,
+    `block_edit_seed_hook_runs_only_the_two_captured_neighbor_orientations`)
+    прошли без изменений.
+  - `cargo test --locked --offline -p beta-core` → PASS: 226 lib-тестов,
+    `fluids_tick_fixture` 6 PASS, `water_tick_fixture` 3 PASS, все
+    integration/doc-тесты.
+  - `python3 tools/parity/run.py water-tick --strict` → `pass`; отчёт
+    `artifacts/parity/water-tick/run-bck02gmm/report.json`.
+  - `python3 tools/parity/run.py water-schedule --strict` → `pass`; отчёт
+    `artifacts/parity/water-schedule/run-mn57pwhu/report.json`.
+  - `python3 tools/parity/run.py fluids-tick --strict` → `pass`; отчёт
+    `artifacts/parity/fluids-tick/run-cnm2o2bb/report.json`.
+  - `cargo clippy --locked --offline -p beta-core -p beta-viewer --all-targets
+    -- -D warnings` → PASS, exit 0.
+  - `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS.
+  - `python3 tools/check.py` намеренно не запускался: полную приёмку делает
+    Codex в C02.
+- Фокусные тесты viewer: lava delay 30 против water delay 5 и event-пары
+  `Schedule`; порядок due и стабильный порядок равных due; consumption всего
+  due-пакета и восстановление порядка после более раннего reschedule;
+  явный `Unloaded` и атомарность seed; dirty-scope через
+  `Scene::fluid_mesh_chunks` — текучий блок меняет меш только в чанке (0,0),
+  меш чанка (1,0) побайтно неизменён. Юнит-тесты не являются доказательством
+  игровой интеграции или визуального паритета.
+- Ограничения: нет persistence отложенных тиков и world data (TICKS-001 /
+  SAVE-001), нет записи в исходное сохранение или Prism. Нет никакого
+  visual/GPU-утверждения: card не проверяла пиксели, буферы и FPS; лава не
+  имеет принятой геометрии/drip, fluid mesh в `beta-view` по-прежнему строится
+  только для id 8/9. Нет general neighbor seeding: три seed-операции и
+  горизонтальный water-edit хук остаются теми же зафиксированными C01-случаями,
+  произвольные соседи и мировая загрузка не выводятся. RNG во вьюере —
+  фиксированный синтетический seed 0, не мировой random tick. Снимок клеток
+  вокруг due-пакета ограничен 5×4×5, как в принятом water-пути. Отметка
+  `agent_session.py start` не ставилась: ветка `agents/fluids-a02` не совпадает
+  с ожидаемой `agy/development`. Записи `FLUIDS-001` в
+  `docs/tasks/status/agy.json` нет и не выдумывалась.
+- Следующий шаг: Codex C02 принять `ae3bc0a89727de5961410632e1bc79db749f5089`,
+  выполнить полный набор приёмки карточки (saved/live corpus, unit-тесты,
+  `fluids --strict`, `water-tick`, `water-schedule`, `fluids-tick`, clippy, fmt,
+  `tools/check.py`), подтвердить на интеграционной ревизии, что текучий блок
+  меняет fluid mesh только в затронутом чанке, затем перенести в main.
 
 ## CRAFTS-001-A01 — полный реестр рецептов и интеграция (эта сессия)
 
