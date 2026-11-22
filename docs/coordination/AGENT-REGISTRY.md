@@ -57,7 +57,8 @@
 | executor | FLUIDS-001-A01 — тики жидкостей в Rust | `fluids-a01/` · `agents/fluids-a01` | `crates/beta-core/src/fluids.rs`, `examples/fluids_tick_probe.rs` |
 | executor | FLUIDS-001-C01 — нативный oracle тиков жидкостей (**принят** как `d176967`) | `fluids-c01/` · `agents/fluids-c01` | `tools/oracle/src/FluidsTickOracle.java`, `tools/oracle/fluids_tick_corpus.py`, `tests/fixtures/fluids_tick/*`, `tools/parity/fluids_tick_*`, `tools/parity/run.py` |
 | executor | WORLDGEN-001-C01 — нативный oracle террейна (**принят** как `80b6899`) | `worldgen-c01/` · `agents/worldgen-c01` | `tools/oracle/src/WorldGenOracle.java`, `tools/oracle/worldgen_corpus.py`, `tests/fixtures/worldgen/*`, `tools/parity/worldgen_*`, `tools/parity/run.py` |
-| executor | ENTITIES-001-C01 — нативный oracle мобов | `entities-c01/` · `agents/entities-c01` | `tools/oracle/src/EntityMobOracle.java`, `tools/oracle/entities_corpus.py`, `tests/fixtures/entities/*`, `tools/parity/entities_*`, `tools/parity/run.py` |
+| executor | ENTITIES-001-C01 — нативный oracle мобов (**принят** как `f06e240`) | `entities-c01/` · `agents/entities-c01` | `tools/oracle/src/EntityMobOracle.java`, `tools/oracle/entities_corpus.py`, `tests/fixtures/entities/*`, `tools/parity/entities_*`, `tools/parity/run.py` |
+| executor | ENTITIES-001-A01 — decision-модели мобов в Rust | `entities-a01/` · `agents/entities-a01` | `crates/beta-core/src/entity.rs`, `mob.rs`, `path.rs`, `spawn.rs`, `mob_drop.rs`, `examples/entities_probe.rs` |
 
 ## Известная особенность свежих worktree
 
