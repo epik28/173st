@@ -6,6 +6,7 @@ pub mod colors;
 pub mod controller;
 pub mod farmland_runtime;
 pub mod fire_runtime;
+pub mod fluid_runtime;
 pub mod game_over;
 pub mod heart_animation;
 pub mod leaf_mark_runtime;

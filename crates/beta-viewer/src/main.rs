@@ -42,17 +42,18 @@ use beta_core::{
         BlockEdit, BlockHit, BlockScene, BlockSceneBounds, BlockSceneChunk, RayResult, RayShape,
     },
     chunk::{BlockData, split_block_coord},
+    fluids::{FluidBlock, FluidCell, FluidPos, FluidTickResult, changed_positions},
     items::Inventory,
     light::{LightDimension, sample_brightness, sky_subtraction},
     motion::MotionState,
-    water::{WaterCell, WaterPos, WaterTickResult, changed_positions},
 };
 use beta_view::{BlockMapping, Camera, Mesh, Scene, SceneChunk, Vertex, fluid::Mesh as FluidMesh};
 use beta_viewer::controller::{
     Controls, MotionController, MouseDeltaAccumulator, apply_native_mouse_delta,
     controls_for_health, controls_for_inventory,
 };
-use beta_viewer::water_runtime::{CapturedSeedAction, WaterRuntime};
+use beta_viewer::fluid_runtime::{CapturedFluidSeedAction, FluidRuntime};
+use beta_viewer::water_runtime::CapturedSeedAction;
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
@@ -243,7 +244,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         )?,
         scene,
         controller: MotionController::new(MotionState::new(start_position)),
-        water_runtime: WaterRuntime::default(),
+        fluid_runtime: FluidRuntime::default(),
         grass_runtime: grass_runtime::GrassRuntime::new(metadata.seed),
         grass_rng: beta_core::java_random::JavaRandom::new(metadata.seed),
         safe_spawn,
@@ -1573,7 +1574,7 @@ struct App {
     gpu: Option<Gpu>,
     camera: Camera,
     controller: MotionController,
-    water_runtime: WaterRuntime,
+    fluid_runtime: FluidRuntime,
     grass_runtime: grass_runtime::GrassRuntime,
     grass_rng: beta_core::java_random::JavaRandom,
     safe_spawn: [f64; 3],
@@ -1869,6 +1870,23 @@ fn dirty_chunk_union(edit: &[(i32, i32)], relight: &[(i32, i32)]) -> Vec<(i32, i
     result
 }
 
+/// The accepted viewer edit hook still reports the original water-shaped
+/// captured action; only the runtime it feeds is fluid-generalized.
+fn fluid_seed_action(action: CapturedSeedAction) -> CapturedFluidSeedAction {
+    match action {
+        CapturedSeedAction::PlaceFlowing(position) => CapturedFluidSeedAction::PlaceFlowing {
+            position,
+            id: beta_core::fluids::WATER_FLOW,
+        },
+        CapturedSeedAction::PlaceAdjacentSolidAndNotify(position) => {
+            CapturedFluidSeedAction::PlaceAdjacentSolidAndNotify { position }
+        }
+        CapturedSeedAction::RemoveSourceSupportAndNotify(position) => {
+            CapturedFluidSeedAction::RemoveSourceSupportAndNotify { position }
+        }
+    }
+}
+
 fn captured_seed_action_for_edit(
     before: &BlockScene,
     after: &BlockScene,
@@ -1926,7 +1944,7 @@ fn captured_horizontal_water_edit(
     after: &BlockScene,
     breaking: bool,
     edit: &BlockEdit,
-) -> Option<WaterPos> {
+) -> Option<FluidPos> {
     if !edit.additional_changed.is_empty() {
         return None;
     }
@@ -2231,10 +2249,10 @@ impl App {
         Ok(())
     }
 
-    fn water_step_cells(&self) -> BTreeMap<WaterPos, WaterCell> {
-        let next_time = self.water_runtime.world_time().saturating_add(1);
+    fn fluid_step_cells(&self) -> BTreeMap<FluidPos, FluidCell> {
+        let next_time = self.fluid_runtime.world_time().saturating_add(1);
         let mut positions = std::collections::BTreeSet::new();
-        for tick in self.water_runtime.queue() {
+        for tick in self.fluid_runtime.queue() {
             if tick.due_time > next_time {
                 break;
             }
@@ -2250,43 +2268,43 @@ impl App {
             .into_iter()
             .map(|position @ (x, y, z)| {
                 let cell = match self.block_scene.block(x, y, z) {
-                    Ok(Some(block)) => WaterCell::Loaded(beta_core::water::WaterBlock {
+                    Ok(Some(block)) => FluidCell::Loaded(FluidBlock {
                         id: block.id,
                         metadata: block.metadata,
                     }),
-                    Ok(None) | Err(_) => WaterCell::Unloaded,
+                    Ok(None) | Err(_) => FluidCell::Unloaded,
                 };
                 (position, cell)
             })
             .collect()
     }
 
-    fn water_seed_cells(
+    fn fluid_seed_cells(
         &self,
-        action: CapturedSeedAction,
-    ) -> Result<BTreeMap<WaterPos, WaterCell>, beta_core::water::WaterError> {
+        action: CapturedFluidSeedAction,
+    ) -> Result<BTreeMap<FluidPos, FluidCell>, beta_core::fluids::FluidError> {
         let positions = match action {
-            CapturedSeedAction::PlaceFlowing(position) => vec![position],
-            CapturedSeedAction::PlaceAdjacentSolidAndNotify(position) => {
-                let water = (
+            CapturedFluidSeedAction::PlaceFlowing { position, .. } => vec![position],
+            CapturedFluidSeedAction::PlaceAdjacentSolidAndNotify { position } => {
+                let source = (
                     position
                         .0
                         .checked_sub(1)
-                        .ok_or(beta_core::water::WaterError::CoordinateOverflow)?,
+                        .ok_or(beta_core::fluids::FluidError::CoordinateOverflow)?,
                     position.1,
                     position.2,
                 );
                 let support = (
-                    water.0,
-                    water
+                    source.0,
+                    source
                         .1
                         .checked_sub(1)
-                        .ok_or(beta_core::water::WaterError::CoordinateOverflow)?,
-                    water.2,
+                        .ok_or(beta_core::fluids::FluidError::CoordinateOverflow)?,
+                    source.2,
                 );
-                vec![position, water, support]
+                vec![position, source, support]
             }
-            CapturedSeedAction::RemoveSourceSupportAndNotify(position) => {
+            CapturedFluidSeedAction::RemoveSourceSupportAndNotify { position } => {
                 vec![
                     position,
                     (
@@ -2294,7 +2312,7 @@ impl App {
                         position
                             .1
                             .checked_add(1)
-                            .ok_or(beta_core::water::WaterError::CoordinateOverflow)?,
+                            .ok_or(beta_core::fluids::FluidError::CoordinateOverflow)?,
                         position.2,
                     ),
                 ]
@@ -2304,48 +2322,48 @@ impl App {
             .into_iter()
             .map(|position @ (x, y, z)| {
                 let cell = match self.block_scene.block(x, y, z) {
-                    Ok(Some(block)) => WaterCell::Loaded(beta_core::water::WaterBlock {
+                    Ok(Some(block)) => FluidCell::Loaded(FluidBlock {
                         id: block.id,
                         metadata: block.metadata,
                     }),
-                    Ok(None) | Err(_) => WaterCell::Unloaded,
+                    Ok(None) | Err(_) => FluidCell::Unloaded,
                 };
                 (position, cell)
             })
             .collect())
     }
 
-    fn tick_water(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let cells = self.water_step_cells();
-        let mut next_runtime = self.water_runtime.clone();
+    fn tick_fluid(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        let cells = self.fluid_step_cells();
+        let mut next_runtime = self.fluid_runtime.clone();
         let result = next_runtime.step(cells.clone())?;
         let mut changed = changed_positions(&result.events);
         changed.extend(cells.iter().filter_map(|(position, before)| {
             (result.cells.get(position) != Some(before)).then_some(*position)
         }));
         if !changed.is_empty() {
-            self.publish_water_result(&result, &changed)?;
+            self.publish_fluid_result(&result, &changed)?;
         }
-        self.water_runtime = next_runtime;
+        self.fluid_runtime = next_runtime;
         Ok(())
     }
 
-    fn publish_water_result(
+    fn publish_fluid_result(
         &mut self,
-        result: &WaterTickResult,
-        changed: &std::collections::BTreeSet<WaterPos>,
+        result: &FluidTickResult,
+        changed: &std::collections::BTreeSet<FluidPos>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let mut next_scene_chunks = self.scene_chunks.clone();
         for &(x, y, z) in changed {
-            let WaterCell::Loaded(block) = result.cells[&(x, y, z)] else {
-                return Err("water transition returned an unloaded edited cell".into());
+            let FluidCell::Loaded(block) = result.cells[&(x, y, z)] else {
+                return Err("fluid transition returned an unloaded edited cell".into());
             };
             let (cx, lx) = split_block_coord(x);
             let (cz, lz) = split_block_coord(z);
             let chunk = next_scene_chunks
                 .iter_mut()
                 .find(|chunk| chunk.x == cx && chunk.z == cz)
-                .ok_or("water edit targeted a chunk outside the loaded scene")?;
+                .ok_or("fluid edit targeted a chunk outside the loaded scene")?;
             let mut state = chunk.data.get(lx, y as u8, lz)?;
             state.id = block.id;
             state.metadata = block.metadata;
@@ -2387,7 +2405,7 @@ impl App {
                 let chunk = next_scene_chunks
                     .iter_mut()
                     .find(|candidate| candidate.x == cx && candidate.z == cz)
-                    .ok_or("water relight targeted a chunk outside the loaded scene")?;
+                    .ok_or("fluid relight targeted a chunk outside the loaded scene")?;
                 let mut state = chunk.data.get(lx, ly as u8, lz)?;
                 state.block_light = block_light;
                 state.sky_light = sky_light;
@@ -3051,18 +3069,19 @@ impl App {
             state.sky_light = sky_light;
             target.data.set(lx, ly as u8, lz, state)?;
         }
-        let mut next_water_runtime = self.water_runtime.clone();
-        let mut water_seed_event_count = 0;
+        let mut next_fluid_runtime = self.fluid_runtime.clone();
+        let mut fluid_seed_event_count = 0;
         let seed_action = captured_seed_action_for_edit(
             &self.block_scene,
             &next_block_scene,
             breaking,
             hit.id,
             &edit,
-        );
+        )
+        .map(fluid_seed_action);
         let seed = if let Some(action) = seed_action {
-            let seed_input = self.water_seed_cells(action)?;
-            Some(next_water_runtime.apply_captured_seed(seed_input, action)?)
+            let seed_input = self.fluid_seed_cells(action)?;
+            Some(next_fluid_runtime.apply_captured_seed(seed_input, action)?)
         } else if let Some(water) =
             captured_horizontal_water_edit(&self.block_scene, &next_block_scene, breaking, &edit)
         {
@@ -3071,16 +3090,16 @@ impl App {
                 .into_iter()
                 .map(|position @ (x, y, z)| {
                     let cell = match self.block_scene.block(x, y, z) {
-                        Ok(Some(block)) => WaterCell::Loaded(beta_core::water::WaterBlock {
+                        Ok(Some(block)) => FluidCell::Loaded(FluidBlock {
                             id: block.id,
                             metadata: block.metadata,
                         }),
-                        _ => WaterCell::Unloaded,
+                        _ => FluidCell::Unloaded,
                     };
                     (position, cell)
                 })
                 .collect();
-            Some(next_water_runtime.edit_horizontal_solid_and_notify(
+            Some(next_fluid_runtime.edit_horizontal_solid_and_notify(
                 cells,
                 edit.changed,
                 water,
@@ -3090,18 +3109,18 @@ impl App {
             None
         };
         if let Some(seed) = seed {
-            water_seed_event_count = seed.events.len();
+            fluid_seed_event_count = seed.events.len();
             if !seed.events.is_empty() {
-                eprintln!("beta-viewer water seed transcript: {:?}", seed.events);
+                eprintln!("beta-viewer fluid seed transcript: {:?}", seed.events);
             }
             let mut updates = Vec::new();
             for (position @ (sx, sy, sz), after) in &seed.cells {
-                let WaterCell::Loaded(after) = after else {
+                let FluidCell::Loaded(after) = after else {
                     continue;
                 };
                 let current = next_block_scene
                     .block(*sx, *sy, *sz)?
-                    .ok_or("captured water edit targeted an unloaded cell")?;
+                    .ok_or("captured fluid edit targeted an unloaded cell")?;
                 if (current.id, current.metadata) != (after.id, after.metadata) {
                     let mut state = current;
                     state.id = after.id;
@@ -3133,7 +3152,7 @@ impl App {
                         let target = next_scene_chunks
                             .iter_mut()
                             .find(|candidate| candidate.x == cx && candidate.z == cz)
-                            .ok_or("water relight targeted a chunk outside the loaded scene")?;
+                            .ok_or("fluid relight targeted a chunk outside the loaded scene")?;
                         let mut state = target.data.get(lx, wy as u8, lz)?;
                         state.block_light = block_light;
                         state.sky_light = sky_light;
@@ -3228,7 +3247,7 @@ impl App {
                 None,
             );
         }
-        self.water_runtime = next_water_runtime;
+        self.fluid_runtime = next_fluid_runtime;
         self.aimed_hit = None;
         if let (Some(start), Some(relight_ms), Some(rebuild_ms)) =
             (edit_start, relight_ms, rebuild_ms)
@@ -3300,10 +3319,10 @@ impl App {
             }
         }
         self.target_status = format!(
-            "{} block at ({x},{y},{z}); rebuilt {} dirty chunks; water events {}",
+            "{} block at ({x},{y},{z}); rebuilt {} dirty chunks; fluid events {}",
             if breaking { "broke" } else { "placed" },
             dirty_chunks.len(),
-            water_seed_event_count
+            fluid_seed_event_count
         );
         Ok(edit)
     }
@@ -4131,13 +4150,13 @@ impl App {
                 i32::from(self.saved_health),
             );
             self.controller.accumulate(dt);
-            self.water_runtime.accumulate(dt);
-            while self.water_runtime.ticks_due() > 0 {
-                if let Err(error) = self.tick_water() {
+            self.fluid_runtime.accumulate(dt);
+            while self.fluid_runtime.ticks_due() > 0 {
+                if let Err(error) = self.tick_fluid() {
                     eprintln!(
-                        "beta-viewer water tick paused after unsupported bounded transition: {error}"
+                        "beta-viewer fluid tick paused after unsupported bounded transition: {error}"
                     );
-                    self.water_runtime.clear_clock();
+                    self.fluid_runtime.clear_clock();
                     break;
                 }
             }
