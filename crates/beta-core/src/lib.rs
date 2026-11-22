@@ -19,6 +19,7 @@ pub mod chest_transfer;
 pub mod chunk;
 pub mod chunk_edit;
 pub mod column_growth;
+pub mod crafting;
 pub mod crop_growth;
 pub mod drowning;
 pub mod fall_damage;

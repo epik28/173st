@@ -791,17 +791,19 @@ impl InventoryScreen {
     }
 
     pub fn crafting_stacks(&self) -> ([Option<ItemStack>; 4], Option<ItemStack>) {
-        (
-            self.crafting,
-            beta_core::basic_crafting::result(self.crafting.map(|s| {
-                s.map(|s| beta_core::basic_crafting::Stack {
-                    id: s.id(),
-                    count: s.count(),
-                    damage: s.damage(),
-                })
-            }))
-            .and_then(|s| ItemStack::new(s.id, s.count, s.damage).ok()),
-        )
+        let stacks = self.crafting.map(|stack| {
+            stack.map(|stack| beta_core::basic_crafting::Stack {
+                id: stack.id(),
+                count: stack.count(),
+                damage: stack.damage(),
+            })
+        });
+        // The full registry's every result ID is a constructible ItemStack;
+        // the conversion is still fallible so an unsupported future result
+        // cannot panic the screen.
+        let output = beta_core::crafting::result_2x2(stacks)
+            .and_then(|result| ItemStack::new(result.id, result.count, result.damage).ok());
+        (self.crafting, output)
     }
 
     pub fn crafting_slot_at(
@@ -1172,12 +1174,12 @@ fn same_kind(a: ItemStack, b: ItemStack) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{InventoryScreen, Transition};
     use super::{
-        ItemAtlas, MAIN_SLOT_COUNT, Rect, count_vertices, cursor_cube_vertices, cursor_vertices,
-        hotbar_cube_vertices, hotbar_vertices, item_atlas, item_icon_uv, native_layout,
-        native_vertices,
+        CraftingHit, ItemAtlas, MAIN_SLOT_COUNT, Rect, count_vertices, cursor_cube_vertices,
+        cursor_vertices, hotbar_cube_vertices, hotbar_vertices, item_atlas, item_icon_uv,
+        native_layout, native_vertices,
     };
+    use super::{InventoryScreen, Transition};
     use beta_core::items::{Inventory, ItemStack};
 
     #[test]
@@ -2301,6 +2303,33 @@ mod tests {
         assert_eq!(
             compared, 14,
             "all in-scope native click rows must be checked"
+        );
+    }
+
+    #[test]
+    fn extended_registry_result_is_constructible_and_click_return_semantics_hold() {
+        let mut screen = InventoryScreen::default();
+        assert_eq!(
+            screen.key_event(true, false, true, false, true),
+            Transition::Opened
+        );
+        // Lever (native ID 69) was previously unsupported by the item registry.
+        screen.crafting[0] = Some(ItemStack::new(280, 1, 0).unwrap());
+        screen.crafting[2] = Some(ItemStack::new(4, 1, 0).unwrap());
+        let (grid, output) = screen.crafting_stacks();
+        assert_eq!(grid, screen.crafting);
+        assert_eq!(output, Some(ItemStack::new(69, 1, 0).unwrap()));
+        let mut inventory = Inventory::new();
+        assert!(screen.click_crafting(&mut inventory, CraftingHit::Result, false));
+        assert_eq!(
+            screen.cursor_stack(),
+            Some(ItemStack::new(69, 1, 0).unwrap())
+        );
+        assert!(screen.crafting.iter().all(Option::is_none));
+        assert!(screen.return_cursor(&mut inventory));
+        assert_eq!(
+            inventory.stack_at(0).unwrap(),
+            Some(ItemStack::new(69, 1, 0).unwrap())
         );
     }
 }

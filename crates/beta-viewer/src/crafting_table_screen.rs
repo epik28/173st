@@ -107,13 +107,16 @@ impl CraftingTableScreen {
 
     #[must_use]
     pub fn result_stack(&self) -> Option<ItemStack> {
-        let output = beta_core::table_crafting::result(self.grid.map(|stack| {
+        let stacks = self.grid.map(|stack| {
             stack.map(|stack| beta_core::basic_crafting::Stack {
                 id: stack.id(),
                 count: stack.count(),
                 damage: stack.damage(),
             })
-        }))?;
+        });
+        // Full-registry lookup; every frozen native result is supported by the
+        // item registry, so previously silent unsupported outputs now appear.
+        let output = beta_core::crafting::result_3x3(stacks)?;
         ItemStack::new(output.id, output.count, output.damage).ok()
     }
 
@@ -644,5 +647,32 @@ mod tests {
         assert_eq!(inventory.stack_at(1).unwrap(), Some(stack(280, 1)));
         assert!(screen.grid_stacks().iter().all(Option::is_none));
         assert_eq!(screen.cursor_stack(), None);
+    }
+
+    #[test]
+    fn metadata_slab_result_is_constructible_and_click_consumes_one_recipe() {
+        let mut screen = CraftingTableScreen::new();
+        screen.open();
+        for slot in [0, 1, 2] {
+            screen.grid[slot] = Some(stack(4, 1));
+        }
+        // Native result 44:3:3 is a constructible ItemStack after the limits
+        // extension; the old table hardcoded only a subset of result IDs.
+        assert_eq!(
+            screen.result_stack(),
+            Some(ItemStack::new(44, 3, 3).unwrap())
+        );
+        assert!(screen.click_slot(CraftingTableHit::Result, false));
+        assert_eq!(
+            screen.cursor_stack(),
+            Some(ItemStack::new(44, 3, 3).unwrap())
+        );
+        assert!(screen.grid.iter().all(Option::is_none));
+        let mut inventory = Inventory::new();
+        assert!(screen.return_cursor(&mut inventory));
+        assert_eq!(
+            inventory.stack_at(0).unwrap(),
+            Some(ItemStack::new(44, 3, 3).unwrap())
+        );
     }
 }

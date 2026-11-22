@@ -1,5 +1,8 @@
-//! Small, native-observed subset of the player inventory's 2×2 recipes.
-//! This does not implement crafting-slot interaction or the complete recipe set.
+//! Player inventory 2×2 crafting entry point.
+//!
+//! The public `Stack` type and `result` signature are preserved; lookup now
+//! delegates to the complete frozen registry in [`crate::crafting`]. Slot
+//! interaction remains in the viewer screens.
 
 /// An ingredient or result; `damage` is item metadata, not stack size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -9,91 +12,11 @@ pub struct Stack {
     pub damage: u16,
 }
 
-/// Find one of the bounded recipes captured in `basic_crafting/*.tsv`.
-/// Slots are row-major. Additional ingredients prevent a match.
+/// Find the first matching recipe in the full native registry.
+/// Slots are row-major; additional ingredients prevent a match.
 #[must_use]
 pub fn result(slots: [Option<Stack>; 4]) -> Option<Stack> {
-    if slots.iter().flatten().any(|stack| {
-        stack.count == 0
-            || !(stack.damage == 0
-                || matches!(stack.id, 5 | 17)
-                || stack.id == 351 && stack.damage <= 15
-                || stack.id == 263 && stack.damage == 1)
-    }) {
-        return None;
-    }
-    let ids = slots.map(|stack| stack.map(|s| s.id).unwrap_or(0));
-    let (id, count, damage) = if ids.iter().filter(|&&id| id != 0).count() == 1 && ids.contains(&22)
-    {
-        (351, 9, 4)
-    } else if ids.iter().filter(|&&id| id != 0).count() == 1
-        && ids.iter().any(|&id| matches!(id, 41 | 42 | 57))
-    {
-        let block = *ids.iter().find(|&&id| id != 0)?;
-        (
-            match block {
-                41 => 266,
-                42 => 265,
-                57 => 264,
-                _ => unreachable!(),
-            },
-            9,
-            0,
-        )
-    } else if ids.iter().filter(|&&id| id == 17).count() == 1
-        && ids.iter().filter(|&&id| id != 0).count() == 1
-    {
-        (5, 4, 0)
-    } else if ids.iter().filter(|&&id| id == 352).count() == 1
-        && ids.iter().filter(|&&id| id != 0).count() == 1
-    {
-        (351, 3, 15)
-    } else if ids.iter().filter(|&&id| id == 351).count() == 2
-        && ids.iter().filter(|&&id| id != 0).count() == 2
-    {
-        let mut dyes = slots.iter().flatten().map(|stack| stack.damage);
-        let a = dyes.next()?;
-        let b = dyes.next()?;
-        let mixed = match (a.min(b), a.max(b)) {
-            (0, 15) => 8,
-            (1, 4) => 5,
-            (1, 11) => 14,
-            (1, 15) => 9,
-            (2, 4) => 6,
-            (2, 15) => 10,
-            (4, 15) => 12,
-            (5, 9) => 13,
-            (8, 15) => 7,
-            _ => return None,
-        };
-        (351, 2, mixed)
-    } else if ids.iter().filter(|&&id| id == 35).count() == 1
-        && ids.iter().filter(|&&id| id == 351).count() == 1
-        && ids.iter().filter(|&&id| id != 0).count() == 2
-    {
-        let wool = slots.iter().flatten().find(|stack| stack.id == 35)?;
-        let dye = slots.iter().flatten().find(|stack| stack.id == 351)?;
-        if wool.damage != 0 {
-            return None;
-        }
-        (35, 1, 15 - dye.damage)
-    } else if matches!(ids, [263, 0, 280, 0] | [0, 263, 0, 280]) {
-        (50, 4, 0)
-    } else {
-        match ids {
-            [5, 0, 5, 0] | [0, 5, 0, 5] => (280, 4, 0),
-            [5, 5, 0, 0] | [0, 0, 5, 5] => (72, 1, 0),
-            [5, 5, 5, 5] => (58, 1, 0),
-            [265, 0, 0, 265] | [0, 265, 265, 0] => (359, 1, 0),
-            [287, 287, 287, 287] => (35, 1, 0),
-            [336, 336, 336, 336] => (45, 1, 0),
-            [332, 332, 332, 332] => (80, 1, 0),
-            [337, 337, 337, 337] => (82, 1, 0),
-            [348, 348, 348, 348] => (89, 1, 0),
-            _ => return None,
-        }
-    };
-    Some(Stack { id, count, damage })
+    crate::crafting::result_2x2(slots)
 }
 
 #[cfg(test)]

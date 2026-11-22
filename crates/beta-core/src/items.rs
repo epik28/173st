@@ -17,28 +17,36 @@ pub struct ItemKind {
 
 impl ItemKind {
     pub fn from_native_id(id: u16) -> Result<Self, ItemError> {
+        // Block and item IDs proved by tests/fixtures/crafting_registry/limits.tsv
+        // (native `iz.c()`). The 26 IDs newly added for CRAFTS-001 are exactly
+        // 23, 25, 27, 28, 29, 33, 37, 38, 39, 40, 44, 46, 51, 53, 65, 66, 67,
+        // 69, 70, 76, 77, 84, 85, 86, 91 and 96; none was guessed.
         let max_stack = match id {
             1
             | 3..=6
             | 12..=15
             | 17
             | 18
-            | 22
-            | 24
+            | 22..=25
+            | 27..=29
+            | 33
             | 35
-            | 41
-            | 42
-            | 45
-            | 47
-            | 48..=50
-            | 54
+            | 37..=42
+            | 44..=47
+            | 48..=51
+            | 53..=54
             | 56..=58
             | 61
+            | 65..=67
+            | 69..=70
             | 72
+            | 76..=77
             | 80
             | 82
-            | 87
-            | 89 => 64,
+            | 84..=87
+            | 89
+            | 91
+            | 96 => 64,
             // Queried through iz.c() in the pinned Beta 1.7.3 client.
             256..=359 => match id {
                 262..=266
@@ -106,10 +114,13 @@ impl ItemKind {
     }
 
     /// Largest supported stack data value; variants are not durability.
+    /// Slab damage 3 is a native recipe result (`4:1:-1 ×3 → 44:3:3`) in the
+    /// frozen registry, not a guessed durability limit.
     pub const fn max_stack_data(self) -> u16 {
         match self.id {
             17 | 18 | 35 | 351 => 15,
             5 | 6 => 3,
+            44 => 3,
             263 => 1,
             _ => self.max_damage(),
         }
@@ -906,5 +917,47 @@ mod tests {
         assert_eq!(item, stack(1, 5));
         assert!(!inventory.remove_one_by_id(3));
         assert_eq!(inventory, before);
+    }
+
+    #[test]
+    fn crafting_registry_limits_match_native_fixture() {
+        let mut covered = 0;
+        for row in include_str!("../../../tests/fixtures/crafting_registry/limits.tsv")
+            .lines()
+            .skip(12)
+        {
+            let fields: Vec<_> = row.split('\t').collect();
+            assert_eq!(fields.len(), 3, "bad limits row {row}");
+            let id: u16 = fields[0].parse().unwrap();
+            let count_limit: u8 = fields[1].parse().unwrap();
+            let damage_limit: u16 = fields[2].parse().unwrap();
+            let kind = ItemKind::from_native_id(id).unwrap_or_else(|_| panic!("missing ID {id}"));
+            assert_eq!(kind.max_stack(), count_limit, "stack limit for ID {id}");
+            assert_eq!(kind.max_damage(), damage_limit, "damage limit for ID {id}");
+            assert!(ItemStack::new(id, count_limit, damage_limit).is_ok());
+            covered += 1;
+        }
+        assert_eq!(covered, 143);
+    }
+
+    #[test]
+    fn every_frozen_recipe_result_is_a_constructible_stack() {
+        let mut results = 0;
+        for row in include_str!("../../../tests/fixtures/crafting_registry/native.tsv")
+            .lines()
+            .skip(12)
+        {
+            let fields: Vec<_> = row.split('\t').collect();
+            assert_eq!(fields.len(), 8, "bad recipe row {row}");
+            let id: u16 = fields[5].parse().unwrap();
+            let count: u8 = fields[6].parse().unwrap();
+            let damage: u16 = fields[7].parse().unwrap();
+            assert!(
+                ItemStack::new(id, count, damage).is_ok(),
+                "unconstructible result {row}"
+            );
+            results += 1;
+        }
+        assert_eq!(results, 151);
     }
 }

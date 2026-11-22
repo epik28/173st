@@ -1,5 +1,90 @@
 # Отчёт Gemini / agy
 
+## CRAFTS-001-A01 — полный реестр рецептов и интеграция (эта сессия)
+
+- Задача: `CRAFTS-001-A01` (по назначению координатора в этом worktree входит
+  также объём карточки A02: зонд и подключение к экранам). Worktree
+  `/home/andrew/173st/crafts-a01`, ветка `agents/crafts-a01`, модель Hy4 flash
+  Free (opencode), без делегирования. Итоговая ревизия — коммит с этим разделом;
+  точный SHA выводится Git после коммита и сообщается координатору в отчёте.
+  Родительский рубеж — `8a499b9` (CRAFTS-001-C01, принятый нативный oracle).
+- Прочитаны полностью `docs/tasks/CRAFTS-001.md`, `AGENTS.md`, `docs/workflow.md`,
+  `docs/handoffs/codex.md`, затем `tests/fixtures/crafting_registry/provenance.md`,
+  `audit.json`, `tools/oracle/crafting_registry_check.py` и оба замороженных TSV.
+  Фикстуры `native.tsv` (SHA `fd43f114…c47c49`) и `limits.tsv`
+  (SHA `8af15e37…c09c3b63`) не изменялись.
+- Файлы: новый `crates/beta-core/src/crafting.rs` (таблица на 151 рецепт,
+  compiled-in из C01 TSV, unified matcher), новые unit-тесты в нём же;
+  `crates/beta-core/src/basic_crafting.rs` и `table_crafting.rs` сохраняют
+  публичные `Stack`/`result` и делегируют unified matcher; `items.rs`
+  дополнен 26 ID из `limits.tsv` (23,25,27,28,29,33,37,38,39,40,44,46,51,53,
+  65,66,67,69,70,76,77,84,85,86,91,96; все count limit 64, damage limit 0),
+  плюс `44 => 3` в `max_stack_data` — это не догадка, а нативный результат
+  `4:1:-1 ×3 → 44:3:3` из закреплённого реестра; `lib.rs` регистрирует модуль.
+  Новый детерминированный зонд `crates/beta-core/examples/crafting_registry_probe.rs`.
+  `inventory_screen.rs` и `crafting_table_screen.rs` теперь получают результат
+  из unified matcher; semantics result-click и return_cursor сохранены.
+  Раздел в этом handoff. Ни `tools/*`, ни fixtures, ни чужие worktree не тронуты.
+- Нативная семантика: порядок реестра и FIRST match (120 shaped, затем 31
+  shapeless); для shaped — все трансляции в сетке 2×2/3×3 и горизонтальное
+  зеркало, пустые ячейки шаблона требуют пустых слотов, лишний предмет ломает
+  совпадение; для shapeless — мультимножество с равным числом элементов;
+  `damage == -1` — wildcard; `count` ингредиента при совпадении игнорируется;
+  результат — точные `id/count/damage`. Встроенная таблица проверяется
+  unit-тестом построчно против `include_str!` C01 TSV (151/120/31, 642
+  ингредиента, 204 wildcard, 143 ID).
+- Покрытие: **151 рецепт** вместо прежних 96, то есть **+55 ранее непокрытых**;
+  каждый из 151 рецептов имеет положительный case в зонде и номерной тест.
+- Зонд читает тот же C01 TSV со stdin (в `C02` следует подавать байтовую копию
+  `native.tsv` как `input.tsv`, SHA `fd43f114…c47c49`), строго проверяет header,
+  JAR hash, все 10 class-hash строк, 151 row, канонические поля и summary
+  (151/120/31/642/204/143), а при любой ошибке ничего не пишет в stdout
+  (exit 2, диагностика в stderr). Вывод самописывающий: шапка
+  `#CRAFTING_REGISTRY_PROBE\t1\t<native sha>\t<case count>`, строка заголовка
+  `#case\tvariant\twidth\theight\tcells\tresult_id\tresult_count\tresult_damage`
+  и 683 строки вида `<index>\t<variant>\t<w>\t<h>\t<id:count:damage,...|->\t<id|->\t<count|->\t<damage|->`.
+  Варианты: `positive` 151, `count_one` 151, `wildcard_alt` 56, `extra_item` 129,
+  `wrong_metadata` 122, `wrong_position` 74; 300 near-miss строки дают `-`.
+  Каждая строка содержит точную сетку, чтобы Java-эталон C02 мог воспроизвести
+  тот же `InventoryCrafting`.
+- Точные команды и результаты в этом worktree:
+  - `cargo test --locked --offline -p beta-core` → PASS: 226 lib-тестов,
+    0 failures; все замороженные crafting-фикстуры (basic/table/armor/dye/wool/
+    block_pack/shears/lapis) зелёны без изменений; 5 unit-тестов зонда PASS;
+    integration/doc тесты PASS.
+  - `cargo test --locked --offline -p beta-viewer --all-targets` → PASS:
+    105 lib + 201 viewer (3 ignored) + все target-бинарники, 0 failures.
+  - `cargo clippy --locked --offline -p beta-core -p beta-viewer --all-targets -- -D warnings` → PASS.
+  - `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS.
+  - `cargo run --locked --offline -q -p beta-core --example crafting_registry_probe < tests/fixtures/crafting_registry/native.tsv` →
+    PASS: 683 детерминированные строки, шапка с SHA `fd43f114…c47c49`.
+  - `python3 tools/check.py` намеренно НЕ запускался: полную приёмку делает
+    координатор в C02.
+- Что доказано: таблица Rust байтово-эквивалентна закреплённому нативному
+  реестру (построчная сверка в тесте), unified matcher воспроизводит все 151
+  положительных рецепта в 2×2 и где применимо в 3×3, wildcard и игнорирование
+  count подтверждены отдельными тестами и вариантами зонда, а все прежние
+  нативные фикстуры остались зелёными. Все 26 новых ID и их лимиты взяты
+  только из `limits.tsv`; каждый из 151 результатов теперь строится как
+  `ItemStack` (отдельный тест).
+- Ограничения: это таблица рецептов и её lookup, а не полная механика крафта:
+  нет плавки/топлива, прочности инструментов, голода, timing потребления,
+  world/save записи и GUI pixel parity. Новые блочные ID (<256) имеют
+  подтверждённые stack/damage limits, но не имеют верифицированных atlas tile
+  в доступных фикстурах, поэтому их иконки по-прежнему не рисуются (stack
+  существует и выдаётся корректно). Зонд проверен на Rust и на строгом парсинге;
+  сравнение с Java ещё не выполнялось — C02 обязателен. В
+  `docs/tasks/status/agy.json` записи `CRAFTS-001` нет; она не выдумывалась.
+  Отметка `agent_session.py start agy` не ставилась: ветка `agents/crafts-a01`
+  не совпадает с ожидаемой `agy/development`, чужую отметку не трогал.
+- Следующий шаг: координатору принять этот SHA и выполнить C02:
+  `python3 tools/oracle/crafting_registry_check.py`,
+  `python3 tools/parity/run.py crafting --strict`,
+  `cargo test --locked --offline -p beta-core`,
+  `cargo run --locked --offline -p beta-core --example crafting_registry_probe < tests/fixtures/crafting_registry/input.tsv`
+  (input.tsv = байтовая копия native.tsv) и `python3 tools/check.py`.
+
+
 ## FLUID-001-A01 — follow-up required
 
 Codex review found that the initial implementation does not match the C01 fixture: water-above has native side-only geometry (24 vertices), solid cardinal neighbors hide their shared face, and the emitted UV words differ from native. A01 remains pending. The repair must compare every ordered vertex and all eight native words across all 44 rows in `tests/fixtures/fluid/` before acceptance. A02 has not started.
