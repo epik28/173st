@@ -45,6 +45,16 @@
 - Оптимизации допустимы только при сохранении наблюдаемого состояния и вида.
 - Не добавлять механики из более поздних версий Minecraft без явного запроса.
 
+## Активные назначения
+
+| Агент | Задача | Worktree / ветка | Область |
+| --- | --- | --- | --- |
+| coordinator | полный билд, очередь, приёмка, handoff тестировщикам | `codex/` · `codex/verification` | общие контракты, статусы, `main` |
+| executor | CRAFTS-001-C01 — нативный oracle рецептов | `crafts-c01-oracle/` · `agents/crafts-c01-oracle` | `tools/oracle/src/RecipeRegistryOracle.java`, `tools/oracle/crafting_registry_check.py`, `tests/fixtures/crafting_registry/*`, `tests/python/test_crafting_registry.py` |
+
+Разрешение на делегирование и лимит 100 живых агентов даны пользователем.
+Дочерние агенты получают непересекающиеся области файлов и лимит потомков.
+
 ## Текущие разведывательные агенты (read-only)
 
 | Область | Что мапит |
