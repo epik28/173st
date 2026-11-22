@@ -22,6 +22,7 @@ pub mod column_growth;
 pub mod crafting;
 pub mod crop_growth;
 pub mod drowning;
+pub mod entities;
 pub mod fall_damage;
 pub mod falling_entity_tick;
 pub mod farmland_tick;
