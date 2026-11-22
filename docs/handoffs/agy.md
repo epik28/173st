@@ -90,8 +90,9 @@
   `/home/andrew/173st/fluids-a01`. Модель Hy4 flash Free (opencode), без
   делегирования; чужие worktree и refs не трогались. Родительская ревизия
   `d176967` (FLUIDS-001-C01 уже принят в `codex/verification`).
-- SHA коммита с кодом: **указан следующим коммитом** (этот раздел дописан
-  после коммита, чтобы не менять SHA реализацию).
+- SHA коммита с кодом: `6cd38ff8767f0868acaac96f3a812477f9d331d6`
+  (`FLUIDS-001-A01: pure water/lava fluid transition and strict native-corpus
+  probe`). Текущий handoff с точным SHA зафиксирован следующим коммитом.
 - Файлы: `crates/beta-core/src/fluids.rs` (новый публичный API и чистый
   переход), `crates/beta-core/src/lib.rs` (только `pub mod fluids;`),
   `crates/beta-core/examples/fluids_tick_probe.rs`,
