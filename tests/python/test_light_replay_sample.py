@@ -20,6 +20,10 @@ def row(edit, light=0, ids=0, metadata=0, material=0, combined=0, samples=250):
             f'{metadata}\t{material}\t{combined}')
 
 
+@unittest.skipUnless(
+    (ROOT / 'artifacts/light-replay/native.tsv').is_file(),
+    'requires local ignored light-replay artifacts (captured in the Codex worktree)',
+)
 class LightReplaySampleTests(unittest.TestCase):
     def test_committed_pins_match(self):
         summary = json.loads(checker.SUMMARY.read_text())

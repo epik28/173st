@@ -13,6 +13,10 @@ tool = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tool)
 
 
+@unittest.skipUnless(
+    (ROOT / 'artifacts/light-replay/native.tsv').is_file(),
+    'requires local ignored light-replay artifacts (captured in the Codex worktree)',
+)
 class LightReplayFrameTests(unittest.TestCase):
     def test_build_prism_uses_region_subdirectory_and_returns_root(self):
         with tempfile.TemporaryDirectory(dir=tool.ARTIFACTS) as local:

@@ -15,6 +15,10 @@ def state(phase, x, y, z, bid, block, sky):
     return f'state\treplay\t{phase}\t{x}\t{y}\t{z}\t{bid}\t0\t{block}\t{sky}'
 
 
+@unittest.skipUnless(
+    (ROOT / 'artifacts/light-replay/native.tsv').is_file(),
+    'requires local ignored light-replay artifacts (captured in the Codex worktree)',
+)
 class LightReplayDirtyTests(unittest.TestCase):
     def test_neighbors_mirror_rust_chunk_edge_rule(self):
         self.assertEqual(checker.neighbors(0), [-1, 0])

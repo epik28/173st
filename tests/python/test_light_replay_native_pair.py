@@ -22,6 +22,10 @@ pair = load('light_replay_pair_check',
             ROOT / 'tools/oracle/light_replay_pair_check.py')
 
 
+@unittest.skipUnless(
+    (ROOT / 'artifacts/light-replay/native.tsv').is_file(),
+    'requires local ignored light-replay artifacts (captured in the Codex worktree)',
+)
 class NativePairTests(unittest.TestCase):
     def test_stage_save_uses_region_subdir(self):
         with tempfile.TemporaryDirectory(dir=native.ARTIFACTS) as local:

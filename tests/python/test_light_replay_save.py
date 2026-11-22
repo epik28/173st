@@ -15,6 +15,10 @@ checker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(checker)
 
 
+@unittest.skipUnless(
+    (ROOT / 'artifacts/light-replay/native.tsv').is_file(),
+    'requires local ignored light-replay artifacts (captured in the Codex worktree)',
+)
 class LightReplaySaveTests(unittest.TestCase):
     def test_writer_pin_matches(self):
         config = json.loads(checker.FIXTURE.read_text())

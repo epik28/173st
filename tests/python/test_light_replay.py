@@ -17,6 +17,10 @@ replay = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(replay)
 
 
+@unittest.skipUnless(
+    (ROOT / 'artifacts/light-replay/native.tsv').is_file(),
+    'requires local ignored light-replay artifacts (captured in the Codex worktree)',
+)
 class LightReplayFixtureTests(unittest.TestCase):
     def test_pins_match_committed_files(self):
         summary = json.loads((FIXTURE / 'summary.json').read_text())

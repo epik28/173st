@@ -14,6 +14,10 @@ tool = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tool)
 
 
+@unittest.skipUnless(
+    (ROOT / 'artifacts/light-replay/native.tsv').is_file(),
+    'requires local ignored light-replay artifacts (captured in the Codex worktree)',
+)
 class LightReplayPoseTests(unittest.TestCase):
     def test_patch_pins_rotation_and_rejects_missing_tag(self):
         with tempfile.TemporaryDirectory(dir=tool.ARTIFACTS) as local:
