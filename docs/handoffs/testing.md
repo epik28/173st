@@ -5,23 +5,38 @@
 закреплённый клиент Beta 1.7.3 (`af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`),
 очередь `docs/tasks/queue.json` и карточки в `docs/tasks/`. Ответы по-русски.
 
-## 1. Состояние билда (последний прогон)
+## 1. Состояние билда (финальная интеграция 2026-11-22)
 
-- Worktree: `codex/`, ветка `codex/verification`, коммит `3f52ef0`, дерево чистое.
-- Сессия `codex` активна; очередь выдаёт `LIGHT-UPDATE-002-C01` (`resume`).
-- `cargo build --workspace --all-targets --locked --offline` → **PASS** (11.6 s).
-- `python3 tools/check.py` → **PASS**: 325 Python-тестов (18 opt-in skips), `cargo fmt`,
-  `cargo check`, `cargo clippy -- -D warnings`, all-target и doc tests.
+- Интеграционная ревизия: `main` и `codex/verification` на `8971f73`
+  (дальше — коммит с обновлением этой инструкции).
+- `cargo build --workspace --all-targets --locked --offline` → **PASS**.
+- `python3 tools/check.py` → **PASS**: 369 Python-тестов (21 opt-in skip),
+  `cargo fmt`, `cargo check`, `cargo clippy -D warnings`, all-target и doc tests.
 - `git diff --check` → PASS.
 
 `tools/check.py` НЕ заменяет strict parity: группы ниже запускаются отдельно.
+На интеграционной ревизии 19 групп строгой проверки дали `pass` с нулевым
+`mismatch_count`: `rng`, `rng-extended`, `chunk`, `nbt`, `math`, `java`,
+`geometry`, `color`, `light`, `movement`, `fluid`, `block`, `items`,
+`water-tick`, `water-schedule`, `fluids-tick`, `crafting`, `worldgen`, `entities`.
+Группы `region`, `view`, `world` в текущем
+окружении дают **`error`** с причиной `source size/hash mismatch` — это сработал
+защитный хеш локального исходного мира, а не дефект кода. Повторять после
+обновления локального baseline пользователя; выдавать за `pass` запрещено.
+
+Оценка готовности после принятой интеграции — **≈55%** (было ≈53%).
 
 ## 2. Что сделано к моменту передачи
 
 - Полный рабочий срез клиента: чтение Beta NBT/McRegion, меню и выбор сохранения,
   рендер 5×5 чанков, управление, ограниченные взаимодействия с блоками, инвентарь,
-  крафт, часть выживания, свет и вода. Оценка ≈53% (общая оценка не повышалась без
-  принятой интеграции).
+  крафт, часть выживания, свет и вода.
+- **Новое в этой интеграции:** CRAFTS-001 — все 151 нативный рецепт с корректным
+  порядком и wildcard; FLUIDS-001 — bounded физика воды и лавы в core и viewer
+  (20 Hz, delay 5/30, due-порядок, атомарность, dirty chunks); WORLDGEN-001 —
+  30 чанков базовой генерации байт-в-байт (core); ENTITIES-001 — 64 решения
+  мобов (core). Viewer-интеграции у worldgen и мобов пока нет.
+- Оценка готовности после принятой интеграции — ≈55%.
 - `LIGHT-UPDATE-002-C01`: нативный replay 23 правок, 0 расхождений block/sky-light и
   ID на всех 294912 клетках каждого шага; отдельно зафиксированное расхождение
   metadata bit8 листвы (native lifecycle не реализован).
