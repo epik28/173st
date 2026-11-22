@@ -76,8 +76,10 @@
   делегирования. Чужие worktree, ref и статус-JSON не трогались.
 - Принятые prerequisites: `CRAFTS-001-C01` (`8a499b9`, нативный oracle) и
   `CRAFTS-001-A01` (`d205702`, 151 рецепт + зонд). Родительская ревизия этой
-  работы — `d20570210730ebc6f7ead03d960605c189856578`. SHA коммита C02
-  сообщается координатору в итоговом отчёте и записывается в конце раздела.
+  работы — `d20570210730ebc6f7ead03d960605c189856578`. **SHA коммита C02:
+  `8812c0686b2654a326c87c50153560a4c0ca0a5f`**
+  (`CRAFTS-001-C02: strict crafting registry parity runner and retained-evidence
+  review`); все итоговые проверки выполнены на этой чистой ревизии.
 - Прочитаны полностью `docs/tasks/CRAFTS-001.md`, `docs/parity-testing.md`,
   `AGENTS.md`, `docs/handoffs/codex.md`, `docs/handoffs/agy.md`, а также
   `tools/oracle/crafting_registry_check.py`,
@@ -123,21 +125,42 @@
   повторный вызов компаратора. `--mutations` отклоняет шесть синтетических
   мутаций: изменённое поле результата, переставленную строку, отсутствующую
   строку, лишнюю строку, неверный хеш и удалённый процесс.
-- Точные команды и результаты (чистая ревизия, итоговый путь отчёта и SHA
-  уточняются после финального прогона — см. добавление ниже):
-  - `python3 tools/parity/run.py list` → группа `crafting` видна;
-  - `python3 tools/parity/run.py crafting --strict` → **pass**, exit 0,
-    `case_count=151`, `probe_case_count=683`, `mismatch_count=0`;
-  - `python3 tools/parity/crafting_review.py <report> --mutations` → PASS,
-    mutations rejected=6;
-  - `python3 -m unittest tests.python.test_crafting_runner -v` → PASS;
-  - `python3 tools/oracle/crafting_registry_check.py` → PASS;
-  - `cargo test --locked --offline -p beta-core` → PASS;
-  - `python3 tools/check.py`, `git diff --check` → см. итоговую запись.
+- Точные команды и результаты на чистой ревизии `8812c06`:
+  - `python3 tools/parity/run.py list` → exit 0, группа `crafting` видна;
+  - `python3 tools/oracle/crafting_registry_check.py` → exit 0, PASS: 151
+    рецепт (120 `is` / 31 `tt`), два одинаковых capture, native SHA
+    `fd43f11455c9d138fc7dadc9595485bd1fc0341ae4aae4aef87888ccf4c47c49`, limits
+    SHA `8af15e37057f13cb965798e2d10d5056ed6cb2c9137d16a4b3516977c09c3b63`;
+  - `python3 tools/parity/run.py crafting --strict` → exit 0, **pass**,
+    причина `all 151 native recipe results match the Rust probe exactly`,
+    `case_count=151`, `probe_case_count=683`, `mismatch_count=0`, `duration_ms≈5194`;
+  - `python3 tools/parity/crafting_review.py artifacts/parity/crafting/run-_iiar980/report.json --mutations`
+    → exit 0, `PASS: saved crafting evidence; mutations rejected=6; cases=151; mismatches=0`;
+  - `python3 -m unittest tests.python.test_crafting_runner -v` → exit 0,
+    **8 PASS**, 0 failures;
+  - `cargo test --locked --offline -p beta-core` → exit 0, все lib/integration/
+    doc-тесты PASS (включая 226 lib-тестов A01);
+  - `git diff --check` → exit 0;
+  - `python3 tools/check.py` → exit 1: 362 теста, 20 skip, **1 failure и 7 errors —
+    все из набора `test_light_replay*` (LIGHT-UPDATE-002)** из-за отсутствия в
+    этом свежем worktree игнорируемых артефактов `artifacts/light-replay/`
+    (`FileNotFoundError`, `pinned native replay capture is missing`). К
+    CRAFTS-001 отношения не имеют, не исправлялись и не маскировались; все новые
+    crafting-тесты в этом прогоне прошли. Rust fmt/check/clippy в check.py до
+    Python-ошибки не дошли, поэтому отдельно не заявлены.
+- Итоговый отчёт: `artifacts/parity/crafting/run-_iiar980/report.json`
+  (в Git не коммитится, путь зафиксирован в этом handoff). `rust_dirty=false`,
+  `rust_revision=8812c0686b2654a326c87c50153560a4c0ca0a5f`.
 - Хеши: JAR `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`;
-  `native.tsv`/`input.tsv` `fd43f11455c9d138fc7dadc9595485bd1fc0341ae4aae4aef87888ccf4c47c49`;
-  зонд `crates/beta-core/examples/crafting_registry_probe.rs`
-  `8d7de95514295ed7ea5e99fa17a5f20729b1bac0b53e4fe7b128bb44ef777a2b`.
+  `native.tsv`/`input.tsv`/reference output
+  `fd43f11455c9d138fc7dadc9595485bd1fc0341ae4aae4aef87888ccf4c47c49`;
+  Rust probe stdout (оба прогона)
+  `81c51849e0f26d8c6b823895ef2df65bf7b8658d49ac5ee410deeae59670ef9b`;
+  probe source `crates/beta-core/examples/crafting_registry_probe.rs`
+  `8d7de95514295ed7ea5e99fa17a5f20729b1bac0b53e4fe7b128bb44ef777a2b`;
+  probe binary `5c590b5bfed20182fa90cd32abf1b04244cf51cc6e4e63a3c81ec6689cd60c99`;
+  10 class SHA и Java adapter SHA записаны в отчёте и совпадают с
+  `tests/fixtures/crafting_registry/audit.json`.
 - Что доказано: Java и Rust действительно выполнялись в одном прогоне; два
   нативных capture байтово совпали; все 151 нативных результатов рецептов
   совпадают с Rust зондом дословно и в порядке; 683 строки зонда
@@ -147,11 +170,15 @@
   (канонический порядок и согласие вариантов), а не как отдельный Java-запрос —
   отдельного Java-адаптера для 683 сеток в C01 нет и он не мог быть добавлен
   без нарушения владения файлами. Нет плавки/топлива, прочности, голода, GUI
-  pixel parity, world/save записей. `tools/check.py` может показать
-  падения artifact-dependent тестов других сессий в свежем worktree — это
-  не исправлялось и не маскировалось.
-- Следующий шаг: координатору (C03) принять этот SHA, выполнить интеграцию в
-  `main` и повторить приёмку на общей ревизии; обновлять progress/estimate
+  pixel parity, world/save записей. Live-сравнение привязано к закреплённому
+  клиентскому JAR и нативному реестру `hk/is/tt/iz`; это не проверка полного
+  игрового процесса. `python3 tools/check.py` в этой worktree завершился exit 1 только
+  из-за восьми artifact-dependent тестов LIGHT-UPDATE-002 без артефактов
+  `artifacts/light-replay/`; это не исправлялось и не маскировалось.
+- Следующий шаг: координатору (C03) принять `8812c0686b2654a326c87c50153560a4c0ca0a5f`,
+  выполнить интеграцию C01+A01+A02+C02 в `main` и повторить приёмку на общей
+  ревизии (в том числе `python3 tools/parity/run.py crafting --strict` и
+  `python3 tools/check.py` с наличными артефактами); обновлять progress/estimate
   только после принятой интеграции.
 
 ## CRAFTS-001-C01 — нативный reflective oracle полного реестра рецептов (эта сессия)
