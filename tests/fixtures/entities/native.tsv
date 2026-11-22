@@ -1,0 +1,498 @@
+#ENTITIES_NATIVE 1 af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+#class_sha256 sn b53107a5bdd5ff92637582aaed4fd49366443a11cba96cef0a6ad719e197b7be
+#class_sha256 ls b70fbb1499cd1b37ef27dd5dec7637c7338439ef03fe13012dca93fb2326d078
+#class_sha256 gs 52e2d97748d9a306703e018822fece7d0ef9ca8ddf3448a1d0e568f2fbe29202
+#class_sha256 ii ab344d121ef7f2adfb4e7625020bb924d8a7f80a8eebe61d37909916f51b7e7a
+#class_sha256 bg 1ec2f78d6b83857057aba06f728e62b4559fdfc54f0f98a2c79735e3ef21f991
+#class_sha256 gz 1754401116a87cd6237ccf135a4703affee9087d44a856fcd66f099801795088
+#class_sha256 jc 2097eee35d1de249a4bb5fa097e54bed51783c04349f7d2907d6013a1a41da21
+#class_sha256 fw 1be5650e3527a05a418a85e13b3651fb858b322003ae8dbde15c5ef31e36c660
+#class_sha256 dh 46cf2daccf44a8f3cd16b1b1b0abb73a949ce98beee3057591948348c1a08611
+#class_sha256 d 3c21b8d3e20430f8ef8f1deff88a4cbd9c10c1461ef978541e11c0fd5beb1bb5
+#class_sha256 hl 403c67f6e31523ad11931b707effdaedf34a49154b9e1138b7d55ef5b3b1f665
+#class_sha256 ju 0e9cdae6a5ae0ea2e6199e0d690fd8c7d93c056cf0696de33f66c401d997fb25
+#class_sha256 cy 7c02938b60b4198e68f8565a3f178b00ff86b1c3e67cefba325eed8e462ce653
+#class_sha256 fd b91d4726c43ed2dad1a72fd8d925eaded8a7c365af5d9f37c3ad101b957a4100
+#class_sha256 eq 81a4cf4a682b2c830e78160d944aa71342e2f6b6d415863c9f18600b08cd191f
+#class_sha256 iz 3e8a07bf8c43729c8367bab454af876e698505620f230e012432c04e3828d6d6
+#class_sha256 nu a1a5701ec2180d01ddc604cc8c2e5aff1176b10faf83bdb64d2f1cc8c806ac4a
+#row registry name class id in_scope
+#row damage case_id mob seed tick input health_before amount by_before applied health_after by Z au aa ab av events
+#row drops case_id mob seed tick input item_id count events
+#row wander case_id mob seed tick input path_len tx ty tz events
+#row target case_id mob seed tick input found tx ty tz
+#row ai case_id mob seed tick input av ae path_len target_found attack_cooldown player_health events
+#row path case_id mob seed tick input found len nx ny nz finished entity_path_found entity_path_len
+#row spawn case_id mob seed tick input delay_before delay_after delay_bits spawned x_bits y_bits z_bits events
+registry	Arrow	sl	10	0
+registry	Boat	fz	41	0
+registry	Chicken	ww	93	0
+registry	Cow	bx	92	0
+registry	Creeper	gb	50	1
+registry	FallingSand	ju	21	0
+registry	Ghast	bp	56	0
+registry	Giant	nt	53	0
+registry	Item	hl	1	0
+registry	Minecart	yl	40	0
+registry	Mob	ls	48	0
+registry	Monster	gz	49	0
+registry	Painting	qv	9	0
+registry	Pig	wh	90	1
+registry	PigZombie	ya	57	0
+registry	PrimedTnt	qw	20	0
+registry	Sheep	dl	91	1
+registry	Skeleton	fr	51	0
+registry	Slime	uw	55	0
+registry	Snowball	by	11	0
+registry	Spider	cn	52	0
+registry	Squid	xt	94	0
+registry	Wolf	gi	95	0
+registry	Zombie	uz	54	1
+damage	Creeper|00000|0|air	Creeper	0	0	air	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.creeper
+drops	Creeper|00000|0|air	Creeper	0	0	air	289	1	drop:289:1,effect:3
+wander	Creeper|00000|0|air	Creeper	0	0	air	1	9	0	4	path_coords:9;0;4
+target	Creeper|00000|0|air	Creeper	0	0	air	1	10	2	8
+ai	Creeper|00000|0|air	Creeper	0	0	air	0	0	0	1	0	100	path_entity:8;2;8,sound:random.fuse
+path	Creeper|00000|0|air	Creeper	0	0	air	1	27	14	1	14	1	1	27
+spawn	Creeper|00000|0|air	Creeper	0	0	air	-1	419	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Creeper|00000|0|wall	Creeper	0	0	wall	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.creeper
+drops	Creeper|00000|0|wall	Creeper	0	0	wall	289	1	drop:289:1,effect:3
+wander	Creeper|00000|0|wall	Creeper	0	0	wall	1	9	0	4	path_coords:9;0;4
+target	Creeper|00000|0|wall	Creeper	0	0	wall	1	10	2	8
+ai	Creeper|00000|0|wall	Creeper	0	0	wall	0	0	0	1	0	100	path_entity:8;2;8,sound:random.fuse
+path	Creeper|00000|0|wall	Creeper	0	0	wall	1	16	3	1	14	1	1	16
+spawn	Creeper|00000|0|wall	Creeper	0	0	wall	-1	419	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Creeper|00000|1|air	Creeper	0	1	air	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Creeper|00000|1|air	Creeper	0	1	air	289	1	drop:289:1,effect:3
+wander	Creeper|00000|1|air	Creeper	0	1	air	1	9	0	4	path_coords:9;0;4
+target	Creeper|00000|1|air	Creeper	0	1	air	1	10	2	8
+ai	Creeper|00000|1|air	Creeper	0	1	air	0	0	0	1	0	100	path_entity:8;2;8,sound:random.fuse
+path	Creeper|00000|1|air	Creeper	0	1	air	1	27	14	1	14	1	1	27
+spawn	Creeper|00000|1|air	Creeper	0	1	air	0	657	4014000000000000	1	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode
+damage	Creeper|00000|1|wall	Creeper	0	1	wall	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Creeper|00000|1|wall	Creeper	0	1	wall	289	1	drop:289:1,effect:3
+wander	Creeper|00000|1|wall	Creeper	0	1	wall	1	9	0	4	path_coords:9;0;4
+target	Creeper|00000|1|wall	Creeper	0	1	wall	1	10	2	8
+ai	Creeper|00000|1|wall	Creeper	0	1	wall	0	0	0	1	0	100	path_entity:8;2;8,sound:random.fuse
+path	Creeper|00000|1|wall	Creeper	0	1	wall	1	16	3	1	14	1	1	16
+spawn	Creeper|00000|1|wall	Creeper	0	1	wall	0	420	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Creeper|00001|0|air	Creeper	1	0	air	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.creeper
+drops	Creeper|00001|0|air	Creeper	1	0	air	289	1	drop:289:1,effect:3
+wander	Creeper|00001|0|air	Creeper	1	0	air	1	11	4	9	path_coords:11;4;9
+target	Creeper|00001|0|air	Creeper	1	0	air	1	10	2	8
+ai	Creeper|00001|0|air	Creeper	1	0	air	0	0	0	1	0	100	path_entity:8;2;8,sound:random.fuse
+path	Creeper|00001|0|air	Creeper	1	0	air	1	27	14	1	14	1	1	27
+spawn	Creeper|00001|0|air	Creeper	1	0	air	-1	574	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Creeper|00001|0|wall	Creeper	1	0	wall	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.creeper
+drops	Creeper|00001|0|wall	Creeper	1	0	wall	289	1	drop:289:1,effect:3
+wander	Creeper|00001|0|wall	Creeper	1	0	wall	1	11	4	9	path_coords:11;4;9
+target	Creeper|00001|0|wall	Creeper	1	0	wall	1	10	2	8
+ai	Creeper|00001|0|wall	Creeper	1	0	wall	0	0	0	1	0	100	path_entity:8;2;8,sound:random.fuse
+path	Creeper|00001|0|wall	Creeper	1	0	wall	1	16	3	1	14	1	1	16
+spawn	Creeper|00001|0|wall	Creeper	1	0	wall	-1	574	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Creeper|00001|1|air	Creeper	1	1	air	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Creeper|00001|1|air	Creeper	1	1	air	289	1	drop:289:1,effect:3
+wander	Creeper|00001|1|air	Creeper	1	1	air	1	11	4	9	path_coords:11;4;9
+target	Creeper|00001|1|air	Creeper	1	1	air	1	10	2	8
+ai	Creeper|00001|1|air	Creeper	1	1	air	0	0	0	1	0	100	path_entity:8;2;8,sound:random.fuse
+path	Creeper|00001|1|air	Creeper	1	1	air	1	27	14	1	14	1	1	27
+spawn	Creeper|00001|1|air	Creeper	1	1	air	0	330	4014000000000000	1	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode
+damage	Creeper|00001|1|wall	Creeper	1	1	wall	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Creeper|00001|1|wall	Creeper	1	1	wall	289	1	drop:289:1,effect:3
+wander	Creeper|00001|1|wall	Creeper	1	1	wall	1	11	4	9	path_coords:11;4;9
+target	Creeper|00001|1|wall	Creeper	1	1	wall	1	10	2	8
+ai	Creeper|00001|1|wall	Creeper	1	1	wall	0	0	0	1	0	100	path_entity:8;2;8,sound:random.fuse
+path	Creeper|00001|1|wall	Creeper	1	1	wall	1	16	3	1	14	1	1	16
+spawn	Creeper|00001|1|wall	Creeper	1	1	wall	0	575	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Creeper|00042|0|air	Creeper	42	0	air	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.creeper
+drops	Creeper|00042|0|air	Creeper	42	0	air	289	1	drop:289:1,effect:3
+wander	Creeper|00042|0|air	Creeper	42	0	air	1	9	1	6	path_coords:9;1;6
+target	Creeper|00042|0|air	Creeper	42	0	air	1	10	2	8
+ai	Creeper|00042|0|air	Creeper	42	0	air	0	0	0	1	0	100	path_entity:8;2;8,sound:random.fuse
+path	Creeper|00042|0|air	Creeper	42	0	air	1	27	14	1	14	1	1	27
+spawn	Creeper|00042|0|air	Creeper	42	0	air	-1	462	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Creeper|00042|0|wall	Creeper	42	0	wall	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.creeper
+drops	Creeper|00042|0|wall	Creeper	42	0	wall	289	1	drop:289:1,effect:3
+wander	Creeper|00042|0|wall	Creeper	42	0	wall	1	9	1	6	path_coords:9;1;6
+target	Creeper|00042|0|wall	Creeper	42	0	wall	1	10	2	8
+ai	Creeper|00042|0|wall	Creeper	42	0	wall	0	0	0	1	0	100	path_entity:8;2;8,sound:random.fuse
+path	Creeper|00042|0|wall	Creeper	42	0	wall	1	16	3	1	14	1	1	16
+spawn	Creeper|00042|0|wall	Creeper	42	0	wall	-1	462	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Creeper|00042|1|air	Creeper	42	1	air	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Creeper|00042|1|air	Creeper	42	1	air	289	1	drop:289:1,effect:3
+wander	Creeper|00042|1|air	Creeper	42	1	air	1	9	1	6	path_coords:9;1;6
+target	Creeper|00042|1|air	Creeper	42	1	air	1	10	2	8
+ai	Creeper|00042|1|air	Creeper	42	1	air	0	0	0	1	0	100	path_entity:8;2;8,sound:random.fuse
+path	Creeper|00042|1|air	Creeper	42	1	air	1	27	14	1	14	1	1	27
+spawn	Creeper|00042|1|air	Creeper	42	1	air	0	607	4014000000000000	1	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode
+damage	Creeper|00042|1|wall	Creeper	42	1	wall	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Creeper|00042|1|wall	Creeper	42	1	wall	289	1	drop:289:1,effect:3
+wander	Creeper|00042|1|wall	Creeper	42	1	wall	1	9	1	6	path_coords:9;1;6
+target	Creeper|00042|1|wall	Creeper	42	1	wall	1	10	2	8
+ai	Creeper|00042|1|wall	Creeper	42	1	wall	0	0	0	1	0	100	path_entity:8;2;8,sound:random.fuse
+path	Creeper|00042|1|wall	Creeper	42	1	wall	1	16	3	1	14	1	1	16
+spawn	Creeper|00042|1|wall	Creeper	42	1	wall	0	463	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Creeper|12345|0|air	Creeper	12345	0	air	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.creeper
+drops	Creeper|12345|0|air	Creeper	12345	0	air	289	1	drop:289:1,effect:3
+wander	Creeper|12345|0|air	Creeper	12345	0	air	1	6	3	9	path_coords:6;3;9
+target	Creeper|12345|0|air	Creeper	12345	0	air	1	10	2	8
+ai	Creeper|12345|0|air	Creeper	12345	0	air	0	0	0	1	0	100	path_entity:8;2;8,sound:random.fuse
+path	Creeper|12345|0|air	Creeper	12345	0	air	1	27	14	1	14	1	1	27
+spawn	Creeper|12345|0|air	Creeper	12345	0	air	-1	587	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Creeper|12345|0|wall	Creeper	12345	0	wall	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.creeper
+drops	Creeper|12345|0|wall	Creeper	12345	0	wall	289	1	drop:289:1,effect:3
+wander	Creeper|12345|0|wall	Creeper	12345	0	wall	1	6	3	9	path_coords:6;3;9
+target	Creeper|12345|0|wall	Creeper	12345	0	wall	1	10	2	8
+ai	Creeper|12345|0|wall	Creeper	12345	0	wall	0	0	0	1	0	100	path_entity:8;2;8,sound:random.fuse
+path	Creeper|12345|0|wall	Creeper	12345	0	wall	1	16	3	1	14	1	1	16
+spawn	Creeper|12345|0|wall	Creeper	12345	0	wall	-1	587	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Creeper|12345|1|air	Creeper	12345	1	air	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Creeper|12345|1|air	Creeper	12345	1	air	289	1	drop:289:1,effect:3
+wander	Creeper|12345|1|air	Creeper	12345	1	air	1	6	3	9	path_coords:6;3;9
+target	Creeper|12345|1|air	Creeper	12345	1	air	1	10	2	8
+ai	Creeper|12345|1|air	Creeper	12345	1	air	0	0	0	1	0	100	path_entity:8;2;8,sound:random.fuse
+path	Creeper|12345|1|air	Creeper	12345	1	air	1	27	14	1	14	1	1	27
+spawn	Creeper|12345|1|air	Creeper	12345	1	air	0	292	4014000000000000	1	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode
+damage	Creeper|12345|1|wall	Creeper	12345	1	wall	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Creeper|12345|1|wall	Creeper	12345	1	wall	289	1	drop:289:1,effect:3
+wander	Creeper|12345|1|wall	Creeper	12345	1	wall	1	6	3	9	path_coords:6;3;9
+target	Creeper|12345|1|wall	Creeper	12345	1	wall	1	10	2	8
+ai	Creeper|12345|1|wall	Creeper	12345	1	wall	0	0	0	1	0	100	path_entity:8;2;8,sound:random.fuse
+path	Creeper|12345|1|wall	Creeper	12345	1	wall	1	16	3	1	14	1	1	16
+spawn	Creeper|12345|1|wall	Creeper	12345	1	wall	0	588	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Pig|00000|0|air	Pig	0	0	air	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.pig
+drops	Pig|00000|0|air	Pig	0	0	air	319	1	drop:319:1,effect:3
+wander	Pig|00000|0|air	Pig	0	0	air	1	9	0	4	path_coords:9;0;4
+target	Pig|00000|0|air	Pig	0	0	air	0	-1	-1	-1
+ai	Pig|00000|0|air	Pig	0	0	air	1	0	0	0	0	100	-
+path	Pig|00000|0|air	Pig	0	0	air	1	27	14	1	14	1	1	27
+spawn	Pig|00000|0|air	Pig	0	0	air	-1	419	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Pig|00000|0|wall	Pig	0	0	wall	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.pig
+drops	Pig|00000|0|wall	Pig	0	0	wall	319	1	drop:319:1,effect:3
+wander	Pig|00000|0|wall	Pig	0	0	wall	1	9	0	4	path_coords:9;0;4
+target	Pig|00000|0|wall	Pig	0	0	wall	0	-1	-1	-1
+ai	Pig|00000|0|wall	Pig	0	0	wall	1	0	0	0	0	100	-
+path	Pig|00000|0|wall	Pig	0	0	wall	1	16	3	1	14	1	1	16
+spawn	Pig|00000|0|wall	Pig	0	0	wall	-1	419	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Pig|00000|1|air	Pig	0	1	air	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Pig|00000|1|air	Pig	0	1	air	319	1	drop:319:1,effect:3
+wander	Pig|00000|1|air	Pig	0	1	air	1	9	0	4	path_coords:9;0;4
+target	Pig|00000|1|air	Pig	0	1	air	0	-1	-1	-1
+ai	Pig|00000|1|air	Pig	0	1	air	1	0	0	0	0	100	-
+path	Pig|00000|1|air	Pig	0	1	air	1	27	14	1	14	1	1	27
+spawn	Pig|00000|1|air	Pig	0	1	air	0	0	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Pig|00000|1|wall	Pig	0	1	wall	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Pig|00000|1|wall	Pig	0	1	wall	319	1	drop:319:1,effect:3
+wander	Pig|00000|1|wall	Pig	0	1	wall	1	9	0	4	path_coords:9;0;4
+target	Pig|00000|1|wall	Pig	0	1	wall	0	-1	-1	-1
+ai	Pig|00000|1|wall	Pig	0	1	wall	1	0	0	0	0	100	-
+path	Pig|00000|1|wall	Pig	0	1	wall	1	16	3	1	14	1	1	16
+spawn	Pig|00000|1|wall	Pig	0	1	wall	0	420	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Pig|00001|0|air	Pig	1	0	air	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.pig
+drops	Pig|00001|0|air	Pig	1	0	air	319	1	drop:319:1,effect:3
+wander	Pig|00001|0|air	Pig	1	0	air	1	11	4	9	path_coords:11;4;9
+target	Pig|00001|0|air	Pig	1	0	air	0	-1	-1	-1
+ai	Pig|00001|0|air	Pig	1	0	air	1	0	0	0	0	100	-
+path	Pig|00001|0|air	Pig	1	0	air	1	27	14	1	14	1	1	27
+spawn	Pig|00001|0|air	Pig	1	0	air	-1	574	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Pig|00001|0|wall	Pig	1	0	wall	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.pig
+drops	Pig|00001|0|wall	Pig	1	0	wall	319	1	drop:319:1,effect:3
+wander	Pig|00001|0|wall	Pig	1	0	wall	1	11	4	9	path_coords:11;4;9
+target	Pig|00001|0|wall	Pig	1	0	wall	0	-1	-1	-1
+ai	Pig|00001|0|wall	Pig	1	0	wall	1	0	0	0	0	100	-
+path	Pig|00001|0|wall	Pig	1	0	wall	1	16	3	1	14	1	1	16
+spawn	Pig|00001|0|wall	Pig	1	0	wall	-1	574	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Pig|00001|1|air	Pig	1	1	air	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Pig|00001|1|air	Pig	1	1	air	319	1	drop:319:1,effect:3
+wander	Pig|00001|1|air	Pig	1	1	air	1	11	4	9	path_coords:11;4;9
+target	Pig|00001|1|air	Pig	1	1	air	0	-1	-1	-1
+ai	Pig|00001|1|air	Pig	1	1	air	1	0	0	0	0	100	-
+path	Pig|00001|1|air	Pig	1	1	air	1	27	14	1	14	1	1	27
+spawn	Pig|00001|1|air	Pig	1	1	air	0	0	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Pig|00001|1|wall	Pig	1	1	wall	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Pig|00001|1|wall	Pig	1	1	wall	319	1	drop:319:1,effect:3
+wander	Pig|00001|1|wall	Pig	1	1	wall	1	11	4	9	path_coords:11;4;9
+target	Pig|00001|1|wall	Pig	1	1	wall	0	-1	-1	-1
+ai	Pig|00001|1|wall	Pig	1	1	wall	1	0	0	0	0	100	-
+path	Pig|00001|1|wall	Pig	1	1	wall	1	16	3	1	14	1	1	16
+spawn	Pig|00001|1|wall	Pig	1	1	wall	0	575	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Pig|00042|0|air	Pig	42	0	air	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.pig
+drops	Pig|00042|0|air	Pig	42	0	air	319	1	drop:319:1,effect:3
+wander	Pig|00042|0|air	Pig	42	0	air	1	9	1	6	path_coords:9;1;6
+target	Pig|00042|0|air	Pig	42	0	air	0	-1	-1	-1
+ai	Pig|00042|0|air	Pig	42	0	air	1	0	0	0	0	100	-
+path	Pig|00042|0|air	Pig	42	0	air	1	27	14	1	14	1	1	27
+spawn	Pig|00042|0|air	Pig	42	0	air	-1	462	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Pig|00042|0|wall	Pig	42	0	wall	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.pig
+drops	Pig|00042|0|wall	Pig	42	0	wall	319	1	drop:319:1,effect:3
+wander	Pig|00042|0|wall	Pig	42	0	wall	1	9	1	6	path_coords:9;1;6
+target	Pig|00042|0|wall	Pig	42	0	wall	0	-1	-1	-1
+ai	Pig|00042|0|wall	Pig	42	0	wall	1	0	0	0	0	100	-
+path	Pig|00042|0|wall	Pig	42	0	wall	1	16	3	1	14	1	1	16
+spawn	Pig|00042|0|wall	Pig	42	0	wall	-1	462	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Pig|00042|1|air	Pig	42	1	air	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Pig|00042|1|air	Pig	42	1	air	319	1	drop:319:1,effect:3
+wander	Pig|00042|1|air	Pig	42	1	air	1	9	1	6	path_coords:9;1;6
+target	Pig|00042|1|air	Pig	42	1	air	0	-1	-1	-1
+ai	Pig|00042|1|air	Pig	42	1	air	1	0	0	0	0	100	-
+path	Pig|00042|1|air	Pig	42	1	air	1	27	14	1	14	1	1	27
+spawn	Pig|00042|1|air	Pig	42	1	air	0	0	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Pig|00042|1|wall	Pig	42	1	wall	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Pig|00042|1|wall	Pig	42	1	wall	319	1	drop:319:1,effect:3
+wander	Pig|00042|1|wall	Pig	42	1	wall	1	9	1	6	path_coords:9;1;6
+target	Pig|00042|1|wall	Pig	42	1	wall	0	-1	-1	-1
+ai	Pig|00042|1|wall	Pig	42	1	wall	1	0	0	0	0	100	-
+path	Pig|00042|1|wall	Pig	42	1	wall	1	16	3	1	14	1	1	16
+spawn	Pig|00042|1|wall	Pig	42	1	wall	0	463	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Pig|12345|0|air	Pig	12345	0	air	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.pig
+drops	Pig|12345|0|air	Pig	12345	0	air	319	1	drop:319:1,effect:3
+wander	Pig|12345|0|air	Pig	12345	0	air	1	6	3	9	path_coords:6;3;9
+target	Pig|12345|0|air	Pig	12345	0	air	0	-1	-1	-1
+ai	Pig|12345|0|air	Pig	12345	0	air	1	0	0	0	0	100	-
+path	Pig|12345|0|air	Pig	12345	0	air	1	27	14	1	14	1	1	27
+spawn	Pig|12345|0|air	Pig	12345	0	air	-1	587	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Pig|12345|0|wall	Pig	12345	0	wall	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.pig
+drops	Pig|12345|0|wall	Pig	12345	0	wall	319	1	drop:319:1,effect:3
+wander	Pig|12345|0|wall	Pig	12345	0	wall	1	6	3	9	path_coords:6;3;9
+target	Pig|12345|0|wall	Pig	12345	0	wall	0	-1	-1	-1
+ai	Pig|12345|0|wall	Pig	12345	0	wall	1	0	0	0	0	100	-
+path	Pig|12345|0|wall	Pig	12345	0	wall	1	16	3	1	14	1	1	16
+spawn	Pig|12345|0|wall	Pig	12345	0	wall	-1	587	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Pig|12345|1|air	Pig	12345	1	air	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Pig|12345|1|air	Pig	12345	1	air	319	1	drop:319:1,effect:3
+wander	Pig|12345|1|air	Pig	12345	1	air	1	6	3	9	path_coords:6;3;9
+target	Pig|12345|1|air	Pig	12345	1	air	0	-1	-1	-1
+ai	Pig|12345|1|air	Pig	12345	1	air	1	0	0	0	0	100	-
+path	Pig|12345|1|air	Pig	12345	1	air	1	27	14	1	14	1	1	27
+spawn	Pig|12345|1|air	Pig	12345	1	air	0	0	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Pig|12345|1|wall	Pig	12345	1	wall	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Pig|12345|1|wall	Pig	12345	1	wall	319	1	drop:319:1,effect:3
+wander	Pig|12345|1|wall	Pig	12345	1	wall	1	6	3	9	path_coords:6;3;9
+target	Pig|12345|1|wall	Pig	12345	1	wall	0	-1	-1	-1
+ai	Pig|12345|1|wall	Pig	12345	1	wall	1	0	0	0	0	100	-
+path	Pig|12345|1|wall	Pig	12345	1	wall	1	16	3	1	14	1	1	16
+spawn	Pig|12345|1|wall	Pig	12345	1	wall	0	588	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Sheep|00000|0|air	Sheep	0	0	air	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.sheep
+drops	Sheep|00000|0|air	Sheep	0	0	air	35	1	drop:35:1,effect:3
+wander	Sheep|00000|0|air	Sheep	0	0	air	1	9	0	4	path_coords:9;0;4
+target	Sheep|00000|0|air	Sheep	0	0	air	0	-1	-1	-1
+ai	Sheep|00000|0|air	Sheep	0	0	air	1	0	0	0	0	100	-
+path	Sheep|00000|0|air	Sheep	0	0	air	1	27	14	1	14	1	1	27
+spawn	Sheep|00000|0|air	Sheep	0	0	air	-1	419	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Sheep|00000|0|wall	Sheep	0	0	wall	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.sheep
+drops	Sheep|00000|0|wall	Sheep	0	0	wall	35	1	drop:35:1,effect:3
+wander	Sheep|00000|0|wall	Sheep	0	0	wall	1	9	0	4	path_coords:9;0;4
+target	Sheep|00000|0|wall	Sheep	0	0	wall	0	-1	-1	-1
+ai	Sheep|00000|0|wall	Sheep	0	0	wall	1	0	0	0	0	100	-
+path	Sheep|00000|0|wall	Sheep	0	0	wall	1	16	3	1	14	1	1	16
+spawn	Sheep|00000|0|wall	Sheep	0	0	wall	-1	419	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Sheep|00000|1|air	Sheep	0	1	air	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Sheep|00000|1|air	Sheep	0	1	air	35	1	drop:35:1,effect:3
+wander	Sheep|00000|1|air	Sheep	0	1	air	1	9	0	4	path_coords:9;0;4
+target	Sheep|00000|1|air	Sheep	0	1	air	0	-1	-1	-1
+ai	Sheep|00000|1|air	Sheep	0	1	air	1	0	0	0	0	100	-
+path	Sheep|00000|1|air	Sheep	0	1	air	1	27	14	1	14	1	1	27
+spawn	Sheep|00000|1|air	Sheep	0	1	air	0	0	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Sheep|00000|1|wall	Sheep	0	1	wall	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Sheep|00000|1|wall	Sheep	0	1	wall	35	1	drop:35:1,effect:3
+wander	Sheep|00000|1|wall	Sheep	0	1	wall	1	9	0	4	path_coords:9;0;4
+target	Sheep|00000|1|wall	Sheep	0	1	wall	0	-1	-1	-1
+ai	Sheep|00000|1|wall	Sheep	0	1	wall	1	0	0	0	0	100	-
+path	Sheep|00000|1|wall	Sheep	0	1	wall	1	16	3	1	14	1	1	16
+spawn	Sheep|00000|1|wall	Sheep	0	1	wall	0	420	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Sheep|00001|0|air	Sheep	1	0	air	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.sheep
+drops	Sheep|00001|0|air	Sheep	1	0	air	35	1	drop:35:1,effect:3
+wander	Sheep|00001|0|air	Sheep	1	0	air	1	11	4	9	path_coords:11;4;9
+target	Sheep|00001|0|air	Sheep	1	0	air	0	-1	-1	-1
+ai	Sheep|00001|0|air	Sheep	1	0	air	1	0	0	0	0	100	-
+path	Sheep|00001|0|air	Sheep	1	0	air	1	27	14	1	14	1	1	27
+spawn	Sheep|00001|0|air	Sheep	1	0	air	-1	574	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Sheep|00001|0|wall	Sheep	1	0	wall	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.sheep
+drops	Sheep|00001|0|wall	Sheep	1	0	wall	35	1	drop:35:1,effect:3
+wander	Sheep|00001|0|wall	Sheep	1	0	wall	1	11	4	9	path_coords:11;4;9
+target	Sheep|00001|0|wall	Sheep	1	0	wall	0	-1	-1	-1
+ai	Sheep|00001|0|wall	Sheep	1	0	wall	1	0	0	0	0	100	-
+path	Sheep|00001|0|wall	Sheep	1	0	wall	1	16	3	1	14	1	1	16
+spawn	Sheep|00001|0|wall	Sheep	1	0	wall	-1	574	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Sheep|00001|1|air	Sheep	1	1	air	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Sheep|00001|1|air	Sheep	1	1	air	35	1	drop:35:1,effect:3
+wander	Sheep|00001|1|air	Sheep	1	1	air	1	11	4	9	path_coords:11;4;9
+target	Sheep|00001|1|air	Sheep	1	1	air	0	-1	-1	-1
+ai	Sheep|00001|1|air	Sheep	1	1	air	1	0	0	0	0	100	-
+path	Sheep|00001|1|air	Sheep	1	1	air	1	27	14	1	14	1	1	27
+spawn	Sheep|00001|1|air	Sheep	1	1	air	0	0	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Sheep|00001|1|wall	Sheep	1	1	wall	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Sheep|00001|1|wall	Sheep	1	1	wall	35	1	drop:35:1,effect:3
+wander	Sheep|00001|1|wall	Sheep	1	1	wall	1	11	4	9	path_coords:11;4;9
+target	Sheep|00001|1|wall	Sheep	1	1	wall	0	-1	-1	-1
+ai	Sheep|00001|1|wall	Sheep	1	1	wall	1	0	0	0	0	100	-
+path	Sheep|00001|1|wall	Sheep	1	1	wall	1	16	3	1	14	1	1	16
+spawn	Sheep|00001|1|wall	Sheep	1	1	wall	0	575	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Sheep|00042|0|air	Sheep	42	0	air	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.sheep
+drops	Sheep|00042|0|air	Sheep	42	0	air	35	1	drop:35:1,effect:3
+wander	Sheep|00042|0|air	Sheep	42	0	air	1	9	1	6	path_coords:9;1;6
+target	Sheep|00042|0|air	Sheep	42	0	air	0	-1	-1	-1
+ai	Sheep|00042|0|air	Sheep	42	0	air	1	0	0	0	0	100	-
+path	Sheep|00042|0|air	Sheep	42	0	air	1	27	14	1	14	1	1	27
+spawn	Sheep|00042|0|air	Sheep	42	0	air	-1	462	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Sheep|00042|0|wall	Sheep	42	0	wall	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.sheep
+drops	Sheep|00042|0|wall	Sheep	42	0	wall	35	1	drop:35:1,effect:3
+wander	Sheep|00042|0|wall	Sheep	42	0	wall	1	9	1	6	path_coords:9;1;6
+target	Sheep|00042|0|wall	Sheep	42	0	wall	0	-1	-1	-1
+ai	Sheep|00042|0|wall	Sheep	42	0	wall	1	0	0	0	0	100	-
+path	Sheep|00042|0|wall	Sheep	42	0	wall	1	16	3	1	14	1	1	16
+spawn	Sheep|00042|0|wall	Sheep	42	0	wall	-1	462	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Sheep|00042|1|air	Sheep	42	1	air	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Sheep|00042|1|air	Sheep	42	1	air	35	1	drop:35:1,effect:3
+wander	Sheep|00042|1|air	Sheep	42	1	air	1	9	1	6	path_coords:9;1;6
+target	Sheep|00042|1|air	Sheep	42	1	air	0	-1	-1	-1
+ai	Sheep|00042|1|air	Sheep	42	1	air	1	0	0	0	0	100	-
+path	Sheep|00042|1|air	Sheep	42	1	air	1	27	14	1	14	1	1	27
+spawn	Sheep|00042|1|air	Sheep	42	1	air	0	0	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Sheep|00042|1|wall	Sheep	42	1	wall	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Sheep|00042|1|wall	Sheep	42	1	wall	35	1	drop:35:1,effect:3
+wander	Sheep|00042|1|wall	Sheep	42	1	wall	1	9	1	6	path_coords:9;1;6
+target	Sheep|00042|1|wall	Sheep	42	1	wall	0	-1	-1	-1
+ai	Sheep|00042|1|wall	Sheep	42	1	wall	1	0	0	0	0	100	-
+path	Sheep|00042|1|wall	Sheep	42	1	wall	1	16	3	1	14	1	1	16
+spawn	Sheep|00042|1|wall	Sheep	42	1	wall	0	463	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Sheep|12345|0|air	Sheep	12345	0	air	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.sheep
+drops	Sheep|12345|0|air	Sheep	12345	0	air	35	1	drop:35:1,effect:3
+wander	Sheep|12345|0|air	Sheep	12345	0	air	1	6	3	9	path_coords:6;3;9
+target	Sheep|12345|0|air	Sheep	12345	0	air	0	-1	-1	-1
+ai	Sheep|12345|0|air	Sheep	12345	0	air	1	0	0	0	0	100	-
+path	Sheep|12345|0|air	Sheep	12345	0	air	1	27	14	1	14	1	1	27
+spawn	Sheep|12345|0|air	Sheep	12345	0	air	-1	587	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Sheep|12345|0|wall	Sheep	12345	0	wall	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.sheep
+drops	Sheep|12345|0|wall	Sheep	12345	0	wall	35	1	drop:35:1,effect:3
+wander	Sheep|12345|0|wall	Sheep	12345	0	wall	1	6	3	9	path_coords:6;3;9
+target	Sheep|12345|0|wall	Sheep	12345	0	wall	0	-1	-1	-1
+ai	Sheep|12345|0|wall	Sheep	12345	0	wall	1	0	0	0	0	100	-
+path	Sheep|12345|0|wall	Sheep	12345	0	wall	1	16	3	1	14	1	1	16
+spawn	Sheep|12345|0|wall	Sheep	12345	0	wall	-1	587	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Sheep|12345|1|air	Sheep	12345	1	air	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Sheep|12345|1|air	Sheep	12345	1	air	35	1	drop:35:1,effect:3
+wander	Sheep|12345|1|air	Sheep	12345	1	air	1	6	3	9	path_coords:6;3;9
+target	Sheep|12345|1|air	Sheep	12345	1	air	0	-1	-1	-1
+ai	Sheep|12345|1|air	Sheep	12345	1	air	1	0	0	0	0	100	-
+path	Sheep|12345|1|air	Sheep	12345	1	air	1	27	14	1	14	1	1	27
+spawn	Sheep|12345|1|air	Sheep	12345	1	air	0	0	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Sheep|12345|1|wall	Sheep	12345	1	wall	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Sheep|12345|1|wall	Sheep	12345	1	wall	35	1	drop:35:1,effect:3
+wander	Sheep|12345|1|wall	Sheep	12345	1	wall	1	6	3	9	path_coords:6;3;9
+target	Sheep|12345|1|wall	Sheep	12345	1	wall	0	-1	-1	-1
+ai	Sheep|12345|1|wall	Sheep	12345	1	wall	1	0	0	0	0	100	-
+path	Sheep|12345|1|wall	Sheep	12345	1	wall	1	16	3	1	14	1	1	16
+spawn	Sheep|12345|1|wall	Sheep	12345	1	wall	0	588	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Zombie|00000|0|air	Zombie	0	0	air	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.zombiehurt
+drops	Zombie|00000|0|air	Zombie	0	0	air	288	1	drop:288:1,effect:3
+wander	Zombie|00000|0|air	Zombie	0	0	air	1	9	0	4	path_coords:9;0;4
+target	Zombie|00000|0|air	Zombie	0	0	air	1	10	2	8
+ai	Zombie|00000|0|air	Zombie	0	0	air	0	20	0	1	20	97	path_entity:8;2;8,effect:2,sound:random.hurt
+path	Zombie|00000|0|air	Zombie	0	0	air	1	27	14	1	14	1	1	27
+spawn	Zombie|00000|0|air	Zombie	0	0	air	-1	419	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Zombie|00000|0|wall	Zombie	0	0	wall	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.zombiehurt
+drops	Zombie|00000|0|wall	Zombie	0	0	wall	288	1	drop:288:1,effect:3
+wander	Zombie|00000|0|wall	Zombie	0	0	wall	1	9	0	4	path_coords:9;0;4
+target	Zombie|00000|0|wall	Zombie	0	0	wall	1	10	2	8
+ai	Zombie|00000|0|wall	Zombie	0	0	wall	0	20	0	1	20	97	path_entity:8;2;8,effect:2,sound:random.hurt
+path	Zombie|00000|0|wall	Zombie	0	0	wall	1	16	3	1	14	1	1	16
+spawn	Zombie|00000|0|wall	Zombie	0	0	wall	-1	419	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Zombie|00000|1|air	Zombie	0	1	air	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Zombie|00000|1|air	Zombie	0	1	air	288	1	drop:288:1,effect:3
+wander	Zombie|00000|1|air	Zombie	0	1	air	1	9	0	4	path_coords:9;0;4
+target	Zombie|00000|1|air	Zombie	0	1	air	1	10	2	8
+ai	Zombie|00000|1|air	Zombie	0	1	air	0	20	0	1	20	97	path_entity:8;2;8,effect:2,sound:random.hurt
+path	Zombie|00000|1|air	Zombie	0	1	air	1	27	14	1	14	1	1	27
+spawn	Zombie|00000|1|air	Zombie	0	1	air	0	657	4014000000000000	1	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode
+damage	Zombie|00000|1|wall	Zombie	0	1	wall	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Zombie|00000|1|wall	Zombie	0	1	wall	288	1	drop:288:1,effect:3
+wander	Zombie|00000|1|wall	Zombie	0	1	wall	1	9	0	4	path_coords:9;0;4
+target	Zombie|00000|1|wall	Zombie	0	1	wall	1	10	2	8
+ai	Zombie|00000|1|wall	Zombie	0	1	wall	0	20	0	1	20	97	path_entity:8;2;8,effect:2,sound:random.hurt
+path	Zombie|00000|1|wall	Zombie	0	1	wall	1	16	3	1	14	1	1	16
+spawn	Zombie|00000|1|wall	Zombie	0	1	wall	0	420	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Zombie|00001|0|air	Zombie	1	0	air	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.zombiehurt
+drops	Zombie|00001|0|air	Zombie	1	0	air	288	1	drop:288:1,effect:3
+wander	Zombie|00001|0|air	Zombie	1	0	air	1	11	4	9	path_coords:11;4;9
+target	Zombie|00001|0|air	Zombie	1	0	air	1	10	2	8
+ai	Zombie|00001|0|air	Zombie	1	0	air	0	20	0	1	20	97	path_entity:8;2;8,effect:2,sound:random.hurt
+path	Zombie|00001|0|air	Zombie	1	0	air	1	27	14	1	14	1	1	27
+spawn	Zombie|00001|0|air	Zombie	1	0	air	-1	574	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Zombie|00001|0|wall	Zombie	1	0	wall	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.zombiehurt
+drops	Zombie|00001|0|wall	Zombie	1	0	wall	288	1	drop:288:1,effect:3
+wander	Zombie|00001|0|wall	Zombie	1	0	wall	1	11	4	9	path_coords:11;4;9
+target	Zombie|00001|0|wall	Zombie	1	0	wall	1	10	2	8
+ai	Zombie|00001|0|wall	Zombie	1	0	wall	0	20	0	1	20	97	path_entity:8;2;8,effect:2,sound:random.hurt
+path	Zombie|00001|0|wall	Zombie	1	0	wall	1	16	3	1	14	1	1	16
+spawn	Zombie|00001|0|wall	Zombie	1	0	wall	-1	574	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Zombie|00001|1|air	Zombie	1	1	air	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Zombie|00001|1|air	Zombie	1	1	air	288	1	drop:288:1,effect:3
+wander	Zombie|00001|1|air	Zombie	1	1	air	1	11	4	9	path_coords:11;4;9
+target	Zombie|00001|1|air	Zombie	1	1	air	1	10	2	8
+ai	Zombie|00001|1|air	Zombie	1	1	air	0	20	0	1	20	97	path_entity:8;2;8,effect:2,sound:random.hurt
+path	Zombie|00001|1|air	Zombie	1	1	air	1	27	14	1	14	1	1	27
+spawn	Zombie|00001|1|air	Zombie	1	1	air	0	330	4014000000000000	1	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode
+damage	Zombie|00001|1|wall	Zombie	1	1	wall	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Zombie|00001|1|wall	Zombie	1	1	wall	288	1	drop:288:1,effect:3
+wander	Zombie|00001|1|wall	Zombie	1	1	wall	1	11	4	9	path_coords:11;4;9
+target	Zombie|00001|1|wall	Zombie	1	1	wall	1	10	2	8
+ai	Zombie|00001|1|wall	Zombie	1	1	wall	0	20	0	1	20	97	path_entity:8;2;8,effect:2,sound:random.hurt
+path	Zombie|00001|1|wall	Zombie	1	1	wall	1	16	3	1	14	1	1	16
+spawn	Zombie|00001|1|wall	Zombie	1	1	wall	0	575	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Zombie|00042|0|air	Zombie	42	0	air	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.zombiehurt
+drops	Zombie|00042|0|air	Zombie	42	0	air	288	1	drop:288:1,effect:3
+wander	Zombie|00042|0|air	Zombie	42	0	air	1	9	1	6	path_coords:9;1;6
+target	Zombie|00042|0|air	Zombie	42	0	air	1	10	2	8
+ai	Zombie|00042|0|air	Zombie	42	0	air	0	20	0	1	20	97	path_entity:8;2;8,effect:2,sound:random.hurt
+path	Zombie|00042|0|air	Zombie	42	0	air	1	27	14	1	14	1	1	27
+spawn	Zombie|00042|0|air	Zombie	42	0	air	-1	462	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Zombie|00042|0|wall	Zombie	42	0	wall	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.zombiehurt
+drops	Zombie|00042|0|wall	Zombie	42	0	wall	288	1	drop:288:1,effect:3
+wander	Zombie|00042|0|wall	Zombie	42	0	wall	1	9	1	6	path_coords:9;1;6
+target	Zombie|00042|0|wall	Zombie	42	0	wall	1	10	2	8
+ai	Zombie|00042|0|wall	Zombie	42	0	wall	0	20	0	1	20	97	path_entity:8;2;8,effect:2,sound:random.hurt
+path	Zombie|00042|0|wall	Zombie	42	0	wall	1	16	3	1	14	1	1	16
+spawn	Zombie|00042|0|wall	Zombie	42	0	wall	-1	462	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Zombie|00042|1|air	Zombie	42	1	air	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Zombie|00042|1|air	Zombie	42	1	air	288	1	drop:288:1,effect:3
+wander	Zombie|00042|1|air	Zombie	42	1	air	1	9	1	6	path_coords:9;1;6
+target	Zombie|00042|1|air	Zombie	42	1	air	1	10	2	8
+ai	Zombie|00042|1|air	Zombie	42	1	air	0	20	0	1	20	97	path_entity:8;2;8,effect:2,sound:random.hurt
+path	Zombie|00042|1|air	Zombie	42	1	air	1	27	14	1	14	1	1	27
+spawn	Zombie|00042|1|air	Zombie	42	1	air	0	607	4014000000000000	1	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode
+damage	Zombie|00042|1|wall	Zombie	42	1	wall	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Zombie|00042|1|wall	Zombie	42	1	wall	288	1	drop:288:1,effect:3
+wander	Zombie|00042|1|wall	Zombie	42	1	wall	1	9	1	6	path_coords:9;1;6
+target	Zombie|00042|1|wall	Zombie	42	1	wall	1	10	2	8
+ai	Zombie|00042|1|wall	Zombie	42	1	wall	0	20	0	1	20	97	path_entity:8;2;8,effect:2,sound:random.hurt
+path	Zombie|00042|1|wall	Zombie	42	1	wall	1	16	3	1	14	1	1	16
+spawn	Zombie|00042|1|wall	Zombie	42	1	wall	0	463	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Zombie|12345|0|air	Zombie	12345	0	air	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.zombiehurt
+drops	Zombie|12345|0|air	Zombie	12345	0	air	288	1	drop:288:1,effect:3
+wander	Zombie|12345|0|air	Zombie	12345	0	air	1	6	3	9	path_coords:6;3;9
+target	Zombie|12345|0|air	Zombie	12345	0	air	1	10	2	8
+ai	Zombie|12345|0|air	Zombie	12345	0	air	0	20	0	1	20	97	path_entity:8;2;8,effect:2,sound:random.hurt
+path	Zombie|12345|0|air	Zombie	12345	0	air	1	27	14	1	14	1	1	27
+spawn	Zombie|12345|0|air	Zombie	12345	0	air	-1	587	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Zombie|12345|0|wall	Zombie	12345	0	wall	20	2	0	1	18	20	20	2	10	10	0	effect:2,sound:mob.zombiehurt
+drops	Zombie|12345|0|wall	Zombie	12345	0	wall	288	1	drop:288:1,effect:3
+wander	Zombie|12345|0|wall	Zombie	12345	0	wall	1	6	3	9	path_coords:6;3;9
+target	Zombie|12345|0|wall	Zombie	12345	0	wall	1	10	2	8
+ai	Zombie|12345|0|wall	Zombie	12345	0	wall	0	20	0	1	20	97	path_entity:8;2;8,effect:2,sound:random.hurt
+path	Zombie|12345|0|wall	Zombie	12345	0	wall	1	16	3	1	14	1	1	16
+spawn	Zombie|12345|0|wall	Zombie	12345	0	wall	-1	587	401419ba80000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame
+damage	Zombie|12345|1|air	Zombie	12345	1	air	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Zombie|12345|1|air	Zombie	12345	1	air	288	1	drop:288:1,effect:3
+wander	Zombie|12345|1|air	Zombie	12345	1	air	1	6	3	9	path_coords:6;3;9
+target	Zombie|12345|1|air	Zombie	12345	1	air	1	10	2	8
+ai	Zombie|12345|1|air	Zombie	12345	1	air	0	20	0	1	20	97	path_entity:8;2;8,effect:2,sound:random.hurt
+path	Zombie|12345|1|air	Zombie	12345	1	air	1	27	14	1	14	1	1	27
+spawn	Zombie|12345|1|air	Zombie	12345	1	air	0	292	4014000000000000	1	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,spawn,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:smoke,particle:flame,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode,particle:explode
+damage	Zombie|12345|1|wall	Zombie	12345	1	wall	20	3	300	0	20	300	0	5	0	0	0	-
+drops	Zombie|12345|1|wall	Zombie	12345	1	wall	288	1	drop:288:1,effect:3
+wander	Zombie|12345|1|wall	Zombie	12345	1	wall	1	6	3	9	path_coords:6;3;9
+target	Zombie|12345|1|wall	Zombie	12345	1	wall	1	10	2	8
+ai	Zombie|12345|1|wall	Zombie	12345	1	wall	0	20	0	1	20	97	path_entity:8;2;8,effect:2,sound:random.hurt
+path	Zombie|12345|1|wall	Zombie	12345	1	wall	1	16	3	1	14	1	1	16
+spawn	Zombie|12345|1|wall	Zombie	12345	1	wall	0	588	4014000000000000	0	4021000000000000	4010000000000000	4021000000000000	particle:smoke,particle:flame

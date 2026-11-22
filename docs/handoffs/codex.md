@@ -1,5 +1,75 @@
 # Отчёт Codex
 
+## ENTITIES-001-C01 — нативный oracle мобов/сущностей и строгий corpus (эта сессия)
+
+- Задача: `ENTITIES-001-C01`; ветка `agents/entities-c01`, worktree
+  `/home/andrew/173st/entities-c01`. Модель Hy4 flash Free (opencode), без
+  делегирования. Родительская ревизия `dca2852b77aa3ee48e1dd836d8b7a22a13f36d60`.
+  Итоговый SHA коммита с этим разделом выводится Git и сообщается координатору
+  в итоговом отчёте (в файл SHA не вписывается во избежание самоссылки).
+- Прочитаны полностью `docs/tasks/ENTITIES-001.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/parity-testing.md`, `docs/handoffs/codex.md`;
+  сигнатуры и bytecode проверены `javap -p -c` по classes из закреплённого JAR.
+- Файлы: `tools/oracle/src/EntityMobOracle.java`,
+  `tools/oracle/entities_corpus.py`, `tests/fixtures/entities/{native.tsv,audit.json,provenance.md}`,
+  `tools/parity/entities_run.py`, `tools/parity/entities_review.py`,
+  `tests/python/test_entities_corpus.py`, аддитивные правки `tools/parity/run.py`
+  (группа `entities`) и `tools/parity/verify_report.py` (dispatch),
+  этот handoff. `crates/*`, A01, чужие fixture/oracle/status-файлы не трогались.
+- JAR SHA до и после каждого прогона: `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`.
+  В provenance зафиксированы 17 хешей `.class` (`sn,ls,gs,ii,bg,gz,jc,fw,dh,d,hl,ju,cy,fd,eq,iz,nu`),
+  CodeSource каждого класса и 16 точных javap-сигнатур вызываемых методов.
+- Реальные нативные вызовы: `jc.a(String,fd)` (с сверкой `jc.a(sn)`/`jc.b(sn)`),
+  `ls.a(sn,int)`, `ls.b(sn)` → `ls.q()` → `b(int,int)`/`a(iz,float)`,
+  `ii.E()`, `gz.g_()`, `gz.o()` (включая `ii.f_()`, `gz.a(sn,float)`),
+  `fw.a(sn,sn,float)` и `fw.a(sn,int,int,int,float)`, `cy.n_()`. Экземпляры —
+  `Unsafe.allocateInstance` подклассов `uz/gb/wh/dl/gs` с переопределёнными
+  сайд-эффектами; синтетический `fd` даёт детерминированные block/material/
+  collision/coordinate ответы. RNG: `sn.bs` и `fd.r = new Random(seed)` через
+  reflection. Ветвей `Math.random()` нет (источник задан, расстояние > 0.01);
+  это записано в audit. GUI/LWJGL, пользовательский мир и server JAR не используются.
+- TSV: 24 registry-строки + по 7 строк на кейс в лексикографическом порядке
+  `(mobName, seed, tick, input)` = **64 кейса / 472 строки данных / 498 строк файла**;
+  raw double — 16 hex через `Double.doubleToRawLongBits`. Два независимых
+  JVM-запуска дали байтово идентичные stdout и audit.
+- SHA-256 фикстур: `native.tsv` `7ef554a840e1a014b9ad82ac94f9c8fdb6c350a075a94f7de427554616afa47a`,
+  `audit.json` `ce52d6640168ebabc9b12bdae37a0467259922dc081956dcb12978302b31a025`,
+  `provenance.md` `f58db8d556620121b9e1c32687b5dc7abea243c58d408433406beaeb015971fb`;
+  источник `EntityMobOracle.java` `614b832c3844dcbf1cd64f2daca3468f330cde64ec8c4beeb4e28c606c74fda6`.
+- Точные команды и результаты: `javac --release 8 -encoding UTF-8 -cp <jar> -d <build>
+  tools/oracle/src/EntityMobOracle.java` → PASS;
+  `python3 tools/oracle/entities_corpus.py --live --write` → PASS (выполнено один раз);
+  `python3 tools/oracle/entities_corpus.py` → PASS;
+  `python3 tools/oracle/entities_corpus.py --live` → PASS;
+  `python3 -m unittest tests.python.test_entities_corpus -v` → **7 PASS**
+  (пины, 64/472 форма, неверный JAR, изменённый class hash, отсутствующие/лишние/
+  переставленные/мутированные строки, отказ точного сравнения, not_implemented);
+  `python3 tools/parity/run.py entities --strict` → **not_implemented, код 1**
+  (Rust `entities_probe` отсутствует; нативный oracle выполнен дважды);
+  `python3 tools/parity/verify_report.py artifacts/parity/entities/run-<id>/report.json --protocol`
+  → PASS (живые guard’ы: неверный JAR, изменённый class, бит/id/порядок/событие);
+  регрессия 59 unittest (items/block/java/light/movement runner + crafting + entities)
+  → PASS (2 opt-in skip); `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS.
+  Полный `python3 tools/check.py` намеренно не запускался — его делает координатор.
+- Что доказано: эталон — настоящий байткод закреплённого клиента, а не формула;
+  хеш JAR и происхождение каждого класса проверены до вызова; порядок реестра,
+  урон/cooldown, дробы, wander, target/attack, A*-путь и спавнер получены
+  вызовами реальных методов; воспроизводимость подтверждена двумя прогонами;
+  любая мутация фикстуры или пинов ломает проверку, а отсутствие Rust-зонда
+  никогда не даёт `pass`.
+- Ограничения: только синтетическая сетка 16×4×16 и узкий набор типов
+  (`Zombie/Creeper/Pig/Sheep`); нет полного игрового цикла, natural spawning,
+  рендера,breeding, GoalSelector, Owner/leash/variants, воды/огня/звука,
+  серверного JAR. Report хранит абсолютные realpath локального JAR — переносимость
+  в иную структуру каталогов не проверялась. Строгий parity ожидает A01-зонд
+  `crates/beta-core/examples/entities_probe.rs`; до его появления статус
+  `not_implemented` и ненулевой код — это корректный результат, а не ошибка oracle.
+- Следующий шаг: координатору принять этот коммит, передать зафиксированный
+  контракт A01 и после коммита agy выполнить C02:
+  `python3 tools/parity/run.py entities --strict`,
+  `python3 tools/parity/verify_report.py artifacts/parity/entities/run-*/report.json --protocol`
+  и `python3 tools/check.py`.
+
 ## CRAFTS-001-C01 — нативный reflective oracle полного реестра рецептов (эта сессия)
 
 - Задача: `CRAFTS-001-C01`; ветка `agents/crafts-c01-oracle`, worktree

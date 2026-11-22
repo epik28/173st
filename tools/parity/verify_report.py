@@ -40,6 +40,9 @@ def main():
     if report.get("suite") == "java":
         from java_review import verify_java
         return verify_java(args.report, report, args.protocol)
+    if report.get("suite") == "entities":
+        from entities_review import verify_report as verify_entities
+        return verify_entities(args.report, report, args.protocol)
     if report["status"] != "pass":
         raise SystemExit("requires a successful live report")
     if report["suite"] == "nbt":

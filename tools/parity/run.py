@@ -918,7 +918,7 @@ def run_region(root=ROOT, timeout=60):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("group", choices=("list", "rng", "rng-extended", "chunk", "nbt", "region", "world", "view", "math", "java", "geometry", "movement", "color", "light", "fluid", "block", "items", "worldgen", "water-tick", "water-schedule", "fluids-tick"))
+    parser.add_argument("group", choices=("list", "rng", "rng-extended", "chunk", "nbt", "region", "world", "view", "math", "java", "geometry", "movement", "color", "light", "fluid", "block", "items", "worldgen", "entities", "water-tick", "water-schedule", "fluids-tick"))
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--timeout", type=float, default=60, help="per-process timeout in seconds")
     args = parser.parse_args(argv)
@@ -942,6 +942,7 @@ def main(argv=None):
         print("block: BLOCK-001 native ray targeting only; actions remain not_implemented without original action evidence")
         print("items: ITEMS-001 native ItemStack/main-inventory operations; strict ordered stack-state comparison")
         print("worldgen: WORLDGEN-001 bounded native terrain; requires configured client JAR and worldgen_probe; not_implemented without it")
+        print("entities: ENTITIES-001 native mob/entity decisions on a synthetic world; strict ordered TSV comparison")
         print("water-tick: WATER-SIM-001 bounded original water scheduled ticks and full-state comparison")
         print("water-schedule: WATER-SIM-001 bounded original placement/neighbor schedule seeding and full-state comparison")
         print("fluids-tick: FLUIDS-001 bounded original water/lava block ticks, queues and boundaries; requires fluids_tick_probe")
@@ -985,6 +986,9 @@ def main(argv=None):
         elif args.group == "worldgen":
             from worldgen_run import run_worldgen_suite
             report, path = run_worldgen_suite(timeout=args.timeout)
+        elif args.group == "entities":
+            from entities_run import run_entities
+            report, path = run_entities(timeout=args.timeout)
         elif args.group == "water-tick":
             from water_tick_run import run_water_tick
             report, path = run_water_tick(timeout=args.timeout)
