@@ -157,6 +157,27 @@
   приёмки карточки; A02 в отдельном worktree обобщает
   `crates/beta-viewer/src/water_runtime.rs` в bounded fluid runtime с delay
   5/30 и 20 Hz.
+## WORLDGEN-001-A01 — чистый Rust-генератор террейна и strict probe (эта сессия)
+
+- Задача: `WORLDGEN-001-A01`; ветка `agents/worldgen-a01`, worktree `/home/andrew/173st/worldgen-a01`. Родительская ревизия `d1769677f8d32000a33da1fb22852956d8a0c094`. Коммит с кодом: `702dc21b51b91e65c66d4a895503b7d062aa41f1` (этот handoff записан следующим коммитом). Модель Hy4 flash Free (opencode), без делегирования и внешней помощи.
+- Прочитаны полностью `docs/tasks/WORLDGEN-001.md`, `AGENTS.md`, `docs/workflow.md`, `docs/handoffs/codex.md`, `docs/agent-readme.md`, `tests/fixtures/worldgen/provenance.md`, `tools/oracle/worldgen_corpus.py`, `tools/oracle/src/WorldGenOracle.java`, `tools/parity/worldgen_run.py`, `tests/fixtures/worldgen/summary.json`.
+- Изменены только `crates/beta-core/src/noise.rs` (новый), `crates/beta-core/src/worldgen.rs` (новый), `crates/beta-core/src/lib.rs` (два `pub mod`), `crates/beta-core/examples/worldgen_probe.rs` (новый), `crates/beta-core/tests/worldgen.rs` (новый) и этот handoff. Оракул, fixtures, parity runner, viewer, `Cargo.toml`/lockfile, статусы и чужие worktree не трогались. `docs/tasks/status/agy.json` не обновлялся: записи `WORLDGEN` там нет, выдумывать её нельзя.
+- Замороженный API: `WorldType::Normal`, `GeneratedChunk { blocks, metadata, height_map, biomes, temperature, rainfall, mixing }`, `generate_chunk(seed,cx,cz,kind) -> Result<GeneratedChunk,WorldGenError>`. Добавлен аддитивный `generate_chunk_detail`/`NativeNoise` для raw октав `yf.d/e/f/g/h`, нужных probe; подпись `generate_chunk` не изменена.
+- Воспроизведены нативные семантики: Java RNG и порядок draw, wrapping i64 seed multiplication (9871/39811/543321), точный порядок f64-операций, удвоенные перестановки `am`/`cc`, **кэширование интерполяций по y-срезу в `am.a`** и необычный 2D-overload `uf.a` (амплитуда 0.5 не передаётся), chunk-seed `cx*341873128712 + cz*132897987541`, проходы terrain/surface/`sq` caves/`lm.c`, отрицательные и экстремальные координаты (вся арифметика i32 wrapping).
+- Точные команды и результаты в этой worktree:
+  - `cargo test --locked --offline -p beta-core` → **PASS**, 0 failed (в том числе `tests/worldgen.rs`: 3 PASS — все 30 native cases по всем массивам, экстремальные seed/координаты, form-factors);
+  - `cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings` → **PASS**;
+  - `cargo fmt --all -- --check` → **PASS**;
+  - `git diff --check` → **PASS**;
+  - `./target/debug/examples/worldgen_probe < tests/fixtures/worldgen/input.tsv > /tmp/opencode/worldgen-rust.tsv` + `cmp /tmp/opencode/worldgen-rust.tsv tests/fixtures/worldgen/native.tsv` → **PASS, байт-в-байт**, 3 999 420 байт, 180 строк; SHA-256 обоих файлов `a6a5826901f3223e01b2ff3daabdc13151394bb7c7487595c7ad25bb291625c0`;
+  - `python3 tools/parity/worldgen_run.py --input tests/fixtures/worldgen/input.tsv --strict` → **pass**, `mismatch_count=0`, `case_count=30`, отчёт `artifacts/parity/worldgen/run-ptf_c_8l/report.json` (дополнительная проверка совместимости с C02; `source_hashes_after == source_hashes`);
+  - шесть отрицательных входов probe (нет финального LF, дубликат ID, неверная arity, запрещённый символ ID, неканоническое число, ошибка в последней строке) → exit 1, `stdout` 0 байт, диагностика только в stderr.
+  - `python3 tools/check.py` **не запускался** по прямому указанию задачи; полную приёмку выполняет координатор.
+- Что доказано: 30/30 кейсов замороженного корпуса (6 seed × 5 чанков) дают побайтово идентичный вывод probe — ID блоков, упакованные metadata, height map, `kd.r`-байты биомов, raw IEEE-754 биты temp/rain/mix и все октавные массивы. Strict runner C02 тоже сообщает `pass` с нулём расхождений. Это доказательство посредством зафиксированного нативного кадра, а не unit-тестов.
+- Ограничения: только normal world (`rh`/`yf`) и только earthquake terrain/Surface/caves/height-map; нет population, руд, деревьев, структур, сущностей, сохранения, потоковой загрузки, Nether/flat/large biomes, динамического света и viewer-интеграции. Поле `biomes` — низкий байт нативного `kd.r` (grass color); в этом корпусе он равен 49 для всех встреченных биомов, семантические ID биомов не выводятся. Поведение вне 30 зафиксированных кейсов (особенно генерация пещер на произвольных seed) нативом не проверялось. Отметка сессии `agent_session.py start agy` отклонена как не соответствующая роли для назначенной ветки `agents/worldgen-a01`; чужие отметки не трогались.
+- Следующий шаг: Codex C02/C03 взять точный SHA `702dc21b51b91e65c66d4a895503b7d062aa41f1` (implementation) или HEAD с этим handoff, повторить strict-команды карточки и интегрировать; POPULATE-001 начинать только после принятого WORLDGEN-001-C03.
+
+# Отчёт Gemini / agy
 
 ## FLUID-001-A01 — follow-up required
 
