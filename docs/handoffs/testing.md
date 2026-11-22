@@ -46,6 +46,26 @@
 - Сняты парные кадры оригинала и Rust на disposable-копиях с общей позой. **Они не
   выровнены по ракурсу** и не являются pixel-parity.
 
+## 2a. Логи для отладки
+
+Viewer пишет структурированные строки `[+<мс> <УРОВЕНЬ> <target>] <сообщение>`
+в stderr; время — с момента запуска процесса. Управление:
+
+```sh
+BETA_LOG=off|error|warn|info|debug|trace     # по умолчанию info
+BETA_LOG_FILE=/path/to/viewer.log             # дополнительная копия в файл
+```
+
+Целевые трассы включаются отдельно и теперь тоже идут через логгер:
+`BETA_TRACE_EDIT_TIMING=1` (уровень `debug`, target `viewer.edit`) и
+`BETA_TRACE_LIGHT_EDITS=1` (уровень `trace`, target `viewer.light`).
+Пример: `BETA_LOG=trace BETA_TRACE_LIGHT_EDITS=1 ... cargo run --locked --offline -p beta-viewer`.
+
+Основные targets: `viewer.main` (старт/выход/фатальные ошибки), `viewer.saved`
+(предупреждения по сохранению), `viewer.scene` (чанки и вершины), `viewer.start`
+(позиция и поворот игрока), `viewer.fluid` (транскрипты и ошибки тиков),
+`viewer.edit`, `viewer.light`, `viewer.grass`, `viewer.init`.
+
 ## 3. Что проверить (порядок)
 
 1. **Билд:** повторить команды раздела 1 в чистом worktree. Любой fail — блокер.

@@ -28,6 +28,7 @@ mod inventory_cube;
 mod inventory_screen;
 mod leaf_runtime;
 mod log_runtime;
+mod logging;
 mod menu;
 mod mining_overlay;
 mod mining_runtime;
@@ -76,10 +77,13 @@ use beta_viewer::loader;
 const TERRAIN_HASH: &str = "9e32336c83732193a20d0f942ae8aa1186ae01231245b5e83659ce6e9d3511cf";
 const HUD_NOTICE: &str = "HUD: saved items, limited fall health; no death or respawn";
 fn main() {
+    logging::init();
+    log_info!("viewer.main", "starting beta-viewer");
     if let Err(e) = run() {
-        eprintln!("beta-viewer: {e}");
+        log_error!("viewer.main", "fatal: {e}");
         std::process::exit(1)
     }
+    log_info!("viewer.main", "exiting cleanly");
 }
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     // The chooser owns the first window and runs before any scene, mesh, or GPU
@@ -168,17 +172,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let saved_inventory = saved_player::inventory_from_player(metadata.player.as_ref());
     let health_nbt =
         beta_viewer::player_health_nbt::read(metadata.player.as_ref()).unwrap_or_else(|| {
-            eprintln!("beta-viewer: invalid saved health fields; starting with 20 health");
+            log_warn!(
+                "viewer.saved",
+                "invalid saved health fields; starting with 20 health"
+            );
             beta_viewer::player_health_nbt::read(None).expect("new player health defaults")
         });
     let saved_health = health_nbt.health.clamp(0, 20) as i16;
     let saved_air =
         beta_viewer::player_air::saved_air(metadata.player.as_ref()).unwrap_or_else(|| {
-            eprintln!("beta-viewer: invalid saved Air field; starting with 300 air");
+            log_warn!(
+                "viewer.saved",
+                "invalid saved Air field; starting with 300 air"
+            );
             300
         });
     let saved_fire = fire_runtime::saved_fire(metadata.player.as_ref()).unwrap_or_else(|| {
-        eprintln!("beta-viewer: invalid saved Fire field; starting without fire");
+        log_warn!(
+            "viewer.saved",
+            "invalid saved Fire field; starting without fire"
+        );
         0
     });
     let fall_health = armor_runtime::read_armor(metadata.player.as_ref()).map(|slots| {
@@ -189,17 +202,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     if fall_health.is_none() && !saved_player::has_no_saved_armor(metadata.player.as_ref()) {
-        eprintln!("beta-viewer: unsupported saved armor disables health damage");
+        log_warn!(
+            "viewer.saved",
+            "unsupported saved armor disables health damage"
+        );
     }
     if saved_inventory.unsupported_stacks > 0 {
-        eprintln!(
-            "beta-viewer: skipped {} unsupported saved inventory stack(s)",
+        log_warn!(
+            "viewer.saved",
+            "skipped {} unsupported saved inventory stack(s)",
             saved_inventory.unsupported_stacks
         );
     }
     let loaded_chunks = scene.loaded_chunks();
-    eprintln!(
-        "viewer scene: chunks={loaded_chunks}, opaque_vertices={}, water_vertices={}",
+    log_info!(
+        "viewer.scene",
+        "chunks={loaded_chunks} opaque_vertices={} water_vertices={}",
         section_mesh_vertex_count(&section_meshes),
         fluid_mesh.vertices.len()
     );
@@ -277,8 +295,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Restore the saved view direction alongside the saved position. Native
     // Beta stores Player.Rotation and reapplies it when the world is opened;
     // ignoring it left every loaded world facing yaw/pitch zero.
-    eprintln!(
-        "viewer start: position={start_position:?} saved_player={} saved_rotation={:?}",
+    log_info!(
+        "viewer.start",
+        "position={start_position:?} saved_player={} saved_rotation={:?}",
         metadata.player.is_some(),
         saved_player::rotation_from_player(metadata.player.as_ref())
     );
@@ -2626,8 +2645,9 @@ impl App {
             dirty_diff_ms,
             section_validate_ms,
         ) {
-            eprintln!(
-                "beta-viewer edit timing: rebuild_ms={:.3} dirty_diff_ms={dirty_diff_ms:.3} section_validate_ms={section_validate_ms:.3} mesh_and_fluid_ms={mesh_ms:.3} opaque_section_mesh_ms={opaque_mesh_ms:.3} fluid_mesh_ms={fluid_mesh_ms:.3} gpu_prepare_ms={upload_ms:.3} dirty_chunks={} dirty_sections={}",
+            log_debug!(
+                "viewer.edit",
+                "timing rebuild_ms={:.3} dirty_diff_ms={dirty_diff_ms:.3} section_validate_ms={section_validate_ms:.3} mesh_and_fluid_ms={mesh_ms:.3} opaque_section_mesh_ms={opaque_mesh_ms:.3} fluid_mesh_ms={fluid_mesh_ms:.3} gpu_prepare_ms={upload_ms:.3} dirty_chunks={} dirty_sections={}",
                 start.elapsed().as_secs_f64() * 1_000.0,
                 dirty.len(),
                 dirty_sections.len()
@@ -3111,7 +3131,7 @@ impl App {
         if let Some(seed) = seed {
             fluid_seed_event_count = seed.events.len();
             if !seed.events.is_empty() {
-                eprintln!("beta-viewer fluid seed transcript: {:?}", seed.events);
+                log_debug!("viewer.fluid", "seed transcript: {:?}", seed.events);
             }
             let mut updates = Vec::new();
             for (position @ (sx, sy, sz), after) in &seed.cells {
@@ -3252,8 +3272,9 @@ impl App {
         if let (Some(start), Some(relight_ms), Some(rebuild_ms)) =
             (edit_start, relight_ms, rebuild_ms)
         {
-            eprintln!(
-                "beta-viewer edit timing: op={} block={} total_ms={:.3} relight_ms={relight_ms:.3} rebuild_ms={rebuild_ms:.3} light_updates={} dirty_chunks={}",
+            log_debug!(
+                "viewer.edit",
+                "timing op={} block={} total_ms={:.3} relight_ms={relight_ms:.3} rebuild_ms={rebuild_ms:.3} light_updates={} dirty_chunks={}",
                 if breaking { "break" } else { "place" },
                 hit.id,
                 start.elapsed().as_secs_f64() * 1_000.0,
@@ -3265,8 +3286,9 @@ impl App {
             let after_changed = self.block_scene.block(x, y, z)?;
             let mesh_vertices =
                 section_mesh_vertex_count_for_chunks(&self.section_meshes, &dirty_chunks);
-            eprintln!(
-                "beta-viewer light trace: op={} hit={}/{}/face{} changed=({x},{y},{z}) before={before_changed:?} after={after_changed:?} relight_updates={} dirty={dirty_chunks:?} rebuilt_vertices={mesh_vertices}",
+            log_trace!(
+                "viewer.light",
+                "op={} hit={}/{}/face{} changed=({x},{y},{z}) before={before_changed:?} after={after_changed:?} relight_updates={} dirty={dirty_chunks:?} rebuilt_vertices={mesh_vertices}",
                 if breaking { "break" } else { "place" },
                 hit.id,
                 hit.metadata,
@@ -3287,8 +3309,9 @@ impl App {
                     .find(|chunk| chunk.x == cx && chunk.z == cz)
                     .map(|chunk| chunk.data.get(lx, sample_y as u8, lz))
                     .transpose()?;
-                eprintln!(
-                    "beta-viewer light trace cell=({x},{sample_y},{z}) core={core:?} view={view:?}"
+                log_trace!(
+                    "viewer.light",
+                    "cell=({x},{sample_y},{z}) core={core:?} view={view:?}"
                 );
             }
             // Face shading reads the cell adjacent to each visible face, not
@@ -3311,8 +3334,9 @@ impl App {
                             .find(|chunk| chunk.x == cx && chunk.z == cz)
                             .map(|chunk| chunk.data.get(lx, sample_y as u8, lz))
                             .transpose()?;
-                        eprintln!(
-                            "beta-viewer light trace neighbor=({sx},{sample_y},{sz}) core={core:?} view={view:?}"
+                        log_trace!(
+                            "viewer.light",
+                            "neighbor=({sx},{sample_y},{sz}) core={core:?} view={view:?}"
                         );
                     }
                 }
@@ -4153,8 +4177,9 @@ impl App {
             self.fluid_runtime.accumulate(dt);
             while self.fluid_runtime.ticks_due() > 0 {
                 if let Err(error) = self.tick_fluid() {
-                    eprintln!(
-                        "beta-viewer fluid tick paused after unsupported bounded transition: {error}"
+                    log_warn!(
+                        "viewer.fluid",
+                        "tick paused after unsupported bounded transition: {error}"
                     );
                     self.fluid_runtime.clear_clock();
                     break;
@@ -4164,7 +4189,7 @@ impl App {
                 self.entity_ticks = self.entity_ticks.wrapping_add(1);
                 self.tick_dropped_items();
                 if let Err(error) = self.tick_grass() {
-                    eprintln!("beta-viewer grass ticks paused: {error}");
+                    log_warn!("viewer.grass", "ticks paused: {error}");
                 }
                 if self.mining_held
                     && self.captured
@@ -5010,7 +5035,7 @@ impl ApplicationHandler for App {
         if self.window.is_none()
             && let Err(err) = self.init(e)
         {
-            eprintln!("beta-viewer initialization failed: {err}");
+            log_error!("viewer.init", "initialization failed: {err}");
             e.exit()
         }
     }
