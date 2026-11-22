@@ -51,6 +51,7 @@
 | --- | --- | --- | --- |
 | coordinator | полный билд, очередь, приёмка, handoff тестировщикам | `codex/` · `codex/verification` | общие контракты, статусы, `main` |
 | executor | CRAFTS-001-C01 — нативный oracle рецептов | `crafts-c01-oracle/` · `agents/crafts-c01-oracle` | `tools/oracle/src/RecipeRegistryOracle.java`, `tools/oracle/crafting_registry_check.py`, `tests/fixtures/crafting_registry/*`, `tests/python/test_crafting_registry.py` |
+| executor | FLUIDS-001-C01 — нативный oracle тиков жидкостей | `fluids-c01/` · `agents/fluids-c01` | `tools/oracle/src/FluidsTickOracle.java`, `tools/oracle/fluids_tick_corpus.py`, `tests/fixtures/fluids_tick/*`, `tools/parity/fluids_tick_*`, `tools/parity/run.py` |
 
 Разрешение на делегирование и лимит 100 живых агентов даны пользователем.
 Дочерние агенты получают непересекающиеся области файлов и лимит потомков.
