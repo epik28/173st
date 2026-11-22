@@ -1,5 +1,104 @@
 # Отчёт Gemini / agy
 
+## ENTITIES-001-A01 — нативные decision-модели сущностей и strict-зонд (эта сессия)
+
+- Задача: `ENTITIES-001-A01`; worktree `/home/andrew/173st/entities-a01`, ветка
+  `agents/entities-a01`; модель Hy4 flash Free (opencode), без делегирования.
+  Родительская ревизия `f06e240fee8bd161caa89818d36f37920875347c`.
+  **SHA коммита с кодом: `152d4e587f6e5eff14dc19516a669fc5cd276cc4`**
+  (`ENTITIES-001-A01: native-matched mob/entity decision models and strict probe`).
+  Этот handoff записан следующим коммитом; его точный SHA выводится Git и
+  сообщается координатору в итоговом отчёте.
+- Прочитаны полностью `docs/tasks/ENTITIES-001.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/handoffs/codex.md` (раздел ENTITIES-001-C01),
+  `tools/oracle/entities_corpus.py`, `tools/oracle/src/EntityMobOracle.java`,
+  `tools/parity/entities_run.py`, а также замороженные
+  `tests/fixtures/entities/{native.tsv,audit.json,provenance.md}`. Для вывода
+  точных алгоритмов использован read-only `javap -c -p` по закреплённому JAR
+  (`ii.E()`, `ii.f_()`, `gz.o()`, `gz.a(sn,float)`, `ls.a(sn,int)`, `ls.d()`,
+  `ls.V()`, `fw.a(...)`, `cy.n_()`, `d`, `dh`, `lf`, `in`); исходник и JAR не
+  изменялись.
+- Файлы: новый `crates/beta-core/src/entities.rs` с подмодулями `registry`,
+  `entity`, `mob_drop`, `mob`, `path`, `spawn` (+ 6 focused unit-тестов),
+  аддитивная строка `pub mod entities;` в `crates/beta-core/src/lib.rs`, новый
+  `crates/beta-core/examples/entities_probe.rs` (+ 3 теста), этот handoff.
+  Не трогались `tools/*`, fixtures, queue, viewer, item/fall/health/motion и
+  чужие worktree/refs. Фикстуры после всех прогонов имеют те же SHA:
+  `native.tsv 7ef554a840e1a014b9ad82ac94f9c8fdb6c350a075a94f7de427554616afa47a`,
+  `audit.json ce52d6640168ebabc9b12bdae37a0467259922dc081956dcb12978302b31a025`,
+  `provenance.md f58db8d556620121b9e1c32687b5dc7abea243c58d408433406beaeb015971fb`.
+  Новых зависимостей и изменений `Cargo.lock` нет.
+- Реализованные решения (все детерминированы, RNG — существующий
+  `beta_core::java_random::JavaRandom`, порядок entity/event фиксирован):
+  реестр 24 строк с 4 in-scope типами; `ls.a(sn,int)` с гейтом `by > E/2`,
+ атомарное отклонение при `amount <= au`, полями `Y,Z,au,aa,ab,av` и звуками;
+  дробы `ls.q()` (Creeper 289, Pig 319, Sheep 35, Zombie 288) и порядок
+  `drop:id:count,effect:3`; `ii.E()` — 10 кандидатов
+  `floor(pos + nextInt(13|7|13) - 6|3|6)` со строгим `>`; `gz.g_()` — цель
+  только для `gz`-мобов; `ii.f_()` — `path_entity`, урон зомби 3 и cooldown 20,
+  fuse-звук крипера, `av += 1` для пассивных; A* `fw.a(...)` на сетке 16×4×16
+  с инъецированной проходимостью (5 соседей, step-up, падение, бинарная куча
+  `lf`, strict-`<`, native-нюанс `y<=0` в цикле падения); `cy.n_()` — задержка
+  `200 + nextInt(600)`, 4 попытки, лимит 6 в 8×4×8, гейт `ls.d()`, raw-биты
+  `cy.b` через f32-арифметику. Raw f64-биты (delay/x/y/z) сохраняются как
+  16 lowercase hex.
+- Зонд читает ровно те 64 строки `case_input()`, что и runner, строго
+  проверяет ASCII/LF/финальный LF, 5 полей, канонические integer, домен
+  (mob/seed/tick/input), `case_id` и лексикографический порядок 64 кейсов,
+  лимит 64 KiB. Любая ошибка (включая позднюю) — exit 2, диагностика только в
+  stderr, stdout пуст: весь вывод накапливается до успешного завершения.
+  Шапка/17 class-hash/8 `#row` — константы закреплённого протокола C01;
+  все 472 строки данных вычисляются моделями, а не копируются из фикстуры.
+- Точные команды и результаты в этой worktree:
+  - `cargo test --locked --offline -p beta-core` → **PASS**: 232 lib-теста
+    (6 новых `entities::tests`), 4 + 3 + 3 прочих target-теста, doc-тесты;
+  - `cargo test --locked --offline -p beta-core --example entities_probe`
+    → **PASS: 3 теста** (498 строк, отказ при поздней ошибке, порядок/домен);
+  - `cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings`
+    → PASS; `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS;
+  - `./target/debug/examples/entities_probe < /tmp/entities-input.tsv >
+    /tmp/entities-rust.tsv`, где вход сгенерирован формулой `case_input()`
+    из `entities_run.py`, затем `cmp /tmp/entities-rust.tsv
+    tests/fixtures/entities/native.tsv` → **PASS: байтово идентично**;
+    exit 0, stderr пуст, 498 строк;
+  - `python3 tools/parity/run.py entities --strict` → **pass**,
+    `mismatch_count=0`, `case_count=64`, `row_count=472`,
+    `rust_output_sha256 == reference_output_sha256 ==
+    7ef554a840e1a014b9ad82ac94f9c8fdb6c350a075a94f7de427554616afa47a`,
+    отчёт `artifacts/parity/entities/run-gn4j7hoj/report.json`,
+    `rust_revision=152d4e587f6e5eff14dc19516a669fc5cd276cc4`, `rust_dirty=false`;
+  - `python3 tools/parity/verify_report.py
+    artifacts/parity/entities/run-gn4j7hoj/report.json --protocol` → **PASS**:
+    `status=pass`, 8 верифицированных процессов, 64 кейса, 472 строки,
+    `--protocol` (живые guard-проверки) пройдены;
+  - `python3 tools/oracle/entities_corpus.py` → PASS (аудит сохранённой
+    фикстуры, 64 кейса / 472 строки).
+  - Полный `python3 tools/check.py` намеренно НЕ запускался: его выполняет
+    координатор на приёмке C02.
+- Что доказано: все **64 кейса / 472 строки** совпадают с нативным эталоном
+  байтово (включая 24 registry-строки, raw double-биты, 246-токенные event-цепочки
+  спавнера и длины A*-путей 27/16); строгий parity на чистой закоммиченной
+  ревизии дал `mismatch_count=0`, а протокольный review подтвердил подлинность
+  отчёта. Расхождений с фикстурой нет.
+- Ограничения: только синтетическая сетка 16×4×16, 4 типа и узкий набор
+  операций из карточки; нет viewer-интеграции (ENTITIES-002), полного игрового
+  цикла, natural spawning чанк-провайдером, генераторов данжей, размножения,
+  GoalSelector, owner/leash/variants, горения/воды/лавы, звука/частиц в рендере,
+  серверного JAR. Спавн-гейт для пассивных мобов и «finished=1» для свежего
+  пути зафиксированы как наблюдаемые нативные исходы этой синтетической
+  матрицы, а не как общая мировая механика. Строгий `--protocol` review требует
+  чистой закоммиченной ревизии: до коммита он честно возвращал ошибку
+  `completed comparison is not bound to a clean committed Rust revision`.
+  В `docs/tasks/status/agy.json` записи `ENTITIES` нет — она не выдумывалась.
+  Отметка `agent_session.py start agy` не ставилась: ветка
+  `agents/entities-a01` не совпадает с ожидаемой `agy/development`.
+- Следующий шаг: координатору принять этот SHA и выполнить C02:
+  `python3 tools/oracle/entities_corpus.py --live --write`,
+  `python3 tools/oracle/entities_corpus.py`,
+  `python3 tools/parity/run.py entities --strict`,
+  `python3 tools/parity/verify_report.py artifacts/parity/entities/run-*/report.json --protocol`,
+  `python3 tools/check.py` и `cargo build --workspace --all-targets --locked --offline`.
+
 ## CRAFTS-001-A01 — полный реестр рецептов и интеграция (эта сессия)
 
 - Задача: `CRAFTS-001-A01` (по назначению координатора в этом worktree входит
