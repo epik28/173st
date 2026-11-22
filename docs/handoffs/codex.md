@@ -58,6 +58,75 @@
 - Следующий шаг: координатору принять этот коммит, передать зафиксированный
   контракт A01/A02 и после их коммитов выполнить C02:
   `python3 tools/parity/run.py crafting --strict` и `python3 tools/check.py`.
+## WORLDGEN-001-C01 — нативный оракул террейна, корпус и строгий runner (эта сессия)
+
+- Задача: `WORLDGEN-001-C01`; ветка `agents/worldgen-c01`, worktree
+  `/home/andrew/173st/worldgen-c01`. Родительский коммит: `90ffda57870a2235bbf260e56240a10b83a2c647`.
+  Точный SHA коммита с этой карточкой читается из очереди/`git rev-parse HEAD`
+  после коммита. Модель Hy4 flash Free (opencode), без делегирования.
+- Прочитаны полностью `docs/tasks/WORLDGEN-001.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/parity-testing.md`, `docs/handoffs/codex.md`;
+  проверены pwd, ветка, чистое дерево и свободная отметка сессии.
+- Реализован `tools/oracle/src/WorldGenOracle.java` (Java 8 source/API,
+  `javac --release 8`): JAR/class SHA и `CodeSource` guards для 22 нативных
+  классов, только reflection-вызовы, Unsafe-подкласс `fd` с override `s()/a()`,
+  `cl`-stub и `fd.v = stub` (никогда `yf`). Конвейер: `xa.a(0)→rh`, `ei(0,"memory")`,
+  `xv(fd)`, `yf(fd,seed)`, `xv.a(kd[]/double[])`, `Random.setSeed(cx*341873128712
+  + cz*132897987541)`, два прохода `yf.a`, `fv.a` через `sq`, `lm(fd,byte[],…)`
+  и `lm.c()`. Формулы шума в Java не портированы, сохранения не читаются.
+  stdout перехвачен во время инициализации нативного реестра (28 байт bootstrap
+  ушли только в audit); в stdout — только полный TSV после успешного разбора.
+- Формат зафиксирован в `tests/fixtures/worldgen/provenance.md`: вход
+  `id seed cx cz`; выход — 12-колоночная строка чанка (ID, упакованные metadata
+  nibbles, height, biome IDs, raw f64 temp/rain/mix, capture SHA) плюс пять
+  `noise`-строк с raw битами октав `yf.g/h/d/e/f`. Audit на stderr содержит
+  `WORLDGEN_ARRAY_SHA` для всех 12 массивов, 256 `kd.n` на случай и итоговую
+  строку `WORLDGEN_NATIVE_AUDIT` со счётчиками вызовов, `world_constructors=0`,
+  `save_access=false`.
+- Один раз выполнено `python3 tools/oracle/worldgen_corpus.py --write`: два
+  независимых JVM-запуска побайтово совпали. **30 кейсов** (6 seed × 5 чанков),
+  180 выходных строк. Хеши: `input.tsv`
+  `4de7362f783e46784d133458b46fa085dee8caca4674bd86a7fe5762f631cdc1`,
+  `native.tsv`/`native-repeat.tsv`
+  `a6a5826901f3223e01b2ff3daabdc13151394bb7c7487595c7ad25bb291625c0`
+  (3 999 420 байт), `native.audit`/`native-repeat.audit`
+  `2647f9a616bb7a586848c6c8312ea9132b8384e689ea61357ee7b94a97198b9c`,
+  `summary.json` `1157bf6d092b75814d02538b3d101fa198d033dfc0b7140281426046340535a4`.
+- Точные команды и результаты в этой worktree:
+  - `python3 tools/oracle/worldgen_corpus.py --write` → PASS, cases=30,
+    native_sha256=a6a58269…;
+  - `python3 tools/oracle/worldgen_check.py` → PASS, cases=30;
+  - `python3 tools/oracle/worldgen_corpus.py --live` → PASS (живой захват равен фикстуре);
+  - `BETA_LIVE_WORLDGEN=1 python3 -m unittest tests.python.test_worldgen_corpus -v`
+    → 9 PASS (2 live-теста: два JVM-запуска и отказ на неверном JAR/поздней
+    некорректной строке без stdout);
+  - `python3 -m unittest tests.python.test_worldgen_corpus -v` → 7 PASS,
+    2 opt-in skip;
+  - `python3 tools/parity/worldgen_run.py --input tests/fixtures/worldgen/input.tsv --strict`
+    → `not_implemented`, exit 1 (probe Rust отсутствует, нативный прогон
+    выполнен дважды, `reference_output_sha256` совпал с фикстурой);
+  - `python3 tools/parity/run.py worldgen --strict` → `not_implemented`, exit 1;
+  - `python3 tools/parity/run.py list` → группа `worldgen` видна;
+  - `python3 -m unittest tests.python.test_color_corpus tests.python.test_color_runner`
+    → 11 PASS / 4 skip (аддитивные правки `run.py`/`verify_report.py` ничего не сломали);
+  - `git diff --check` → PASS.
+- Добавлены `tools/parity/worldgen_run.py` (строгий runner: точный упорядоченный
+  TSV, raw IEEE-биты, проверки тайм-аута/неверного JAR/битых и лишних строк,
+  сохранение хешей входа, источника, адаптера, JAR и отчёта), `worldgen_review.py`
+  (проверка сохранённых доказательств и мутаций), ветка `verify_report.py` и
+  группа `worldgen` в `tools/parity/run.py`. При отсутствии `worldgen_probe`
+  статус честно `not_implemented` и strict завершается ненулевым кодом; `pass`
+  невозможен без настоящего Rust-вывода.
+- Ограничения: нет ни Rust `worldgen_probe`, ни доказательства совпадения с Rust —
+  C01 фиксирует только native expectation и протокол. Population, руды, деревья,
+  структуры, сущности, сохранение и viewer в эту карточку не входят. Серверный
+  JAR отсутствует; эталон — только закреплённый клиентский JAR. Локально доступен
+  JDK 17, поэтому компиляция велась с `--release 8` (исходный код и API — Java 8),
+  а не на отдельном Java 8 runtime. Сохранённый TSV ~3.8 MiB на копию, что ниже
+  лимита карточки 8 MiB на файл. В Git нет JAR, декомпиляции или молодых миров.
+- Следующий шаг: A01 реализует `crates/beta-core/examples/worldgen_probe.rs` по
+  этому формату, затем C02/C03 берут точный SHA и повторяют strict-прогон;
+  POPULATE-001 начинается только после принятого WORLDGEN-001-C03.
 
 ## LIGHT-UPDATE-002-C01 — парные кадры original/Rust в игровом мире (эта сессия)
 

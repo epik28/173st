@@ -54,3 +54,11 @@ The separate `water-tick-seeding-1` extension records flowing-water placement
 and still-water neighbor callback scheduling through
 `tools/oracle/water_schedule_corpus.py`; `--live --write` compares two fresh JVM
 captures before writing `tests/fixtures/water_tick_schedule/`.
+
+WORLDGEN-001: `src/WorldGenOracle.java` (Java 8) drives the real `xv/yf/fv/lm`
+classes from the pinned client JAR through reflection, with an Unsafe-allocated
+`fd` subclass and a `cl` stub; no noise formula is ported and no save is read.
+`python3 tools/oracle/worldgen_corpus.py --write` captured 30 bounded cases in
+`tests/fixtures/worldgen/`; the default mode rechecks them offline and `--live`
+repeats the native capture. Format, capture order and hashes are documented in
+`tests/fixtures/worldgen/provenance.md`.
