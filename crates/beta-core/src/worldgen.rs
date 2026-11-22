@@ -1,0 +1,974 @@
+//! Deterministic normal-world terrain generation for Minecraft Beta 1.7.3.
+//!
+//! This is the native `xa.a(0)` / `yf` pipeline: climate and biome arrays, the
+//! 5×17×5 terrain density cube, the surface pass, cave carving and the chunk
+//! height map.  Population, ores, structures and persistence are out of scope.
+//! Floating-point operation order and `java.util.Random` consumption follow the
+//! pinned client so that the observable arrays match bit for bit.
+
+use crate::{
+    java_random::JavaRandom,
+    light::opacity_level,
+    noise::{PerlinOctaveNoise, WeirdOctaveNoise},
+};
+use std::{error::Error, fmt};
+
+const AIR: u8 = 0;
+const STONE: u8 = 1;
+const GRASS: u8 = 2;
+const DIRT: u8 = 3;
+const BEDROCK: u8 = 7;
+const WATER_MOVING: u8 = 8;
+const WATER: u8 = 9;
+const SAND: u8 = 12;
+const GRAVEL: u8 = 13;
+const SANDSTONE: u8 = 24;
+const LAVA_MOVING: u8 = 10;
+const ICE: u8 = 79;
+
+const NOISE_WIDTH: usize = 5;
+const NOISE_HEIGHT: usize = 17;
+
+/// World kinds supported by the generator. Only `Normal` (`rh`/`yf`) exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorldType {
+    Normal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorldGenError {
+    UnsupportedWorldType,
+}
+
+impl fmt::Display for WorldGenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnsupportedWorldType => f.write_str("only the normal world type is supported"),
+        }
+    }
+}
+
+impl Error for WorldGenError {}
+
+/// Complete native chunk capture in the frozen A01 contract.
+#[derive(Clone, Debug)]
+pub struct GeneratedChunk {
+    pub blocks: Box<[u8; 32_768]>,
+    pub metadata: Box<[u8; 16_384]>,
+    pub height_map: [u8; 256],
+    pub biomes: [u8; 256],
+    pub temperature: [f64; 256],
+    pub rainfall: [f64; 256],
+    pub mixing: [f64; 256],
+}
+
+/// Raw native octave arrays `yf.d/e/f/g/h`, captured after the terrain pass.
+#[derive(Clone, Debug)]
+pub struct NativeNoise {
+    pub g: [f64; 25],
+    pub h: [f64; 25],
+    pub d: [f64; 425],
+    pub e: [f64; 425],
+    pub f: [f64; 425],
+}
+
+/// `generate_chunk` plus the native noise arrays required by the probe.
+#[derive(Clone, Debug)]
+pub struct GeneratedChunkDetail {
+    pub chunk: GeneratedChunk,
+    pub noise: NativeNoise,
+}
+
+/// Generates one normal-world chunk, exactly as the oracle's fresh
+/// `xv`/`yf`/`fv`/`lm` pipeline for a case.
+pub fn generate_chunk(
+    seed: i64,
+    cx: i32,
+    cz: i32,
+    kind: WorldType,
+) -> Result<GeneratedChunk, WorldGenError> {
+    generate_chunk_detail(seed, cx, cz, kind).map(|detail| detail.chunk)
+}
+
+/// Generates one chunk together with the captured octave arrays.
+pub fn generate_chunk_detail(
+    seed: i64,
+    cx: i32,
+    cz: i32,
+    kind: WorldType,
+) -> Result<GeneratedChunkDetail, WorldGenError> {
+    if kind != WorldType::Normal {
+        return Err(WorldGenError::UnsupportedWorldType);
+    }
+    Ok(Generator::new(seed).generate(cx, cz))
+}
+
+struct Generator {
+    temperature: WeirdOctaveNoise,
+    rainfall: WeirdOctaveNoise,
+    mixing: WeirdOctaveNoise,
+    terrain_0: PerlinOctaveNoise,
+    terrain_1: PerlinOctaveNoise,
+    terrain_2: PerlinOctaveNoise,
+    sand_gravel: PerlinOctaveNoise,
+    thickness: PerlinOctaveNoise,
+    terrain_3: PerlinOctaveNoise,
+    terrain_4: PerlinOctaveNoise,
+    seed: i64,
+    biome_ids: [u8; 13],
+    climate_temperature: [f64; 256],
+    climate_rainfall: [f64; 256],
+    climate_mixing: [f64; 256],
+    noise_g: [f64; 25],
+    noise_h: [f64; 25],
+    noise_d: [f64; 425],
+    noise_e: [f64; 425],
+    noise_f: [f64; 425],
+}
+
+impl Generator {
+    fn new(seed: i64) -> Self {
+        let mut climate_random = JavaRandom::new(seed.wrapping_mul(9_871));
+        let temperature = WeirdOctaveNoise::new(&mut climate_random, 4);
+        let mut climate_random = JavaRandom::new(seed.wrapping_mul(39_811));
+        let rainfall = WeirdOctaveNoise::new(&mut climate_random, 4);
+        let mut climate_random = JavaRandom::new(seed.wrapping_mul(543_321));
+        let mixing = WeirdOctaveNoise::new(&mut climate_random, 2);
+
+        let mut random = JavaRandom::new(seed);
+        let terrain_0 = PerlinOctaveNoise::new(&mut random, 16);
+        let terrain_1 = PerlinOctaveNoise::new(&mut random, 16);
+        let terrain_2 = PerlinOctaveNoise::new(&mut random, 8);
+        let sand_gravel = PerlinOctaveNoise::new(&mut random, 4);
+        let thickness = PerlinOctaveNoise::new(&mut random, 4);
+        let terrain_3 = PerlinOctaveNoise::new(&mut random, 10);
+        let terrain_4 = PerlinOctaveNoise::new(&mut random, 16);
+        // The native provider consumes one more eight-octave generator after
+        // the captured ones; it is unused by terrain-only generation but its
+        // RNG consumption is part of the native constructor.
+        let _feature_noise = PerlinOctaveNoise::new(&mut random, 8);
+
+        Self {
+            // `kd.r` is the biome's grass colour; the oracle records its low byte.
+            biome_ids: [88, 72, 49, 49, 49, 49, 49, 49, 49, 49, 57, 57, 49],
+            seed,
+            temperature,
+            rainfall,
+            mixing,
+            terrain_0,
+            terrain_1,
+            terrain_2,
+            sand_gravel,
+            thickness,
+            terrain_3,
+            terrain_4,
+            climate_temperature: [0.0; 256],
+            climate_rainfall: [0.0; 256],
+            climate_mixing: [0.0; 256],
+            noise_g: [0.0; 25],
+            noise_h: [0.0; 25],
+            noise_d: [0.0; 425],
+            noise_e: [0.0; 425],
+            noise_f: [0.0; 425],
+        }
+    }
+
+    fn generate(mut self, cx: i32, cz: i32) -> GeneratedChunkDetail {
+        let block_x = cx.wrapping_mul(16);
+        let block_z = cz.wrapping_mul(16);
+
+        let biomes = self.fill_biomes(block_x, block_z);
+        self.fill_climate(block_x, block_z);
+
+        let mut random = JavaRandom::new(
+            (i64::from(cx).wrapping_mul(341_873_128_712))
+                .wrapping_add(i64::from(cz).wrapping_mul(132_897_987_541)),
+        );
+
+        let mut blocks = Box::new([0_u8; 32_768]);
+        self.fill_terrain(cx, cz, &mut blocks);
+        self.fill_surface(cx, cz, &mut blocks, &mut random, &biomes);
+        carve_caves(cx, cz, &mut blocks, self.seed);
+
+        let height_map = recompute_height_map(&blocks);
+        let mut native_biomes = [0_u8; 256];
+        for (index, biome) in biomes.iter().enumerate() {
+            native_biomes[index] = self.biome_ids[*biome as usize];
+        }
+        let noise = NativeNoise {
+            g: self.noise_g,
+            h: self.noise_h,
+            d: self.noise_d,
+            e: self.noise_e,
+            f: self.noise_f,
+        };
+        GeneratedChunkDetail {
+            chunk: GeneratedChunk {
+                blocks,
+                // Terrain-only generation never writes metadata nibbles.
+                metadata: Box::new([0_u8; 16_384]),
+                height_map,
+                biomes: native_biomes,
+                temperature: self.climate_temperature,
+                rainfall: self.climate_rainfall,
+                mixing: self.climate_mixing,
+            },
+            noise,
+        }
+    }
+
+    /// `xv.a(kd[], sx, sz, 16, 16)`: raw climate octaves plus biome lookup.
+    fn fill_biomes(&mut self, block_x: i32, block_z: i32) -> [u8; 256] {
+        let mut temperature = [0.0_f64; 256];
+        let mut rainfall = [0.0_f64; 256];
+        let mut mixing = [0.0_f64; 256];
+        self.temperature.gen_2d(
+            &mut temperature,
+            block_x,
+            block_z,
+            16,
+            16,
+            0.025_000_000_372_529_03,
+            0.025_000_000_372_529_03,
+            0.25,
+        );
+        self.rainfall.gen_2d(
+            &mut rainfall,
+            block_x,
+            block_z,
+            16,
+            16,
+            0.050_000_000_745_058_06,
+            0.050_000_000_745_058_06,
+            1.0 / 3.0,
+        );
+        self.mixing.gen_2d(
+            &mut mixing,
+            block_x,
+            block_z,
+            16,
+            16,
+            0.25,
+            0.25,
+            0.588_235_294_117_647_1,
+        );
+
+        let mut biomes = [0_u8; 256];
+        for index in 0..256 {
+            let wetness = mixing[index] * 1.1 + 0.5;
+            let mut temp = (temperature[index] * 0.15 + 0.7) * (1.0 - 0.01) + wetness * 0.01;
+            temp = 1.0 - (1.0 - temp) * (1.0 - temp);
+            temp = temp.clamp(0.0, 1.0);
+            let mut rain = (rainfall[index] * 0.15 + 0.5) * (1.0 - 0.002) + wetness * 0.002;
+            rain = rain.clamp(0.0, 1.0);
+            let biome = biome_index(temp, rain);
+            biomes[index] = biome as u8;
+            self.climate_rainfall[index] = rain;
+        }
+        biomes
+    }
+
+    /// `xv.a(double[], sx, sz, 16, 16)`: recomputes temperature and mixing.
+    fn fill_climate(&mut self, block_x: i32, block_z: i32) {
+        let mut temperature = [0.0_f64; 256];
+        let mut mixing = [0.0_f64; 256];
+        self.temperature.gen_2d(
+            &mut temperature,
+            block_x,
+            block_z,
+            16,
+            16,
+            0.025_000_000_372_529_03,
+            0.025_000_000_372_529_03,
+            0.25,
+        );
+        self.mixing.gen_2d(
+            &mut mixing,
+            block_x,
+            block_z,
+            16,
+            16,
+            0.25,
+            0.25,
+            0.588_235_294_117_647_1,
+        );
+        for index in 0..256 {
+            let wetness = mixing[index] * 1.1 + 0.5;
+            let mut temp = (temperature[index] * 0.15 + 0.7) * (1.0 - 0.01) + wetness * 0.01;
+            temp = 1.0 - (1.0 - temp) * (1.0 - temp);
+            self.climate_temperature[index] = temp.clamp(0.0, 1.0);
+            self.climate_mixing[index] = mixing[index];
+        }
+    }
+
+    /// `yf.a(cx, cz, blocks, biomes, climate)` density and primitive terrain.
+    fn fill_terrain(&mut self, cx: i32, cz: i32, blocks: &mut [u8; 32_768]) {
+        let base_x = cx.wrapping_mul(4);
+        let base_z = cz.wrapping_mul(4);
+        self.terrain_3.gen_2d(
+            &mut self.noise_g,
+            base_x,
+            base_z,
+            NOISE_WIDTH,
+            NOISE_WIDTH,
+            1.121,
+            1.121,
+        );
+        self.terrain_4.gen_2d(
+            &mut self.noise_h,
+            base_x,
+            base_z,
+            NOISE_WIDTH,
+            NOISE_WIDTH,
+            200.0,
+            200.0,
+        );
+        self.terrain_2.gen_3d(
+            &mut self.noise_d,
+            base_x,
+            0,
+            base_z,
+            NOISE_WIDTH,
+            NOISE_HEIGHT,
+            NOISE_WIDTH,
+            684.412 / 80.0,
+            684.412 / 160.0,
+            684.412 / 80.0,
+        );
+        self.terrain_0.gen_3d(
+            &mut self.noise_e,
+            base_x,
+            0,
+            base_z,
+            NOISE_WIDTH,
+            NOISE_HEIGHT,
+            NOISE_WIDTH,
+            684.412,
+            684.412,
+            684.412,
+        );
+        self.terrain_1.gen_3d(
+            &mut self.noise_f,
+            base_x,
+            0,
+            base_z,
+            NOISE_WIDTH,
+            NOISE_HEIGHT,
+            NOISE_WIDTH,
+            684.412,
+            684.412,
+            684.412,
+        );
+
+        let mut density = [0.0_f64; NOISE_WIDTH * NOISE_HEIGHT * NOISE_WIDTH];
+        let stride = 16 / NOISE_WIDTH;
+        for x in 0..NOISE_WIDTH {
+            let block_x = x * stride + stride / 2;
+            for z in 0..NOISE_WIDTH {
+                let block_z = z * stride + stride / 2;
+                let climate_index = block_x * 16 + block_z;
+                let temperature = self.climate_temperature[climate_index];
+                let humidity = self.climate_rainfall[climate_index] * temperature;
+                let mut modification = (1.0 - humidity) * (1.0 - humidity);
+                modification *= modification;
+                let mut continental =
+                    (self.noise_g[x * NOISE_WIDTH + z] + 256.0) / 512.0 * (1.0 - modification);
+                if continental > 1.0 {
+                    continental = 1.0;
+                }
+                let mut erosion = self.noise_h[x * NOISE_WIDTH + z] / 8000.0;
+                if erosion < 0.0 {
+                    erosion = -erosion * 0.3;
+                }
+                erosion = erosion * 3.0 - 2.0;
+                if erosion < 0.0 {
+                    erosion /= 2.0;
+                    if erosion < -1.0 {
+                        erosion = -1.0;
+                    }
+                    erosion /= 1.4;
+                    erosion /= 2.0;
+                    continental = 0.0;
+                } else {
+                    if erosion > 1.0 {
+                        erosion = 1.0;
+                    }
+                    erosion /= 8.0;
+                }
+                if continental < 0.0 {
+                    continental = 0.0;
+                }
+                continental += 0.5;
+                erosion = erosion * NOISE_HEIGHT as f64 / 16.0;
+                let height_offset = NOISE_HEIGHT as f64 / 2.0 + erosion * 4.0;
+
+                for y in 0..NOISE_HEIGHT {
+                    let mut vertical = (y as f64 - height_offset) * 12.0 / continental;
+                    if vertical < 0.0 {
+                        vertical *= 4.0;
+                    }
+                    let index = (x * NOISE_WIDTH + z) * NOISE_HEIGHT + y;
+                    let lower = self.noise_e[index] / 512.0;
+                    let upper = self.noise_f[index] / 512.0;
+                    let blend = (self.noise_d[index] / 10.0 + 1.0) / 2.0;
+                    let mut value = if blend < 0.0 {
+                        lower
+                    } else if blend > 1.0 {
+                        upper
+                    } else {
+                        lower + (upper - lower) * blend
+                    };
+                    value -= vertical;
+                    if y > NOISE_HEIGHT - 4 {
+                        let factor = (y - (NOISE_HEIGHT - 4)) as f32 / 3.0;
+                        let factor = f64::from(factor);
+                        value = value * (1.0 - factor) + (-10.0 * factor);
+                    }
+                    density[index] = value;
+                }
+            }
+        }
+
+        let real_width = NOISE_WIDTH - 1;
+        let real_height = NOISE_HEIGHT - 1;
+        let width_stride = 16 / real_width;
+        let height_stride = 128 / real_height;
+        for nx in 0..real_width {
+            for nz in 0..real_width {
+                for ny in 0..real_height {
+                    let mut a = density[noise_index(nx, ny, nz)];
+                    let mut b = density[noise_index(nx, ny, nz + 1)];
+                    let mut c = density[noise_index(nx + 1, ny, nz)];
+                    let mut d = density[noise_index(nx + 1, ny, nz + 1)];
+                    let step_a = (density[noise_index(nx, ny + 1, nz)] - a) * 0.125;
+                    let step_b = (density[noise_index(nx, ny + 1, nz + 1)] - b) * 0.125;
+                    let step_c = (density[noise_index(nx + 1, ny + 1, nz)] - c) * 0.125;
+                    let step_d = (density[noise_index(nx + 1, ny + 1, nz + 1)] - d) * 0.125;
+
+                    for y_index in 0..height_stride {
+                        let y = ny * height_stride + y_index;
+                        let x_step = (c - a) * 0.25;
+                        let z_step = (d - b) * 0.25;
+                        let mut a0 = a;
+                        let mut b0 = b;
+                        for x_index in 0..width_stride {
+                            let x = nx * width_stride + x_index;
+                            let a0_step = (b0 - a0) * 0.25;
+                            let mut a00 = a0;
+                            for z_index in 0..width_stride {
+                                let z = nz * width_stride + z_index;
+                                let climate_index = x * 16 + z;
+                                let temperature = self.climate_temperature[climate_index];
+                                let mut id = AIR;
+                                if y < 64 {
+                                    id = if temperature < 0.5 && y == 63 {
+                                        ICE
+                                    } else {
+                                        WATER
+                                    };
+                                }
+                                if a00 > 0.0 {
+                                    id = STONE;
+                                }
+                                if id != AIR {
+                                    let block_index = (x << 11) | (z << 7) | y;
+                                    blocks[block_index] = id;
+                                }
+                                a00 += a0_step;
+                            }
+                            a0 += x_step;
+                            b0 += z_step;
+                        }
+                        a += step_a;
+                        b += step_b;
+                        c += step_c;
+                        d += step_d;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The native second terrain pass (`yf.a(cx, cz, blocks, biomes)`).
+    fn fill_surface(
+        &self,
+        cx: i32,
+        cz: i32,
+        blocks: &mut [u8; 32_768],
+        random: &mut JavaRandom,
+        biomes: &[u8; 256],
+    ) {
+        let mut sand = [0.0_f64; 256];
+        let mut gravel = [0.0_f64; 256];
+        let mut thickness = [0.0_f64; 256];
+        let block_x = cx.wrapping_mul(16);
+        let block_z = cz.wrapping_mul(16);
+        let scale = 1.0 / 32.0;
+        self.sand_gravel
+            .gen_3d(&mut sand, block_x, 0, block_z, 16, 16, 1, scale, scale, 1.0);
+        // The native two-dimensional overload ignores the y argument.
+        self.sand_gravel
+            .gen_2d(&mut gravel, block_x, block_z, 16, 16, scale, scale);
+        // The native thickness call passes `cz*16` as its y argument and zero
+        // as its z argument; the result is indexed as x*16 + z.
+        self.thickness.gen_3d(
+            &mut thickness,
+            block_x,
+            block_z,
+            0,
+            16,
+            16,
+            1,
+            scale * 2.0,
+            scale * 2.0,
+            scale * 2.0,
+        );
+
+        for z in 0..16_usize {
+            for x in 0..16_usize {
+                let climate_index = x * 16 + z;
+                let have_sand = sand[climate_index] + random.next_double() * 0.2 > 0.0;
+                let have_gravel = gravel[climate_index] + random.next_double() * 0.2 > 3.0;
+                let top_thickness =
+                    (thickness[climate_index] / 3.0 + 3.0 + random.next_double() * 0.25) as i32;
+                let biome = biomes[climate_index];
+                let (biome_top, biome_filler) = if biome == 8 || biome == 10 {
+                    (SAND, SAND)
+                } else {
+                    (GRASS, DIRT)
+                };
+                let mut top = biome_top;
+                let mut filler = biome_filler;
+                let mut remaining = -1_i32;
+                for y in (0..128).rev() {
+                    let base = (x << 11) | (z << 7);
+                    let index = base | y;
+                    if y <= random.next_int_bound(5).unwrap() as usize {
+                        blocks[index] = BEDROCK;
+                        continue;
+                    }
+                    match blocks[index] {
+                        AIR => remaining = -1,
+                        STONE => {
+                            if remaining == -1 {
+                                if top_thickness <= 0 {
+                                    top = AIR;
+                                    filler = STONE;
+                                } else if (60..=65).contains(&y) {
+                                    top = biome_top;
+                                    filler = biome_filler;
+                                    if have_sand {
+                                        top = SAND;
+                                        filler = SAND;
+                                    } else if have_gravel {
+                                        top = AIR;
+                                        filler = GRAVEL;
+                                    }
+                                }
+                                if y < 64 && top == AIR {
+                                    top = WATER;
+                                }
+                                remaining = top_thickness;
+                                blocks[index] = if y >= 63 { top } else { filler };
+                            } else if remaining > 0 {
+                                blocks[index] = filler;
+                                remaining -= 1;
+                                if remaining == 0 && filler == SAND {
+                                    remaining = random.next_int_bound(4).unwrap();
+                                    filler = SANDSTONE;
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn noise_index(x: usize, y: usize, z: usize) -> usize {
+    (x * NOISE_WIDTH + z) * NOISE_HEIGHT + y
+}
+
+/// Native `kd.a(double, double)` biome table, built with the native f32 lookup.
+fn biome_index(temperature: f64, rainfall: f64) -> usize {
+    let low = (temperature * 63.0) as i32;
+    let high = (rainfall * 63.0) as i32;
+    let t = low as f32 / 63.0_f32;
+    let h = high as f32 / 63.0_f32;
+    let humidity = h * t;
+    if t < 0.1 {
+        11 // Tundra
+    } else if humidity < 0.2 {
+        if t < 0.5 {
+            11 // Tundra
+        } else if t < 0.95 {
+            5 // Savanna
+        } else {
+            8 // Desert
+        }
+    } else if humidity > 0.5 && t < 0.7 {
+        2 // Swampland
+    } else if t < 0.5 {
+        7 // Taiga
+    } else if t < 0.97 {
+        if humidity < 0.35 {
+            6 // Shrubland
+        } else {
+            4 // Forest
+        }
+    } else if humidity < 0.45 {
+        9 // Plains
+    } else if humidity < 0.9 {
+        3 // Seasonal Forest
+    } else {
+        1 // Rainforest
+    }
+}
+
+fn recompute_height_map(blocks: &[u8; 32_768]) -> [u8; 256] {
+    let mut height_map = [0_u8; 256];
+    for x in 0..16_usize {
+        for z in 0..16_usize {
+            let base = (x << 11) | (z << 7);
+            let mut y = 127_usize;
+            while y > 0 && opacity_level(blocks[base | (y - 1)]) == 0 {
+                y -= 1;
+            }
+            height_map[z * 16 + x] = y as u8;
+        }
+    }
+    height_map
+}
+
+const CAVE_RADIUS: i32 = 8;
+
+fn carve_caves(cx: i32, cz: i32, blocks: &mut [u8; 32_768], seed: i64) {
+    let mut random = JavaRandom::new(seed);
+    let x_mul = random
+        .next_long()
+        .wrapping_div(2)
+        .wrapping_mul(2)
+        .wrapping_add(1);
+    let z_mul = random
+        .next_long()
+        .wrapping_div(2)
+        .wrapping_mul(2)
+        .wrapping_add(1);
+    for from_cx in cx.wrapping_sub(CAVE_RADIUS)..=cx.wrapping_add(CAVE_RADIUS) {
+        for from_cz in cz.wrapping_sub(CAVE_RADIUS)..=cz.wrapping_add(CAVE_RADIUS) {
+            let chunk_seed = (i64::from(from_cx).wrapping_mul(x_mul))
+                .wrapping_add(i64::from(from_cz).wrapping_mul(z_mul))
+                ^ seed;
+            random.set_seed(chunk_seed);
+            cave_from(from_cx, from_cz, cx, cz, blocks, &mut random);
+        }
+    }
+}
+
+fn cave_from(
+    from_cx: i32,
+    from_cz: i32,
+    cx: i32,
+    cz: i32,
+    blocks: &mut [u8; 32_768],
+    random: &mut JavaRandom,
+) {
+    let first = random.next_int_bound(40).unwrap();
+    let second = random.next_int_bound(first + 1).unwrap();
+    let count = random.next_int_bound(second + 1).unwrap();
+    if random.next_int_bound(15).unwrap() != 0 {
+        return;
+    }
+    for _ in 0..count {
+        let start_x = from_cx
+            .wrapping_mul(16)
+            .wrapping_add(random.next_int_bound(16).unwrap());
+        let low_y = random.next_int_bound(120).unwrap();
+        let start_y = random.next_int_bound(low_y + 8).unwrap();
+        let start_z = from_cz
+            .wrapping_mul(16)
+            .wrapping_add(random.next_int_bound(16).unwrap());
+        let start = [f64::from(start_x), f64::from(start_y), f64::from(start_z)];
+        let mut normal_count = 1;
+        if random.next_int_bound(4).unwrap() == 0 {
+            let width = random.next_float() * 6.0 + 1.0;
+            cave_node(cx, cz, blocks, random, start, width, 0.0, 0.0, -1, -1, 0.5);
+            normal_count += random.next_int_bound(4).unwrap();
+        }
+        for _ in 0..normal_count {
+            let yaw = random.next_float() * java_pi_f32() * 2.0;
+            let pitch = (random.next_float() - 0.5) * 2.0 / 8.0;
+            let width = random.next_float() * 2.0 + random.next_float();
+            cave_node(cx, cz, blocks, random, start, width, yaw, pitch, 0, 0, 1.0);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cave_node(
+    cx: i32,
+    cz: i32,
+    blocks: &mut [u8; 32_768],
+    chunk_random: &mut JavaRandom,
+    mut position: [f64; 3],
+    start_width: f32,
+    mut yaw: f32,
+    mut pitch: f32,
+    mut offset: i32,
+    mut length: i32,
+    height_scale: f64,
+) {
+    let center_x = f64::from(cx.wrapping_mul(16).wrapping_add(8));
+    let center_z = f64::from(cz.wrapping_mul(16).wrapping_add(8));
+    let mut random = JavaRandom::new(chunk_random.next_long());
+
+    if length <= 0 {
+        let max_length = CAVE_RADIUS * 16 - 16;
+        length = max_length - random.next_int_bound(max_length / 4).unwrap();
+    }
+    let mut auto_offset = false;
+    if offset == -1 {
+        offset = length / 2;
+        auto_offset = true;
+    }
+    let new_nodes_offset = random.next_int_bound(length / 2).unwrap() + length / 4;
+    let stable_pitch = random.next_int_bound(6).unwrap() == 0;
+    let mut pitch_scale = 0.0_f32;
+    let mut yaw_scale = 0.0_f32;
+
+    for step in offset..length {
+        let width =
+            1.5 + f64::from(java_sin(step as f32 * java_pi_f32() / length as f32) * start_width);
+        let height = width * height_scale;
+        let (pitch_sin, pitch_cos) = java_sin_cos(pitch);
+        let (yaw_sin, yaw_cos) = java_sin_cos(yaw);
+        position[0] += f64::from(yaw_cos * pitch_cos);
+        position[1] += f64::from(pitch_sin);
+        position[2] += f64::from(yaw_sin * pitch_cos);
+        if stable_pitch {
+            pitch *= 0.92;
+        } else {
+            pitch *= 0.7;
+        }
+        pitch += pitch_scale * 0.1;
+        yaw += yaw_scale * 0.1;
+        pitch_scale *= 0.9;
+        yaw_scale *= 12.0 / 16.0;
+        pitch_scale += (random.next_float() - random.next_float()) * random.next_float() * 2.0;
+        yaw_scale += (random.next_float() - random.next_float()) * random.next_float() * 4.0;
+
+        if !auto_offset && step == new_nodes_offset && start_width > 1.0 {
+            cave_node(
+                cx,
+                cz,
+                blocks,
+                chunk_random,
+                position,
+                random.next_float() * 0.5 + 0.5,
+                yaw - java_pi_f32() * 0.5,
+                pitch / 3.0,
+                step,
+                length,
+                1.0,
+            );
+            cave_node(
+                cx,
+                cz,
+                blocks,
+                chunk_random,
+                position,
+                random.next_float() * 0.5 + 0.5,
+                yaw + java_pi_f32() * 0.5,
+                pitch / 3.0,
+                step,
+                length,
+                1.0,
+            );
+            return;
+        }
+        if !auto_offset && random.next_int_bound(4).unwrap() == 0 {
+            continue;
+        }
+
+        let dx = position[0] - center_x;
+        let dz = position[2] - center_z;
+        let remaining = f64::from(length - step);
+        let cutoff = f64::from(start_width + 2.0 + 16.0);
+        if dx * dx + dz * dz - remaining * remaining > cutoff * cutoff {
+            return;
+        }
+        if position[0] < center_x - 16.0 - width * 2.0
+            || position[2] < center_z - 16.0 - width * 2.0
+            || position[0] > center_x + 16.0 + width * 2.0
+            || position[2] > center_z + 16.0 + width * 2.0
+        {
+            continue;
+        }
+
+        let start_x =
+            native_floor(position[0] - width).wrapping_sub(cx.wrapping_mul(16).wrapping_add(1));
+        let start_y = native_floor(position[1] - height) - 1;
+        let start_z =
+            native_floor(position[2] - width).wrapping_sub(cz.wrapping_mul(16).wrapping_add(1));
+        let end_x =
+            native_floor(position[0] + width).wrapping_sub(cx.wrapping_mul(16).wrapping_sub(1));
+        let end_y = native_floor(position[1] + height) + 1;
+        let end_z =
+            native_floor(position[2] + width).wrapping_sub(cz.wrapping_mul(16).wrapping_sub(1));
+        let start_x = start_x.max(0) as usize;
+        let start_y = start_y.max(1) as usize;
+        let start_z = start_z.max(0) as usize;
+        let end_x = end_x.clamp(0, 16) as usize;
+        let end_y = end_y.clamp(1, 120) as usize;
+        let end_z = end_z.clamp(0, 16) as usize;
+
+        let mut skip_node = false;
+        'water: for x in start_x..end_x {
+            for z in start_z..end_z {
+                let mut y = end_y as i32 + 1;
+                while y >= start_y as i32 - 1 {
+                    if (0..128).contains(&y) {
+                        let index = (x << 11) | (z << 7) | (y as usize);
+                        let id = blocks[index];
+                        if id == WATER || id == WATER_MOVING {
+                            skip_node = true;
+                            break 'water;
+                        }
+                        if y != start_y as i32 - 1
+                            && x != start_x
+                            && x != end_x - 1
+                            && z != start_z
+                            && z != end_z - 1
+                        {
+                            y = start_y as i32;
+                        }
+                    }
+                    y -= 1;
+                }
+            }
+        }
+        if skip_node {
+            continue;
+        }
+
+        for x in start_x..end_x {
+            let dx = (f64::from((x as i32).wrapping_add(cx.wrapping_mul(16))) + 0.5 - position[0])
+                / width;
+            for z in start_z..end_z {
+                let dz = (f64::from((z as i32).wrapping_add(cz.wrapping_mul(16))) + 0.5
+                    - position[2])
+                    / width;
+                let distance = dx * dx + dz * dz;
+                if distance >= 1.0 {
+                    continue;
+                }
+                let mut carving_surface = false;
+                for y in (start_y..end_y).rev() {
+                    let dy = (f64::from(y as i32) + 0.5 - position[1]) / height;
+                    if dy <= -0.7 || distance + dy * dy >= 1.0 {
+                        continue;
+                    }
+                    let index = (x << 11) | (z << 7) | (y + 1);
+                    let previous = blocks[index];
+                    if previous == GRASS {
+                        carving_surface = true;
+                    }
+                    if previous == STONE || previous == DIRT || previous == GRASS {
+                        blocks[index] = if y < 10 { LAVA_MOVING } else { AIR };
+                        if carving_surface {
+                            let below = (x << 11) | (z << 7) | y;
+                            if blocks[below] == DIRT {
+                                blocks[below] = GRASS;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if auto_offset {
+            break;
+        }
+    }
+}
+
+fn native_floor(value: f64) -> i32 {
+    let truncated = value as i32;
+    if value < f64::from(truncated) {
+        truncated.wrapping_sub(1)
+    } else {
+        truncated
+    }
+}
+
+// Mirrors the native `3.1415927F` constant, not the f64 PI.
+#[allow(clippy::approx_constant)]
+fn java_pi_f32() -> f32 {
+    3.141_592_7_f32
+}
+
+fn java_sin(value: f32) -> f32 {
+    let index = (value * 10_430.378_f32) as i32 as u16;
+    java_sin_table(index)
+}
+
+fn java_cos(value: f32) -> f32 {
+    let index = (value * 10_430.378_f32 + 16_384.0_f32) as i32 as u16;
+    java_sin_table(index)
+}
+
+fn java_sin_cos(value: f32) -> (f32, f32) {
+    (java_sin(value), java_cos(value))
+}
+
+fn java_sin_table(index: u16) -> f32 {
+    (f64::from(index) * std::f64::consts::PI * 2.0 / 65_536.0).sin() as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_chunk_has_native_shape() {
+        let chunk = generate_chunk(0, 0, 0, WorldType::Normal).unwrap();
+        assert_eq!(chunk.blocks.len(), 32_768);
+        assert_eq!(chunk.metadata.len(), 16_384);
+        assert!(chunk.metadata.iter().all(|&value| value == 0));
+        assert!(chunk.blocks.contains(&STONE));
+        assert!(chunk.blocks.contains(&AIR));
+        assert_eq!(chunk.biomes[0], chunk.biomes[255]);
+        assert!(
+            chunk
+                .temperature
+                .iter()
+                .all(|value| (0.0..=1.0).contains(value))
+        );
+        assert!(
+            chunk
+                .rainfall
+                .iter()
+                .all(|value| (0.0..=1.0).contains(value))
+        );
+    }
+
+    #[test]
+    fn negative_and_positive_chunks_are_distinct_and_repeatable() {
+        for seed in [0_i64, 1, -1, i64::MIN, i64::MAX] {
+            let left = generate_chunk(seed, -1, -1, WorldType::Normal).unwrap();
+            let right = generate_chunk(seed, -1, -1, WorldType::Normal).unwrap();
+            assert_eq!(left.blocks, right.blocks);
+            assert_eq!(left.height_map, right.height_map);
+            let other = generate_chunk(seed, 7, -3, WorldType::Normal).unwrap();
+            assert_ne!(left.blocks, other.blocks);
+        }
+    }
+
+    #[test]
+    fn only_normal_worlds_are_supported() {
+        // The enum has one variant; pattern-match makes the check exhaustive.
+        let kind = WorldType::Normal;
+        assert!(generate_chunk(0, 0, 0, kind).is_ok());
+    }
+}
