@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -177,7 +178,12 @@ def run_fluids_tick(root: Path = ROOT, timeout: int = 120) -> tuple[dict, Path]:
         if not binary.is_file():
             raise FluidsTickRunError("probe binary missing after successful build")
         report["rust_binary_sha256"] = sha256(binary.read_bytes())
-        report["log_paths"]["probe_binary"] = str(binary)
+        # Retain the exact binary beside the report so an independent verifier
+        # can re-hash it without depending on a later rebuild of target/.
+        retained_binary = logs / "fluids_tick_probe"
+        shutil.copyfile(binary, retained_binary)
+        retained_binary.chmod(0o700)
+        report["log_paths"]["probe_binary"] = "logs/fluids_tick_probe"
 
         mismatches = []
         executions = 0
