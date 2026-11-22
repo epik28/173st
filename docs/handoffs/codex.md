@@ -132,7 +132,9 @@
 
 - Задача: `FLUIDS-001-C01`; ветка `agents/fluids-c01`, worktree `/home/andrew/173st/fluids-c01`.
   Модель Hy4 flash Free (opencode). Делегирования не было; чужие worktree и refs не трогались.
-- Коммит с кодом/фикстурами: `PENDING_CODE_SHA` (родительский SHA фиксируется Git).
+- Коммит с кодом/фикстурами: `205c0afac1aea3f88d067bf5a3a049ec30e71161`
+  (`FLUIDS-001-C01: native water/lava tick oracle, pinned corpus and strict runner`).
+  Текущий handoff с точным SHA зафиксирован следующим коммитом.
 - Файлы: `tools/oracle/src/FluidsTickOracle.java` (Java 8, компилируется с
   `javac --release 8`), `tools/oracle/fluids_tick_corpus.py`,
   `tests/fixtures/fluids_tick/{input.tsv,native.tsv,audit.json}`,
