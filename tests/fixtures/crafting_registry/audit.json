@@ -1,0 +1,74 @@
+{
+  "capture_audit_sha256": "efb2f00388987abe0d86be2212c863c583987f6cd1d82540474c8a79e5c116a2",
+  "capture_output_sha256": [
+    "fd43f11455c9d138fc7dadc9595485bd1fc0341ae4aae4aef87888ccf4c47c49",
+    "fd43f11455c9d138fc7dadc9595485bd1fc0341ae4aae4aef87888ccf4c47c49"
+  ],
+  "class_counts": {
+    "is": 120,
+    "tt": 31
+  },
+  "class_sha256": {
+    "aa": "8de8d32824f6ebc4cec9b0aca886cc0c3569cefeb77e22e8f94ef39d27b86cb3",
+    "dt": "34b8f61800f6a1c71e32727894b9911cbf2cacd76a2f2e586b04fbe4294dddfe",
+    "hk": "b5ca5cf35bd1e32b549cfdcebbb6731f69bc3c0361b79443be0271ff3c3444af",
+    "is": "f625c1b56f17bf2d374bc0228e9a17d18bfded2a67389666ec483bf1f29e77ac",
+    "iz": "3e8a07bf8c43729c8367bab454af876e698505620f230e012432c04e3828d6d6",
+    "ky": "4e571f1c9003b1830f068ce2d0b2eb1c57756b21f7b84a124306a34519bb36e6",
+    "mq": "2853358316aa569eb0e297be5a38f2abe55193bf392ca962c83b540337afc64b",
+    "tt": "630225b08e9b97857b08363cdc0a73953fbece780b5809d6307d9ff8af47b033",
+    "uu": "caeaf354357d66fc168c7f03bf62bb6c6a1fe459e9be6b537d4d5d1efabd0845",
+    "wl": "59c1308e00855cc2c43821021807f4f49ade4f8652be9f7655f97efecb5a6e57"
+  },
+  "class_source": {
+    "aa": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "dt": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "hk": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "is": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "iz": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "ky": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "mq": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "tt": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "uu": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "wl": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar"
+  },
+  "distinct_item_ids": 143,
+  "ingredient_count": 642,
+  "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+  "limits_output_sha256": "8af15e37057f13cb965798e2d10d5056ed6cb2c9137d16a4b3516977c09c3b63",
+  "output_sha256": "fd43f11455c9d138fc7dadc9595485bd1fc0341ae4aae4aef87888ccf4c47c49",
+  "recipe_count": 151,
+  "recipe_schema": {
+    "case_header": "#case index kind width height ingredients result_id result_count result_damage",
+    "header": "#CRAFTING_REGISTRY_NATIVE 1 af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+    "kinds": {
+      "is": "shaped",
+      "tt": "shapeless"
+    },
+    "limits_columns": "item_id\tcount_limit\tdamage_limit",
+    "limits_fields": {
+      "count_limit": "iz.c()",
+      "damage_limit": "iz.j()"
+    },
+    "limits_header": "#CRAFTING_REGISTRY_LIMITS 1 af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+    "line_ending": "LF",
+    "native_fields": {
+      "count": "iz.a",
+      "damage": "iz.i()",
+      "height": "is.c",
+      "id": "iz.c",
+      "ingredients": "is.d (row-major)",
+      "shaped_result": "is.e",
+      "shapeless_ingredients": "tt.b",
+      "shapeless_result": "tt.a",
+      "width": "is.b",
+      "wildcard": -1
+    },
+    "separator": "tab"
+  },
+  "schema_version": 1,
+  "source_sha256": {
+    "RecipeRegistryOracle.java": "aed616a811422747322408b1cd6786dccc84ee982b8b0bc2fabd119a32eee76f"
+  },
+  "wildcard_count": 204
+}

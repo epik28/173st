@@ -1,5 +1,15 @@
 # Java-эталоны
 
+CRAFTS-001: `src/RecipeRegistryOracle.java` перечисляет все рецепты через
+отражение оригинального `hk.a().b()` (проверка `hk.b`, порядка `ky.a(dt,dt)`),
+`is.b/c/d/e` и `tt.a/b`; подробности в
+`tests/fixtures/crafting_registry/provenance.md`. Проверка:
+`python3 tools/oracle/crafting_registry_check.py` (два байтово одинаковых
+нативных прогона; `--write` только для одноразовой фиксации). Фиксированные
+файлы — `native.tsv` (151 строка, 120 `is` / 31 `tt`), `limits.tsv`
+(лимиты `iz.c()` / `iz.j()` для всех 143 ID), `audit.json` и `provenance.md`.
+Контракт TSV зафиксирован до начала A01/A02 и требует согласования с C01.
+
 Область Codex. Первая реализация — `src/RandomOracle.java` по
 [RNG-001](../../docs/tasks/RNG-001.md). Адаптер читает TSV из stdin и вызывает
 `java.util.Random.nextInt()`. Проверка: `python3 tools/oracle/verify.py`.

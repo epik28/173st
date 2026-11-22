@@ -1,5 +1,64 @@
 # Отчёт Codex
 
+## CRAFTS-001-C01 — нативный reflective oracle полного реестра рецептов (эта сессия)
+
+- Задача: `CRAFTS-001-C01`; ветка `agents/crafts-c01-oracle`, worktree
+  `/home/andrew/173st/crafts-c01-oracle`. Модель Hy4 flash Free (opencode),
+  без делегирования. Итоговая ревизия — коммит, содержащий этот раздел;
+  точный SHA выводится Git после коммита и сообщён координатору в отчёте.
+- Прочитаны полностью `docs/tasks/CRAFTS-001.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/parity-testing.md`, `docs/handoffs/codex.md`;
+  для стиля — `tools/oracle/light_material_audit.py`,
+  `tests/python/test_light_replay*.py` и существующие Java-адаптеры.
+- Файлы: `tools/oracle/src/RecipeRegistryOracle.java`,
+  `tools/oracle/crafting_registry_check.py`,
+  `tests/python/test_crafting_registry.py`,
+  `tests/fixtures/crafting_registry/{native.tsv,limits.tsv,audit.json,provenance.md}`,
+  раздел в `tools/oracle/README.md`, этот handoff. `crates/*`, runner parity,
+  чужие fixture и oracle не изменялись; `docs/tasks/status/codex.json`
+  не обновлялся: записи `CRAFTS-001` там не было, выдумывать её нельзя.
+- Нативный адаптер компилируется с `--release 8` (Java 8), проверяет SHA JAR
+  `af1fa04b…` и code source всех десяти классов `hk,is,tt,dt,ky,mq,iz,aa,wl,uu`,
+  гасит stdout `Class.forName("uu")` и `hk.<clinit>`, перечисляет рецепты через
+  `hk.a().b()` со сверкой поля `hk.b`, читает `is.b/c/d/e` и `tt.a/b`,
+  проверяет порядок нативным компаратором `ky.a(dt,dt)`. `iz.c/a/i()` дают
+  id/count/damage, `-1` и неединичные count сохраняются дословно. Режим
+  `--limits` запрашивает у натива `iz.c()` (count limit) и `iz.j()`
+  (damage limit) для каждого из 143 ID рецептов; ничего не угадано.
+- Результат: **151 рецепт** (120 `is`, 31 `tt`), 143 distinct item ID,
+  642 ингредиента, 204 wildcards. SHA-256: `native.tsv`
+  `fd43f11455c9d138fc7dadc9595485bd1fc0341ae4aae4aef87888ccf4c47c49`,
+  `limits.tsv` `8af15e37057f13cb965798e2d10d5056ed6cb2c9137d16a4b3516977c09c3b63`,
+  `audit.json` `78f62e80be6d6296ce89862b6322d3d6826bb64988dd8830059bd22ed94965af`,
+  `provenance.md` `37655ad0289a6ddd1269452e3d53f6483ae4b465263edd7113fe3f43dedf6ddf`,
+  источник `RecipeRegistryOracle.java`
+  `aed616a811422747322408b1cd6786dccc84ee982b8b0bc2fabd119a32eee76f`.
+  Два независимых прогона байтово идентичны по stdout и по audit в stderr.
+- Точные команды: `python3 tools/oracle/crafting_registry_check.py --write`
+  (выполнено **один раз**) → PASS; повторный
+  `python3 tools/oracle/crafting_registry_check.py` → PASS, оба хеша выше;
+  `python3 -m unittest tests.python.test_crafting_registry -v` → 8 PASS
+  (пины, форма 151/120/31 и 143 ID, отклонение отсутствующих/лишних/
+  переставленных/мутированных строк, неверный JAR, ошибка процесса, мутация
+  limits, обязательный `--write` и отказ `--write` при неверном JAR);
+  `javac --release 8 …` → PASS; `cargo fmt --all -- --check` → PASS;
+  `git diff --check` → PASS. `python3 tools/check.py` намеренно не запускался:
+  полную проверку делает координатор на приёмке.
+- Что доказано: Эталон — настоящий оригинальный Java-код из закреплённого JAR,
+  а не формула из Rust; хеш JAR и происхождение каждого класса проверены до
+  вызова, порядок реестра подтверждён нативным `ky`, фикс воспроизводим двумя
+  одинаковыми прогонами, а любые изменения fixture/пинов/лимитов ломают check.
+  Контракт TSV зафиксирован до начала A01/A02.
+- Ограничения: только таблица рецептов; нет плавки/топлива, прочности,
+  голода, времени consumption, GUI pixel parity и работы с миром/сохранениями.
+  `--limits` сообщает нативные `iz.c()`/`iz.j()`, а не полную модель предметов.
+  В `audit.json` code sources записаны абсолютными realpath локального JAR —
+  переносимость в иную структуру каталогов не проверялась. Rust и parity runner
+  в этой карточке не создавались; parity `crafting --strict` ещё не запускался.
+- Следующий шаг: координатору принять этот коммит, передать зафиксированный
+  контракт A01/A02 и после их коммитов выполнить C02:
+  `python3 tools/parity/run.py crafting --strict` и `python3 tools/check.py`.
+
 ## LIGHT-UPDATE-002-C01 — парные кадры original/Rust в игровом мире (эта сессия)
 
 - Задача: `LIGHT-UPDATE-002-C01`; коммит с изменениями: `58a260d` (родитель
