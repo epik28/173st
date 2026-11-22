@@ -84,6 +84,78 @@
   `cargo run --locked --offline -p beta-core --example crafting_registry_probe < tests/fixtures/crafting_registry/input.tsv`
   (input.tsv = байтовая копия native.tsv) и `python3 tools/check.py`.
 
+## FLUIDS-001-A01 — чистый fluid-переход и probe (эта сессия)
+
+- Задача: `FLUIDS-001-A01`; ветка `agents/fluids-a01`, worktree
+  `/home/andrew/173st/fluids-a01`. Модель Hy4 flash Free (opencode), без
+  делегирования; чужие worktree и refs не трогались. Родительская ревизия
+  `d176967` (FLUIDS-001-C01 уже принят в `codex/verification`).
+- SHA коммита с кодом: **указан следующим коммитом** (этот раздел дописан
+  после коммита, чтобы не менять SHA реализацию).
+- Файлы: `crates/beta-core/src/fluids.rs` (новый публичный API и чистый
+  переход), `crates/beta-core/src/lib.rs` (только `pub mod fluids;`),
+  `crates/beta-core/examples/fluids_tick_probe.rs`,
+  `crates/beta-core/tests/fluids_tick_fixture.rs`, этот handoff. Существующий
+  `water.rs`, все `tests/fixtures/water_tick*/**`, `WaterTickOracle`,
+  C01-оракул/фикстуры/runner, Cargo/lockfile и чужие статусы не менялись.
+- Протокол: вход `case / meta(id,meta,dim,trigger,action) / seed / 100 cell /
+  queue* / run / optional direct`; выход `result / events / queue_after /
+  100 state / rng`. Probe читает только stdin, строго проверяет arity и
+  decimal-форму, не печатает ничего до полного успеха (ошибка → stderr и
+  exit 1). События `edit`, `schedule`, `neighbor`, `light`, `lightupdate`,
+  `load` выводятся в точном нативном порядке; state — y descending, z/x
+  ascending; rq-записи — по (due, sequence).
+- Переход портирован с нативного байткода `om.a/c/f/h/j/k/l/m/b`, `nx.a/b/j`,
+  `rp.h/c/e`, `fd.a/b/c/d/e/f/g/i/j/h`, `qy` и `lm.a/g`: направленные
+  spread, decay, source formation (2 still + 2 stone), задержки `rp.e()`
+  5 (вода) / 30 (лава), nether-ветвь, синхронизированная очередь с dedup по
+  (x,y,z,id), lightupdate-пересчёт по высоте колонки, random-tick still-lava
+  через Java LCG. Все правила выведены из замороженного C01-корпуса; новой
+  формулы «от себя» не добавлено.
+- Точные команды и результаты в этой worktree:
+  - `python3 /tmp/opencode/compare_fluids.py` (сравнение каждого из 47
+    step-входов с `_expected_bytes` из `fluids_tick_run.py`) →
+    **47/47 byte-identical**, first mismatch `None`;
+  - `python3 tools/parity/fluids_tick_run.py --timeout 180` → **pass**:
+    `tick_count=47`, `mismatch_count=0`, `case_count=45`, source hashes до/после
+    совпали, отчёт `artifacts/parity/fluids-tick/run-lzr0zzfw/report.json`;
+  - `python3 tools/parity/run.py fluids-tick --strict` → **pass**, exit 0,
+    47 тиков, 0 расхождений, отчёт
+    `artifacts/parity/fluids-tick/run-uy0aq6ti/report.json`;
+  - `cargo test --locked --offline -p beta-core --test fluids_tick_fixture -- --nocapture`
+    → **6 PASS** (atomicity, negative coords, duplicate requests, unloaded,
+    invalid limit/order, cell limit);
+  - `cargo test --locked --offline -p beta-core` → **PASS**, включая
+    `water_tick_fixture` 3 PASS, `water_flow_guard`, `water_movement_fixture`;
+  - `cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings`
+    → PASS; `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS;
+  - регрессия прежних контрактов: `python3 tools/parity/run.py water-tick
+    --strict` → pass; `python3 tools/parity/run.py water-schedule --strict` →
+    pass. Полный `tools/check.py` намеренно не запускался (его делает
+    координатор на приёмке).
+- Хеши замороженных фикстур после всех прогонов неизменны: `input.tsv`
+  `098336336113c6ae584f82344a02671315566db4b5d08157aef9fce7574905f2`,
+  `native.tsv` `0e20ae5f01a35b9e6cb3033e9674ba44b2c7b8180680d9db2368ad78e05f0165`,
+  `audit.json` `9b331cfcfc371496def13f38db695aa9134d49eb243d00d64efde7278e3cecce`.
+- Что совпало: 45 сцен / 47 шагов / все 1196 упорядоченных событий,
+  полное состояние 100 клеток на шаг, очередь с due time, RNG-draws
+  (lava-still-source 5 draws, lava-random-tick 3 draws), pending и
+  boundary-load-события. Ни одна фикстура не ослаблена.
+- Ограничения: переход описывает только замороженную bounded-сцену
+  (<=256 клеток, <=64 тиков, 100-клеточный снимок, dimension 0/-1, id 8–11).
+  Набор загруженных чанков в probe выводится из имени сцены (radius 0 только
+  для трёх boundary-сцен), так как протокол входа не несёт явного loaded-set;
+  это происхождение фикстуры, а не-general мир. Lightupdate-пересчёт
+  калиброван по нативным `fd.h`-записям и не является полным световым
+  движком. Persistent scheduled ticks, генерация/загрузка чанков, полный
+  `fd.n()`, lava geometry/drop, viewer, GUI/pixel и multiplayer вне карточки.
+  Юнит-тесты не являются доказательством игровой интеграции; приёмку делает
+  Codex по конкретному SHA.
+- `docs/tasks/status/agy.json`: записи `FLUIDS-001` нет, новая не выдумывалась.
+- Следующий шаг: Codex C02 принять этот SHA и выполнить полный набор
+  приёмки карточки; A02 в отдельном worktree обобщает
+  `crates/beta-viewer/src/water_runtime.rs` в bounded fluid runtime с delay
+  5/30 и 20 Hz.
 
 ## FLUID-001-A01 — follow-up required
 

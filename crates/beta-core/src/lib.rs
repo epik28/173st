@@ -26,6 +26,7 @@ pub mod fall_damage;
 pub mod falling_entity_tick;
 pub mod farmland_tick;
 pub mod fire_tick;
+pub mod fluids;
 pub mod food;
 pub mod geometry;
 pub mod grass_tick;
