@@ -50,9 +50,19 @@
 | Агент | Задача | Worktree / ветка | Область |
 | --- | --- | --- | --- |
 | coordinator | полный билд, очередь, приёмка, handoff тестировщикам | `codex/` · `codex/verification` | общие контракты, статусы, `main` |
-| executor | CRAFTS-001-C01 — нативный oracle рецептов | `crafts-c01-oracle/` · `agents/crafts-c01-oracle` | `tools/oracle/src/RecipeRegistryOracle.java`, `tools/oracle/crafting_registry_check.py`, `tests/fixtures/crafting_registry/*`, `tests/python/test_crafting_registry.py` |
+| executor | CRAFTS-001-C01 — нативный oracle рецептов (**принят** как `8a499b9`) | `crafts-c01-oracle/` · `agents/crafts-c01-oracle` | `tools/oracle/src/RecipeRegistryOracle.java`, `tools/oracle/crafting_registry_check.py`, `tests/fixtures/crafting_registry/*`, `tests/python/test_crafting_registry.py` |
+| executor | CRAFTS-001-A01 — все 151 рецепт в Rust | `crafts-a01/` · `agents/crafts-a01` | `crates/beta-core/src/crafting.rs`, `items.rs`, viewer crafting screens, `examples/crafting_registry_probe.rs` |
 | executor | FLUIDS-001-C01 — нативный oracle тиков жидкостей | `fluids-c01/` · `agents/fluids-c01` | `tools/oracle/src/FluidsTickOracle.java`, `tools/oracle/fluids_tick_corpus.py`, `tests/fixtures/fluids_tick/*`, `tools/parity/fluids_tick_*`, `tools/parity/run.py` |
 | executor | WORLDGEN-001-C01 — нативный oracle террейна | `worldgen-c01/` · `agents/worldgen-c01` | `tools/oracle/src/WorldGenOracle.java`, `tools/oracle/worldgen_corpus.py`, `tests/fixtures/worldgen/*`, `tools/parity/worldgen_*`, `tools/parity/run.py` |
+| executor | ENTITIES-001-C01 — нативный oracle мобов | `entities-c01/` · `agents/entities-c01` | `tools/oracle/src/EntityMobOracle.java`, `tools/oracle/entities_corpus.py`, `tests/fixtures/entities/*`, `tools/parity/entities_*`, `tools/parity/run.py` |
+
+## Известная особенность свежих worktree
+
+`config/local.toml` и игнорируемые `artifacts/` не копируются Git. В новом worktree
+`tools/check.py` может падать на тестах, требующих этих локальных файлов. Координатор
+копирует конфиг при создании worktree; приёмку проводит в `codex/`, где артефакты
+присутствуют. Если тест падает только из-за отсутствия локальных artifacts, это не
+дефект коммита агента, но такой тест нужно сделать пропускаемым отдельной задачей.
 
 Разрешение на делегирование и лимит 100 живых агентов даны пользователем.
 Дочерние агенты получают непересекающиеся области файлов и лимит потомков.
