@@ -62,8 +62,9 @@
 
 - Задача: `WORLDGEN-001-C01`; ветка `agents/worldgen-c01`, worktree
   `/home/andrew/173st/worldgen-c01`. Родительский коммит: `90ffda57870a2235bbf260e56240a10b83a2c647`.
-  Точный SHA коммита с этой карточкой читается из очереди/`git rev-parse HEAD`
-  после коммита. Модель Hy4 flash Free (opencode), без делегирования.
+  SHA коммита с этой карточкой: `5ca76cbfd1037d3f159a4c5c8fd28ccd8fa3ea7a`
+  (следующий коммит только записывает этот SHA в handoff). Модель Hy4 flash
+  Free (opencode), без делегирования.
 - Прочитаны полностью `docs/tasks/WORLDGEN-001.md`, `AGENTS.md`,
   `docs/workflow.md`, `docs/parity-testing.md`, `docs/handoffs/codex.md`;
   проверены pwd, ветка, чистое дерево и свободная отметка сессии.
