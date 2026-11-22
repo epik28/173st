@@ -1,0 +1,19 @@
+{
+  "captures": 2,
+  "case_count": 45,
+  "events": 1196,
+  "groups": {
+    "boundary": 5,
+    "lava": 12,
+    "queue": 8,
+    "water": 20
+  },
+  "input_sha256": "098336336113c6ae584f82344a02671315566db4b5d08157aef9fce7574905f2",
+  "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+  "native_sha256": "0e20ae5f01a35b9e6cb3033e9674ba44b2c7b8180680d9db2368ad78e05f0165",
+  "oracle_source_sha256": "4b5ff37068632281cb1ce9e84f72317eb02cb4db6d2a562e5b6bfb240752bb64",
+  "repeat_identical": true,
+  "repeatable": true,
+  "save_access": false,
+  "state_count": 47
+}

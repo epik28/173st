@@ -918,7 +918,7 @@ def run_region(root=ROOT, timeout=60):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("group", choices=("list", "rng", "rng-extended", "chunk", "nbt", "region", "world", "view", "math", "java", "geometry", "movement", "color", "light", "fluid", "block", "items", "worldgen", "water-tick", "water-schedule"))
+    parser.add_argument("group", choices=("list", "rng", "rng-extended", "chunk", "nbt", "region", "world", "view", "math", "java", "geometry", "movement", "color", "light", "fluid", "block", "items", "worldgen", "water-tick", "water-schedule", "fluids-tick"))
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--timeout", type=float, default=60, help="per-process timeout in seconds")
     args = parser.parse_args(argv)
@@ -944,6 +944,7 @@ def main(argv=None):
         print("worldgen: WORLDGEN-001 bounded native terrain; requires configured client JAR and worldgen_probe; not_implemented without it")
         print("water-tick: WATER-SIM-001 bounded original water scheduled ticks and full-state comparison")
         print("water-schedule: WATER-SIM-001 bounded original placement/neighbor schedule seeding and full-state comparison")
+        print("fluids-tick: FLUIDS-001 bounded original water/lava block ticks, queues and boundaries; requires fluids_tick_probe")
         return 0
     try:
         if args.group == "region":
@@ -990,6 +991,9 @@ def main(argv=None):
         elif args.group == "water-schedule":
             from water_schedule_run import run_water_schedule
             report, path = run_water_schedule(timeout=args.timeout)
+        elif args.group == "fluids-tick":
+            from fluids_tick_run import run_fluids_tick
+            report, path = run_fluids_tick(timeout=args.timeout)
         else:
             report, path = run_rng(timeout=args.timeout, suite=args.group)
     except (OSError, ValueError) as error:

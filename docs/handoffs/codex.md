@@ -128,6 +128,68 @@
 - Следующий шаг: A01 реализует `crates/beta-core/examples/worldgen_probe.rs` по
   этому формату, затем C02/C03 берут точный SHA и повторяют strict-прогон;
   POPULATE-001 начинается только после принятого WORLDGEN-001-C03.
+## FLUIDS-001-C01 — нативный оракул жидкостей, корпус и строгий runner (эта сессия)
+
+- Задача: `FLUIDS-001-C01`; ветка `agents/fluids-c01`, worktree `/home/andrew/173st/fluids-c01`.
+  Модель Hy4 flash Free (opencode). Делегирования не было; чужие worktree и refs не трогались.
+- Коммит с кодом/фикстурами: `PENDING_CODE_SHA` (родительский SHA фиксируется Git).
+- Файлы: `tools/oracle/src/FluidsTickOracle.java` (Java 8, компилируется с
+  `javac --release 8`), `tools/oracle/fluids_tick_corpus.py`,
+  `tests/fixtures/fluids_tick/{input.tsv,native.tsv,audit.json}`,
+  `tests/python/test_fluids_tick_corpus.py`, `tools/parity/fluids_tick_run.py`,
+  `tools/parity/fluids_tick_review.py`, добавлена группа `fluids-tick` в
+  `tools/parity/run.py` (только аддитивно), этот handoff.
+- JAR закреплён: SHA-256 `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`.
+  Class SHA: `uu=caeaf354…0845`, `om=189fe9f8…fb2`, `nx=0a2191ee…d213`,
+  `rp=659aba3f…bec6`, `fd=b91d4726…a4100`, `qy=500a13a8…0c83`,
+  `lm=ce93bdff…3aa2`. Header фиксирует точный набор полей; class source проверен
+  через `getProtectionDomain().getCodeSource()`.
+- Нативные вызовы: `om.a(fd,int,int,int,Random)`, `nx.b(fd,int,int,int,int)`,
+  `nx.a(fd,int,int,int,Random)`, `fd.c(int,int,int,int,int)`, `fd.i(int,int,int,int)`,
+  `fd.a(boolean)`; запись через `fd.a(int,int,int,int,int)`. Прямые вызовы — только
+  перечисленные карточкой методы. RNG: `new Random(fixedSeed)` с наблюдением
+  каждого draw через подкласс `Random`; `fd.r` и `fd.g` выставляются рефлексом.
+  `TrackedWorld` перехватывает edit/schedule/neighbor/light/lightupdate, а
+  синтетический `wt/bf` — запросы загрузки чанков. Диск/сохранение/генератор/GL
+  не используются; только byte-array `lm`.
+- Матрица: **45 сцен** — вода 20, лава 12, очереди 8, границы 5; **47 шагов**
+  с полным состоянием по 100 клеток и **1196** упорядоченных событий. Покрыты
+  still/flowing/meta 0/1/4/8, decay 2/3/7/9/15, downward, basin, ties, два
+  источника и контролы, два тика; лава meta 0/1/4/8/decay, downward, overworld
+  delay 30 против nether delay 10, random-tick still-lava; очереди
+  placement/adjacent-solid/support-removal/дубликаты/earlier/later/same/batch;
+  границы unloaded-neighbor/edge-flow/load-notification/отрицательные
+  координаты/y-limit. `rp.e()` = 5 (вода) и 30 (лава), `ln.g`/`ln.h` сверены.
+- Точные команды и результаты:
+  - `MINECRAFT_BETA_173_JAR=/home/andrew/173st/.local/minecraft/client-b1.7.3.jar python3 tools/oracle/fluids_tick_corpus.py --live --write` → PASS: два независимых JVM-запуска байтово равны, `case_count=45`, `state_count=47`, `events=1196`, `oracle_source_sha256=4b5ff37068632281cb1ce9e84f72317eb02cb4db6d2a562e5b6bfb240752bb64`.
+  - `python3 tools/oracle/fluids_tick_corpus.py` → PASS (saved audit).
+  - `python3 tools/oracle/fluids_tick_corpus.py --live` → PASS, свежие capture равны закреплённому фикстуре.
+  - `python3 -m unittest tests.python.test_fluids_tick_corpus -v` → **12 PASS**.
+  - `python3 tools/parity/run.py fluids-tick --strict` → `not_implemented`, exit 1
+    (Rust `fluids_tick_probe.rs` отсутствует; сравнение не выполнялось).
+    Отчёт `artifacts/parity/fluids-tick/run-16o0kr7x/report.json`;
+    `python3 tools/parity/fluids_tick_review.py <report>` → PASS.
+  - `python3 -m unittest tests.python.test_water_tick_corpus tests.python.test_water_tick_runner tests.python.test_water_schedule_corpus tests.python.test_water_schedule_runner` → 22 PASS; `python3 tools/oracle/water_tick_corpus.py` → PASS. Прежние water-фикстуры/оракулы не изменялись.
+  - `javac --release 8 -cp <jar> -d <classes> tools/oracle/src/FluidsTickOracle.java` → PASS; два JVM-прогона имеют SHA-256 `0e20ae5f01a35b9e6cb3033e9674ba44b2c7b8180680d9db2368ad78e05f0165`.
+  - `python3 -m py_compile ...` и `git diff --check` → PASS. Полный `tools/check.py` не запускался (его выполняет координатор при приёмке).
+- Хеши фикстур: `input.tsv` `098336336113c6ae584f82344a02671315566db4b5d08157aef9fce7574905f2`,
+  `native.tsv` `0e20ae5f01a35b9e6cb3033e9674ba44b2c7b8180680d9db2368ad78e05f0165`,
+  `audit.json` `9b331cfcfc371496def13f38db695aa9134d49eb243d00d64efde7278e3cecce`.
+- Доказано: настоящие нативные fluid-тики вызвали original `om/nx/fd` на синтетических
+  byte-array чанках; два независимых JVM-прогона байтово идентичны; Python-checker
+  отвергает неверный JAR/class hash, изменение magic/setup/registry, пропуск,
+  перестановку и мутацию строк/задержек; strict-группа честно возвращает
+  `not_implemented` и ненулевой код, а не pass.
+- Ограничения: Rust probe и A01/A02 не реализованы; C02-приёмка не выполнялась.
+  "Unloaded" в граничных сценах выражен events запросов загрузки синтетического
+  провайдера, а не состоянием чанка из сохранения; полный цикл `fd.n()` и
+  произвольная геометрия не охвачены. Random-tick зафиксирован как последовательность
+  draw фиксированного RNG, не как мировая симуляция. Lava-геометрия/drop и viewer
+  вне карточки. Визуальная/pixel проверка не заявлена.
+- Следующий шаг: A01 реализует `beta_core::fluids` и
+  `crates/beta-core/examples/fluids_tick_probe.rs` по замороженному протоколу
+  `fluids_tick_run.py` (cell/queue/run/direct → result/events/queue_after/state/rng),
+  затем C02 и интеграция координатором.
 
 ## LIGHT-UPDATE-002-C01 — парные кадры original/Rust в игровом мире (эта сессия)
 
