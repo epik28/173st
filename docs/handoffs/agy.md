@@ -317,6 +317,125 @@
   `cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings`,
   `cargo fmt --all -- --check`, `git diff --check`; затем C03 — общая приёмка
   SURVIVAL-001 вместе с A03 после его отдельного принятия.
+## TICKS-001-A01 — очередь тиков, random-tick driver и strict probes (эта сессия)
+
+- Задача: `TICKS-001-A01`; worktree `/home/andrew/173st/ticks-a01`, ветка
+  `agents/ticks-a01`; модель SubQ Savant 1.4 Free (opencode), без делегирования.
+  Родительская ревизия `847533b` (принятый TICKS-001-C01). Чужие worktree, refs,
+  фикстуры и статусы не трогались.
+- **SHA коммита с кодом: `5bae144bc659aaefbca5d4eb64ef91defcf42c97`**
+  (`TICKS-001-A01: scheduled-tick queue, random-tick driver and strict probes`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git и
+  сообщается координатору в итоговом отчёте.
+- Прочитаны полностью `docs/tasks/TICKS-001.md` (раздел A01), `AGENTS.md`,
+  `docs/workflow.md`, `docs/handoffs/agy.md`, `docs/handoffs/codex.md`,
+  `tools/parity/ticks_queue_run.py`, `tools/parity/ticks_random_run.py`,
+  `tools/oracle/{ticks_queue,ticks_random}_corpus.py`,
+  `tools/oracle/src/TicksQueueOracle.java`, `TicksRandomOracle.java` и оба
+  замороженных `native.tsv`/`input.tsv`; нативные семантики `fd.c`, `fd.a(Z)`,
+  `fd.n`, `qy`, `gk`, `lm.a` перепроверены `javap -p -c` по закреплённому JAR
+  (read-only, JAR не изменялся).
+- Файлы: новые `crates/beta-core/src/tick_queue.rs`,
+  `crates/beta-core/src/random_tick.rs`,
+  `crates/beta-core/examples/ticks_queue_probe.rs`,
+  `crates/beta-core/examples/ticks_random_probe.rs`,
+  `crates/beta-core/tests/ticks_queue_fixture.rs`,
+  `crates/beta-core/tests/ticks_random_fixture.rs`; аддитивно
+  `crates/beta-core/src/java_random.rs` (`state()`/`from_state()`),
+  `crates/beta-core/src/lib.rs` (две строки `pub mod`),
+  `crates/beta-core/src/random_block_runtime.rs` (единый dispatch); этот
+  handoff. `Cargo.toml`/`Cargo.lock` не менялись. Замороженные
+  `fluids.rs`, `water.rs`, `falling_entity_tick.rs`, `sand_fall.rs`,
+  `fire_tick.rs` не изменялись.
+- Реализация:
+  - `tick_queue.rs`: `TickQueue` точно моделирует `fd.c(IIIII)`/`fd.a(Z)`/`qy`:
+    sequence расходуется на каждый вызов (включая dedup/unloaded/remote),
+    дедупликация по `(x,y,z,id)`, порядок `(due,sequence)`, due =
+    `worldTime + delay` только при `id > 0` (wrapping i64), лимит прохода
+    `min(E.size(),1000)`, удаление из `E` и `F` до callback, `force`-режим,
+    remote-путь возвращает `Callback`/`RemoteSkipped` без очереди, invariant
+    `E.size()==F.size()`. `MAX_PENDING = 1005` документирован; переполнение —
+    `QueueError::Full`, не потеря. `QueueSnapshot`/`TickSnapshot`
+    (`world_time,next_sequence,lcg,cave_cooldown,java_random_state,entries`)
+    версионированы, encode/decode строгие, restore валидирует лимит, порядок,
+    уникальность sequence и identity и `next_sequence > max(sequence)`.
+  - `random_tick.rs`: `RandomTickState { lcg, cave_cooldown, rng }`, trait
+    `RandomTickWorld` с явными `ChunkState::Loaded/Unloaded` (незагруженный чанк
+    даёт ошибку, не воздух), полная структура `fd.n()` для одного активного
+    чанка: декремент `Q`, cave-ветка (`nextInt(8)`, `nextFloat`, `nextInt(12000)`,
+    `Q`), lightning-ветка, rain/snow-ветка (`height/biome/block light`, снег 78,
+    лёд 79 над водой 9) и 80 выборок общего LCG с вызовом callback. Список
+    мульти-чанков остаётся явным входом вызывающего; порядок HashSet не
+    заявлен.
+  - `random_block_runtime.rs`: `route(id)` для 2/6/8–11/18/39/40/51/59/60/81/83;
+    2/6/18/59/60/81/83 исполняются принятыми модулями без копирования формул,
+    8–11 возвращают `Dispatch::Fluid(id)` (их исполняет FLUIDS runtime),
+    39/40/51 честно `Unsupported` до A02 без расхода RNG.
+  - `java_random.rs`: только аддитивные `const fn state()`/`from_state()`;
+    `from_state` не перемешивает seed и хранит 48 бит. Существующие методы и
+    RNG-фикстуры не менялись.
+  - Probe-бинари читают замороженный `input.tsv` из stdin, строго проверяют
+    ASCII/LF/финальный LF, канонические числа, домены и порядок строк; вывод
+    накапливается целиком и печатается только после успеха (поздняя ошибка →
+    пустой stdout, stderr, exit 2). Сравнение с native выполняется по
+    record-строкам протокола runner’ов.
+- Замороженные фикстуры не изменялись; SHA-256 после всех прогонов прежние:
+  `ticks_queue/input.tsv b7f31ce0…6efa7c`, `native.tsv 7ef3553f…273090`,
+  `audit.json 065affe6…a8092a`; `ticks_random/input.tsv 373daa02…f39a68a`,
+  `native.tsv e89c5819…cd1f9e`, `audit.json 02919d65…03ae585`.
+- Точные команды и результаты в этом worktree на `5bae144`:
+  - `cargo test --locked --offline -p beta-core` → **PASS**: 321 тест в 23
+    target’ах, 0 failed (252 lib, `ticks_queue_fixture` 5,
+    `ticks_random_fixture` 4 и все прочие integration/doc-таргеты).
+  - `cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings`
+    → PASS; `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS.
+  - `cargo run --locked --offline -q -p beta-core --example ticks_queue_probe
+    < tests/fixtures/ticks_queue/input.tsv` → exit 0, stderr пуст; сравнение с
+    отфильтрованными native record-строками → **PASS: байтово идентично**,
+    210 строк, 5818 байт.
+  - `cargo run --locked --offline -q -p beta-core --example ticks_random_probe
+    < tests/fixtures/ticks_random/input.tsv` → exit 0, stderr пуст; сравнение с
+    native record-строками → **PASS: байтово идентично**, 2041 строка,
+    86 245 байт.
+  - `python3 tools/parity/run.py ticks-queue --strict` → **pass**,
+    `mismatch_count=0`, `first_mismatch=None`, 18 cases,
+    `rust_revision=5bae144…`, `rust_dirty=false`,
+    `reference_output_sha256 == rust_output_sha256 ==
+    581645b3c112ef78a69bd57c5d85306e2dc7b8559b38f9f22c459f4149c0302e`,
+    отчёт `artifacts/parity/ticks-queue/run-abze73v8/report.json`.
+  - `python3 tools/parity/run.py ticks-random --strict` → **pass**,
+    `mismatch_count=0`, `first_mismatch=None`, 15 cases,
+    `rust_dirty=false`, `reference_output_sha256 == rust_output_sha256 ==
+    f192916a1463244925ea9f734e108aefc00556d313291963e63aa82e743cf453`,
+    отчёт `artifacts/parity/ticks-random/run-8_iqlabh/report.json`.
+  - Полный `python3 tools/check.py` намеренно не запускался (запрещён задачей;
+    его выполняет координатор).
+- Что доказано: оба замороженных C01-корпуса воспроизводятся байтово
+  (`ticks_queue` 210 и `ticks_random` 2041 record-строка), а strict parity
+  подтвердил `mismatch_count=0` на чистой закоммиченной ревизии. Покрыты
+  дедупликация с сохранением due и расходом sequence, `(due,sequence)`-порядок,
+  лимит 1000, time-gate/force, удаление до callback, unloaded при постановке и
+  pump, y-границы -8..135 с исполнением только 0..127, delay 0/-5, remote,
+  id 0, reschedule, вложенные schedule при мгновенном падении песка, общий RNG,
+  переполнение long; для random — 1200 выборок, общий LCG, arithmetic shift,
+  cave/weather/rain/lightning ветки, мутация блока, общий `r` и снимок RNG.
+- Ограничения: реальные callbacks 39/40 (грибы) и 51 (огонь) остаются
+  `Unsupported` до TICKS-001-A02; dispatch 2/6/18/59/60/81/83 реализован, но
+  замороженный random-корпус реальных блоков не выбирает (в нём только id
+  0/200/201), а random probe исполняет только синтетические 200/202 и инертные
+  201/203 — выбор реального tickable id был бы явной ошибкой, а не тихим no-op.
+  Позиционные проверки ограничены одним активным чанком; мульти-чанковый порядок
+  не заявлен. Счётчик `m` lightning-entity, тики сущностей, light/tile updates и
+  drops не моделируются. Снимок очереди/RNG — формат проекта для SAVE-001, не
+  нативный save. `docs/tasks/status/agy.json` не содержит записи `TICKS-001`,
+  поэтому она не выдумывалась. Отметка `agent_session.py start agy` не
+  ставилась: ветка `agents/ticks-a01` не совпадает с ожидаемой
+  `agy/development`.
+- Следующий шаг: координатору принять
+  `5bae144bc659aaefbca5d4eb64ef91defcf42c97`; TICKS-001-A02 добавит fire/
+  mushroom callbacks, A03 подключит очередь и random pass к viewer-циклу, затем
+  C03 выполнит полную приёмку (`python3 tools/parity/run.py ticks --strict`,
+  `python3 tools/check.py` и регрессии замороженных групп).
 
 ## ENTITIES-002-A01 — Rust-геометрия моделей мобов и strict probe (эта сессия)
 
