@@ -1,6 +1,187 @@
 # Отчёт Codex
 
-## TICKS-001-C02 (+A02) — нативные oracle огня/грибов, корпуса, strict-группы и Rust-паритет (эта сессия)
+## MENU-PARITY-001-C02 (M6–M8) — pixel policy v1, парное native/Rust сравнение: вердикт FAIL (эта сессия)
+
+- Задача: `MENU-PARITY-001-C02`, пункты M6–M8 из
+  `docs/tasks/MENU-PARITY-001-CLOSE.md` §2.1 и pixel policy §3; ветка
+  `agents/menu-parity-c02`, worktree `/home/andrew/173st/menu-parity-c02`;
+  модель Muse Ember 1.1 Free (opencode), без делегирования. Предпосылки
+  C01 (M1–M5) и A01 (R1–R9, интегрированы как `f1ad097`) приняты и не
+  переоткрывались; чужие worktree/refs не трогались.
+- **SHA коммита с кодом/фикстурами/тестами/статусом:
+  `16693ad284276c549cf5e171f620ae26fa8f1304`**
+  (`MENU-PARITY-001-C02: pinned pixel policy v1, paired comparator and
+  stable smoke readiness`); этот handoff — следующим коммитом, его SHA
+  выводится из HEAD. Полный `python3 tools/check.py` не запускался по
+  назначению.
+- Прочитаны полностью `docs/tasks/MENU-PARITY-001.md`,
+  `docs/tasks/MENU-PARITY-001-CLOSE.md` (§2.1 M6–M9, §3), `AGENTS.md`,
+  `docs/workflow.md`, `docs/handoffs/codex.md`.
+- Файлы: `tests/fixtures/menu_parity/pixel_policy.json` (new),
+  `tools/oracle/menu_pixel_parity.py` (new),
+  `tests/python/test_menu_pixel_parity.py` (new),
+  `tools/viewer_smoke.py`, `tests/python/test_viewer_smoke.py`,
+  `docs/tasks/status/codex.json` (только запись C02 → `in_progress`),
+  этот handoff. Rust `crates/*`, принятые C01/A01 fixtures и
+  `native_menu_capture.py` не изменялись.
+- **M6.** `pixel_policy.json` создан побайтно по §3 карточки (schema_version
+  1, constrained profiles/JAR, splash/hover masks, structural, global и
+  region thresholds, required report fields, immutability).
+  SHA-256 файла: `4a3f42602966f5171b2017ce2fb12acef4f5a0ef0ed8224907c26d89f6b020de`.
+  Компаратор содержит каноническую копию v1 и отвергает любое отклонение
+  (`validate_policy`); unittest пинит SHA файла и отвергает мутации
+  порогов/профилей/масок/версии без новой версии политики.
+- **M7.** `tools/oracle/menu_pixel_parity.py`: вход — repeatable `--native`
+  manifest.json (один или по-манифесту-на-профиль), repeatable `--rust`
+  report.json, `--policy`, `--report`. Проверяет pinned JAR, профили,
+  размеры кадров, SHA native-кадров из манифеста, TZ/locale/pointer
+  constraints, splash-маску только по правилу политики (union per-frame
+  yellow bboxes +6 px, каждый bbox записан; hover-маска не применяется),
+  global метрики (exact fraction, MAE, p99, max, pixels>8, компоненты>8),
+  region метрики (exact fraction; centroid shift = расстояние между
+  native/Rust ink-центроидами, ink = max channel ≥128, маска исключена) и
+  записывает JSON-отчёт с `policy_sha256`, `jar_sha256`, `frame_sha256`,
+  `mask_bboxes`, `global_metrics`, `region_metrics`, `residual_pixels`,
+  `verdict`. Residual = каждый немаскированный пиксель с max delta >8
+  (компакт `[x,y,native_rgb,rust_rgb,max_delta]`, один раз в top-level
+  aggregate, пары ссылаются ключом); субпороговые различия не скрыты —
+  считаются в `non_exact_pixels_le_delta_8` и в
+  `pixel_max_delta_histogram`, участвуют в exact/MAE/p99. Structural
+  (`logical_rects`/`text_baselines`) компаратор не выводит из пикселей:
+  в отчёте честно `not_evaluated_by_pixel_tool` со ссылкой на vertex dump +
+  audit fixture принятых C01/A01. Negative control: сдвинутый кадр и
+  перекрашенный блок на буферах → FAIL; CLI на настоящих PNG 854×480/GUI1:
+  идентичные → PASS/exit 0, сдвинутые → FAIL/exit 1.
+- **M8.** `tools/viewer_smoke.py`: `wait_for_page_transition` требует после
+  перехода (a) отличие от предыдущего кадра (32×32 signature) и (b) для
+  неанимированного списка стабильность — два подряд одинаковых по полным
+  RGBA-пикселям capture (`frame_pixel_sha256`). Для cancel→main
+  стабильность не требуется (splash анимирован) — явно записан
+  `require_stable=false`. Указатель паркуется в root (0,0) до main-кадра;
+  в report добавлены `window_size`, `logical_size`, `gui_scale_setting`,
+  `environment`, `pointer_before_main`, `page_transitions`.
+- Точные команды и результаты (до paired-прогона):
+  - `python3 tools/oracle/menu_parity_audit.py` → PASS (JAR
+    `af1fa04b…db4c`, 9 scaled-resolution, 256 glyph metrics);
+  - `python3 tools/oracle/menu_save_list_audit.py` → PASS;
+  - `python3 -m unittest tests.python.test_menu_pixel_parity
+    tests.python.test_viewer_smoke` → **PASS: 19 тестов** (пин/мутации
+    политики, геометрия GUI3 rects/rows, identical/shifted/recolored/
+    splash-mask буферы, CLI identical PASS + shifted FAIL, stable
+    transition ×3);
+  - `cargo build --locked --offline -p beta-viewer` → PASS;
+    `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS.
+- Paired native capture. Один Xvfb-сеанс на все профили детерминированно
+  падал на GUI2 startup-poll (`import: missing an image filename`, окно
+  `0x200008`); поэтому каждый профиль снят отдельной сессией
+  (`--profile`, repeatable-манифесты поддержаны компаратором), один
+  прерывистый сбой GUI1 startup-poll успешно повторён. Команды вида:
+  `env -u WAYLAND_DISPLAY TZ=UTC LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+  xvfb-run -a -s '-screen 0 1400x900x24' python3
+  tools/oracle/native_menu_capture.py --runtime
+  artifacts/menu-parity-close/native-runtime --output
+  artifacts/menu-parity-close/native-gui{1,3,2} --save-set parity
+  --profile <profile>` → все три `capture_complete=true`,
+  `Bad file descriptor` отсутствует, verified rows GUI1 `[183,149,153]`,
+  GUI3 `[1647,1341,1377]`, GUI2 `[732,596,612]`; native main/list SHA-256:
+  GUI1 `25f2607d…/87d0e589…`, GUI3 `bf46bf43…/05cfde8b…`,
+  GUI2 `6b85e3d6…/aac49be6…` (полные — в pixel report).
+- Paired Rust capture. После native Play-сценариев сейвы перегенерированы
+  pristine тем же `--prepare-only` в отдельный output (21 файл, SHA
+  совпали с reprepare-манифестом). Rust запускался из staging cwd
+  `artifacts/menu-parity-close/rust-cwd` с `config/local.toml`:
+  `prism_instance = …/artifacts/menu-parity-close/native-runtime/home`,
+  внутри disposable runtime создан симлинк `home/minecraft -> .minecraft`
+  (Rust стыкует `prism_instance/minecraft/saves`, native хранит
+  `.minecraft/saves` — без симлинка Rust падает с ENOENT на старте).
+  Команды вида (последовательно, не параллельно):
+  `env -u WAYLAND_DISPLAY TZ=UTC LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+  BETA_MENU_WINDOW_SIZE=<854x480|1280x720|1024x768>
+  BETA_MENU_GUI_SCALE=<1|3|2> xvfb-run -a -s '-screen 0 1400x900x24'
+  python3 /home/andrew/173st/menu-parity-c02/tools/viewer_smoke.py
+  --binary …/target/debug/beta-viewer --output …/rust-gui{1,3,2}` →
+  все PASS (`list cancel and menu quit passed`), world-list
+  `stable=true, attempts=2` на всех профилях, `pointer_before_main=[0,0]`;
+  SHA всех 21 save-файла после Rust-прогонов неизменны.
+- Paired pixel comparison (финальный код, политика v1 без изменений):
+  `python3 tools/oracle/menu_pixel_parity.py --native
+  artifacts/menu-parity-close/native-gui1/manifest.json --native
+  …/native-gui3/manifest.json --native …/native-gui2/manifest.json
+  --rust …/rust-gui1/report.json --rust …/rust-gui3/report.json --rust
+  …/rust-gui2/report.json --policy
+  tests/fixtures/menu_parity/pixel_policy.json --report
+  artifacts/menu-parity-close/pixel-report.json` → **exit 1, VERDICT
+  FAIL**; report `artifacts/menu-parity-close/pixel-report.json` (7.7 МБ
+  compact JSON), SHA-256
+  `588e9c91224223ce71659766d5017b154823bf0af7dc43656fab1a389e78424f`,
+  `policy_sha256=4a3f4260…20de`, `jar_sha256=af1fa04b…db4c`.
+- **Вердикт по профилям** (main / world-list / cancel; профиль = FAIL,
+  если любая пара FAIL):
+  - **854×480/GUI1: FAIL** — main PASS (exact 0.999995, MAE 0.0002,
+    over>8 = 2, крупнейших компонент 2), cancel PASS (те же числа);
+    world-list FAIL (exact 0.442328, MAE 4.23478, p99 113, max 250,
+    over>8 = 25646, largest component 833; rows exact 0.211/0.227/0.213,
+    centroid shifts 4.95/12.43/11.97 px).
+  - **1280×720/GUI3: FAIL** — main FAIL (exact 0.998070 < 0.999, MAE
+    0.01998, p99 0, max 240 > 64, over>8 = 621, largest component 18;
+    все button/logo регионы exact 1.0, footer centroid shift 0.9665 > 0.25),
+    cancel FAIL (exact 0.998085, остальное то же), world-list FAIL
+    (exact 0.539183, MAE 10.29746, p99 181, over>8 = 118303, largest
+    11169; rows exact 0.183/0.206/0.200, shifts 6.10/24.14/15.72 px).
+  - **1024×768/GUI2: FAIL** — main FAIL (exact 0.999989 и MAE 0.00139
+    проходят, но max 236 > 64, largest component 4 > 2, footer centroid
+    shift 0.4833 > 0.25; over>8 = 8), cancel FAIL (то же), world-list
+    FAIL (exact 0.470446, MAE 5.95776, p99 119, over>8 = 63946, largest
+    2388; rows exact 0.208/0.231/0.211, shifts 9.90/24.85/23.94 px).
+  - Splash-маски (только они скрыты, bbox в отчёте): GUI1 native
+    `[455,38,120,52]` / Rust `[455,37,130,56]`; GUI3 native
+    `[734,108,325,154]` / Rust `[712,111,401,166]`; GUI2 native
+    `[651,67,62,76]` / Rust `[563,74,265,111]` (expanded 6 px, доля кадра
+    2.4–8.1 %). Title и все button-регионы списка при этом PASS.
+- **Residual-различия (причины, все перечислены в отчёте):**
+  1. World-list на всех профилях: Rust показывает лишнюю safety-строку
+     `Malformed world / MenuInvalid …` (native `hi.b` отбрасывает
+     невалидный каталог — известное ограничение M5), из-за 4 строк вместо
+     3 меняется short-list центрирование/scroll и фаза overlay-dirt;
+     строка `Native Backup` рисуется серым safety-текстом
+     `MenuFallback — level.dat unavailable; metadata from level.dat_old`
+     вместо native summary `MenuFallback (11/14/23 10:16 PM, 0.32 MB)`
+     (тоже M5 safety-расширение A01), виден scrollbar-thumb. Отсюда
+     exact 0.44–0.54 и сдвиги центроидов строк.
+  2. GUI1 main/cancel: ровно 2 residual-пикселя (851,476) и (851,477),
+     native тень копирайта (63,63,63) vs Rust dirt (30,21,15), delta 48 —
+     в допуске политики, пара PASS.
+  3. GUI3 main/cancel: 621 пикселей >8 и 1014 пикселей delta ≤8
+     (гистограмма: delta8 ×930, delta16 ×366, delta24 ×138, delta19 ×93,
+     delta2 ×84, delta29 ×12, delta221/236/240 ×12) сконцентрированы в
+     правых dirt-колонках x=1265/1271/1277 на всю высоту — фазовый сдвиг
+     текстуры dirt в последней неполной 32px-плитке при GUI3; плюс
+     отсутствует последняя колонка глифа финальной точки копирайта
+     (native ink (1270–1271, 705–710) vs Rust dirt), что даёт footer
+     centroid shift 0.9665 px.
+  4. GUI2 main/cancel: только 8 residual-пикселей в той же финальной
+     точке копирайта (native ink x=1017, y=758–761 и тень x=1019 vs Rust
+     dirt, delta 236/44, компонента 4) — exact/MAE проходят, но max,
+     размер компоненты и footer centroid (0.4833) вне политики.
+- Ограничения: splash случаен/анимирован и маскируется только по правилу
+  политики (bbox записаны); structural parity пикселями не проверялась
+  (принятые C01/A01 vertex/audit доказательства); покрыты только en_US,
+  TZ=UTC и три pinned профиля; hover/selected/enter/escape кадры native
+  capture в paired-сравнение не входили (Rust smoke снимает
+  main/list/cancel); Options/Multiplayer/Mods и Create/Rename/Delete —
+  presentation-only по §2.3, не pixel scope; native startup-poll import
+  прерывисто падает при resize окна (повтор отдельной сессией проходит,
+  причина не доказана — похоже на смену window id после resize).
+- Следующий шаг: координатору принять `16693ad…` как доставку M6–M8 с
+  честным FAIL; для закрытия C02 нужна Rust follow-up задача: (a)
+  решить/убрать safety-строки списка для пиксельного паритета (показывать
+  native summary для backup-мира при сохранении launchable-гейта внутри и
+  не сдвигать центрирование из-за invalid-строки — либо явный амендмент
+  scope с принятым отклонением M5), (b) dirt-плитка у правого края при
+  GUI3 (x1265/1271/1277) и (c) последняя колонка финального глифа
+  копирайта при GUI2/GUI3. После Rust-фиксов повторить ровно те же paired
+  команды и этот же pixel report; политику v1 при этом не ослаблять.
+
 
 - Задачи: `TICKS-001-C02` и зависимая `TICKS-001-A02` (C02 к началу работы не был
   выполнен, поэтому обе части сделаны в этой worktree по порядку: oracle, затем
