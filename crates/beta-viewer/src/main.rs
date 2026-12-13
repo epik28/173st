@@ -1056,7 +1056,7 @@ struct VertexOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2
         window: &Window,
         entries: &[beta_viewer::world_select::WorldEntry],
         selected: Option<usize>,
-        first_visible: usize,
+        scroll: f32,
         page: ChooserPage,
         assets: &menu::MenuAssets,
         layout: ChooserLayout,
@@ -1075,7 +1075,7 @@ struct VertexOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2
             assets,
             entries,
             selected,
-            first_visible,
+            scroll,
             page,
             layout.point(cursor),
         );
@@ -1145,8 +1145,8 @@ fn choose_world(
         result: Option<Option<usize>>,
         cursor: (f32, f32),
         layout: ChooserLayout,
-        first_visible: usize,
-        visible_rows: usize,
+        /// Native `lg.m`: a float scroll offset, not a first-visible row.
+        scroll: f32,
         last_row_click: Option<(usize, Instant)>,
         gui_scale_setting: u32,
         initial_size: PhysicalSize<u32>,
@@ -1156,8 +1156,10 @@ fn choose_world(
             if self.window.is_some() {
                 return;
             }
+            // Native `Minecraft` constructor sets this title once and never
+            // changes it when switching screens.
             let attrs = Window::default_attributes()
-                .with_title("Minecraft Beta 1.7.3")
+                .with_title("Minecraft Minecraft Beta 1.7.3")
                 .with_inner_size(self.initial_size)
                 .with_resizable(true);
             let window = match event.create_window(attrs) {
@@ -1172,7 +1174,7 @@ fn choose_world(
             let size = window.inner_size();
             self.layout =
                 ChooserLayout::with_gui_scale(size.width, size.height, self.gui_scale_setting);
-            self.visible_rows = self.layout.height.saturating_sub(96) as usize / 36;
+            self.clamp_scroll();
             match ChooserGpu::new(window.clone(), event, &self.assets) {
                 Ok(gpu) => self.gpu = Some(gpu),
                 Err(error) => {
@@ -1197,8 +1199,7 @@ fn choose_world(
                 }
                 self.layout =
                     ChooserLayout::with_gui_scale(size.width, size.height, self.gui_scale_setting);
-                self.visible_rows = self.layout.height.saturating_sub(96) as usize / 36;
-                self.ensure_visible();
+                self.clamp_scroll();
                 self.request_redraw();
                 return;
             }
@@ -1208,7 +1209,7 @@ fn choose_world(
                         window,
                         &self.entries,
                         self.state.selected,
-                        self.first_visible,
+                        self.scroll,
                         self.page,
                         &self.assets,
                         self.layout,
@@ -1248,13 +1249,11 @@ fn choose_world(
                     winit::event::MouseScrollDelta::PixelDelta(position) => position.y as f32,
                 };
                 if amount.is_finite() && amount != 0.0 {
-                    let rows = if amount > 0.0 { -1 } else { 1 };
-                    self.first_visible = beta_viewer::world_select::scroll_first_visible(
-                        self.first_visible,
-                        self.entries.len(),
-                        self.visible_rows,
-                        rows,
-                    );
+                    // Native `rq` ignores the wheel (Minecraft only routes it
+                    // to the hotbar); scrolling the list is a documented
+                    // usability extension sharing the native scroll state.
+                    self.scroll += if amount > 0.0 { -36.0 } else { 36.0 };
+                    self.clamp_scroll();
                     self.last_row_click = None;
                     self.request_redraw();
                 }
@@ -1278,11 +1277,7 @@ fn choose_world(
                     return;
                 }
                 let (x, y) = self.layout.point((x, y));
-                if let Some(local) = self.layout.row_at(x, y, self.visible_rows) {
-                    let index = self.first_visible + local;
-                    if index >= self.entries.len() {
-                        return;
-                    }
+                if let Some(index) = self.layout.row_at(x, y, self.entries.len(), self.scroll) {
                     let now = Instant::now();
                     let double_click = self.last_row_click.is_some_and(|(last, time)| {
                         last == index && now.duration_since(time).as_millis() <= 250
@@ -1314,41 +1309,14 @@ fn choose_world(
                 if key.state != ElementState::Pressed {
                     return;
                 }
-                match key.physical_key {
-                    PhysicalKey::Code(KeyCode::Escape) => {
-                        if self.page == ChooserPage::WorldList {
-                            self.show_main_menu();
-                        } else {
-                            self.result = Some(None);
-                            event.exit();
-                        }
-                    }
-                    PhysicalKey::Code(KeyCode::ArrowDown)
-                        if self.page == ChooserPage::WorldList =>
-                    {
-                        self.state.move_selection(&self.entries, 1);
-                        self.ensure_visible();
-                        self.request_redraw();
-                    }
-                    PhysicalKey::Code(KeyCode::ArrowUp) if self.page == ChooserPage::WorldList => {
-                        self.state.move_selection(&self.entries, -1);
-                        self.ensure_visible();
-                        self.request_redraw();
-                    }
-                    PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter)
-                        if self.page == ChooserPage::MainMenu =>
-                    {
-                        self.show_world_list();
-                    }
-                    PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter)
-                        if self.page == ChooserPage::WorldList =>
-                    {
-                        if let Some(index) = self.state.activate(&self.entries) {
-                            self.result = Some(Some(index));
-                            event.exit();
-                        }
-                    }
-                    _ => {}
+                // Native `fu.a(char,int)` ignores every key, and `rq` inherits
+                // `da`, which only handles Escape. Enter and the arrow keys do
+                // nothing; Escape in the world list returns to the main menu.
+                if key.physical_key == PhysicalKey::Code(KeyCode::Escape)
+                    && self.page == ChooserPage::WorldList
+                {
+                    self.last_row_click = None;
+                    self.show_main_menu();
                 }
             }
         }
@@ -1358,36 +1326,20 @@ fn choose_world(
             self.page = ChooserPage::WorldList;
             self.state.selected = None;
             self.last_row_click = None;
-            self.first_visible = 0;
-            self.ensure_visible();
-            if let Some(window) = &self.window {
-                window.set_title("Beta 1.7.3 — Select World");
-            }
+            // Native `lg.d` runs on the first render; clamp immediately so
+            // drawing and hit-testing always use the same scroll value.
+            self.scroll = 0.0;
+            self.clamp_scroll();
             self.request_redraw();
         }
 
         fn show_main_menu(&mut self) {
             self.page = ChooserPage::MainMenu;
-            if let Some(window) = &self.window {
-                window.set_title("Minecraft Beta 1.7.3");
-            }
             self.request_redraw();
         }
 
-        fn ensure_visible(&mut self) {
-            self.first_visible = self
-                .first_visible
-                .min(self.entries.len().saturating_sub(self.visible_rows));
-            if let Some(selected) = self.state.selected {
-                if selected < self.first_visible {
-                    self.first_visible = selected;
-                } else if selected >= self.first_visible + self.visible_rows {
-                    self.first_visible = selected + 1 - self.visible_rows;
-                }
-                self.first_visible = self
-                    .first_visible
-                    .min(self.entries.len().saturating_sub(self.visible_rows));
-            }
+        fn clamp_scroll(&mut self) {
+            self.scroll = self.layout.clamp_scroll(self.scroll, self.entries.len());
         }
 
         fn request_redraw(&self) {
@@ -1398,7 +1350,6 @@ fn choose_world(
     }
     let layout =
         ChooserLayout::with_gui_scale(initial_size.width, initial_size.height, gui_scale_setting);
-    let visible_rows = layout.height.saturating_sub(96) as usize / 36;
     let mut app = Chooser {
         entries: entries.to_vec(),
         assets: assets.clone(),
@@ -1409,8 +1360,7 @@ fn choose_world(
         result: None,
         cursor: (0.0, 0.0),
         layout,
-        first_visible: 0,
-        visible_rows,
+        scroll: 0.0,
         last_row_click: None,
         gui_scale_setting,
         initial_size,

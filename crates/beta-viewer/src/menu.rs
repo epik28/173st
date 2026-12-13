@@ -1,5 +1,6 @@
 //! Native Beta 1.7.3 main-menu and world-list presentation primitives.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{collections::HashMap, error::Error, path::Path, process::Command};
 
@@ -11,6 +12,55 @@ const FONT_ORIGIN: (u32, u32) = (256, 256);
 const WHITE_PIXEL: (u32, u32) = (511, 511);
 const FONT_GLYPH_DRAW_WIDTH: f32 = 7.99;
 const NATIVE_BACKGROUND_TINT: f32 = 64.0 / 255.0;
+/// `lg` overlay: 0x202020 multiplied into the dirt texture.
+const NATIVE_LIST_OVERLAY_TINT: f32 = 32.0 / 255.0;
+
+/// The 48-bit LCG behind `java.util.Random`.
+pub struct JavaRandom {
+    seed: u64,
+}
+
+impl JavaRandom {
+    pub fn new(seed: u64) -> Self {
+        Self {
+            seed: (seed ^ 0x0005_deec_e66d) & ((1 << 48) - 1),
+        }
+    }
+
+    fn next(&mut self, bits: u32) -> i32 {
+        self.seed = self.seed.wrapping_mul(0x0005_deec_e66d).wrapping_add(0xb) & ((1 << 48) - 1);
+        (self.seed >> (48 - bits)) as i32
+    }
+
+    /// `java.util.Random.nextInt(int)`, including the power-of-two path and
+    /// the rejection loop.
+    pub fn next_int(&mut self, bound: i32) -> i32 {
+        assert!(bound > 0, "bound must be positive");
+        if bound & bound.wrapping_neg() == bound {
+            return ((bound as i64 * self.next(31) as i64) >> 31) as i32;
+        }
+        loop {
+            let bits = self.next(31);
+            let value = bits % bound;
+            if bits - value + (bound - 1) >= 0 {
+                return value;
+            }
+        }
+    }
+}
+
+fn splash_seed() -> u64 {
+    // Native `new Random()` seeds from a static uniquifier XOR nanoTime. The
+    // exact seed is intentionally nondeterministic; the nextInt distribution
+    // is what has to match.
+    static UNIQUIFIER: AtomicU64 = AtomicU64::new(0x9e37_79b9_7f4a_7c15);
+    let unique = UNIQUIFIER.fetch_add(0x9e37_79b9_7f4a_7c15, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos() as u64;
+    unique ^ nanos
+}
 
 pub fn parse_splashes(resource: &str) -> Vec<String> {
     resource
@@ -23,11 +73,14 @@ pub fn parse_splashes(resource: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn choose_splash(lines: &[String], choice: usize) -> String {
+/// Native `fu` picks `lines.get(random.nextInt(lines.size()))` with an
+/// unseeded `java.util.Random`.
+pub fn choose_splash(lines: &[String], seed: u64) -> String {
     if lines.is_empty() {
         return "missingno".to_owned();
     }
-    lines[choice % lines.len()].clone()
+    let mut random = JavaRandom::new(seed);
+    lines[random.next_int(lines.len() as i32) as usize].clone()
 }
 
 pub fn date_override(month: u32, day: u32) -> Option<&'static str> {
@@ -86,8 +139,79 @@ pub fn splash_scale(text_width: u32, epoch_millis: u128) -> f32 {
 
 pub fn splash_transform(width: u32, text_width: u32, epoch_millis: u128) -> ([f32; 2], f32) {
     (
-        [width as f32 / 2.0 + 90.0, 70.0],
+        // Native `fu.a`: glTranslatef(width / 2 + 90, 70, 0) with Java int
+        // division before the int-to-float conversion.
+        [(width / 2) as f32 + 90.0, 70.0],
         splash_scale(text_width, epoch_millis),
+    )
+}
+
+/// `java.util.Date` rendered by `new SimpleDateFormat()` with en_US data on
+/// the Java 8 runtime Beta 1.7.3 ships against: pattern `M/d/yy h:mm a`.
+/// The parity capture pins `TZ=UTC`; the native JVM would otherwise use its
+/// own default timezone.
+pub fn format_last_played(epoch_millis: i64) -> String {
+    let seconds = epoch_millis.div_euclid(1000);
+    let days = seconds.div_euclid(86_400);
+    let day_seconds = seconds.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    let hour = day_seconds / 3600;
+    let minute = (day_seconds % 3600) / 60;
+    let (hour, suffix) = match hour {
+        0 => (12, "AM"),
+        1..=11 => (hour, "AM"),
+        12 => (12, "PM"),
+        _ => (hour - 12, "PM"),
+    };
+    format!(
+        "{}/{}/{:02} {}:{:02} {}",
+        month,
+        day,
+        year.rem_euclid(100),
+        hour,
+        minute,
+        suffix
+    )
+}
+
+/// Howard Hinnant's `civil_from_days`, for proleptic Gregorian UTC dates.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let days = days + 719_468;
+    let era = if days >= 0 { days } else { days - 146_096 } / 146_097;
+    let day_of_era = (days - era * 146_097) as u64;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era as i64 + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * day_of_year + 2) / 153;
+    let day = (day_of_year - (153 * month_prime + 2) / 5 + 1) as u32;
+    let month = if month_prime < 10 {
+        month_prime + 3
+    } else {
+        month_prime - 9
+    } as u32;
+    (if month <= 2 { year + 1 } else { year }, month, day)
+}
+
+/// Native `mg.a`: `((SizeOnDisk / 1024) * 100 / 1024) / 100.0f` printed with
+/// `Float.toString`.
+pub fn format_size_mb(size_on_disk: i64) -> String {
+    let hundredths = size_on_disk / 1024 * 100 / 1024;
+    let value = hundredths as f32 / 100.0;
+    let mut text = format!("{value}");
+    if !text.contains(['.', 'e', 'E']) {
+        text.push_str(".0");
+    }
+    text
+}
+
+/// Native `mg.a` summary line: `folder (date, X MB)`.
+pub fn world_summary(entry: &beta_viewer::world_select::WorldEntry) -> String {
+    format!(
+        "{} ({}, {} MB)",
+        entry.folder,
+        format_last_played(entry.last_played),
+        format_size_mb(entry.size_on_disk)
     )
 }
 
@@ -116,8 +240,7 @@ impl MenuAssets {
     pub fn load(jar: &Path) -> Result<Self, Box<dyn Error>> {
         let (background, gui, font, logo, lang) = super::hud::load_menu_resources(jar)?;
         let splash_lines = parse_splashes(&super::hud::load_menu_splashes(jar)?);
-        let choice = system_epoch_millis() as usize;
-        let random_splash = choose_splash(&splash_lines, choice);
+        let random_splash = choose_splash(&splash_lines, splash_seed());
         let splash = local_month_day()
             .map(|(month, day)| splash_for_date(random_splash.clone(), month, day))
             .unwrap_or(random_splash);
@@ -166,6 +289,7 @@ impl MenuAssets {
             ("selectWorld.rename", "Rename"),
             ("selectWorld.delete", "Delete"),
             ("selectWorld.create", "Create New World"),
+            ("selectWorld.conversion", "Must be converted!"),
             ("gui.cancel", "Cancel"),
         ] {
             labels.insert(key.to_owned(), value.to_owned());
@@ -220,50 +344,113 @@ pub struct Vertex {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
+    /// Scaled (logical) width: Java `qq.j`.
     pub width: u32,
+    /// Scaled (logical) height: Java `qq.k`.
     pub height: u32,
     pub scale: u32,
+    /// Physical framebuffer width: Java `Minecraft.d`.
+    pub display_width: u32,
+    /// Physical framebuffer height: Java `Minecraft.e`.
+    pub display_height: u32,
 }
 
 impl Layout {
     /// `setting` follows the client option: zero selects automatic scale;
     /// values one through three select that exact GUI scale.
     pub fn with_gui_scale(width: u32, height: u32, setting: u32) -> Self {
-        let scale = if setting == 0 {
-            super::hud::gui_scale(width, height).max(1)
+        // Native `qq`: the setting is an upper bound (auto substitutes 1000)
+        // and the factor only grows while the next logical size stays at
+        // least 320x240. Even a fixed setting is bounded by that minimum.
+        let max = if setting == 0 {
+            1000
         } else {
             setting.clamp(1, 3)
         };
+        let mut scale = 1;
+        while scale < max && width / (scale + 1) >= 320 && height / (scale + 1) >= 240 {
+            scale += 1;
+        }
         Self {
             width: width.div_ceil(scale),
             height: height.div_ceil(scale),
             scale,
+            display_width: width,
+            display_height: height,
         }
     }
 
+    /// Native `da.f`: `mouseX * width / displayWidth` with Java int
+    /// arithmetic, and the LWJGL bottom-left `mouseY` converted back through
+    /// `height - mouseY * height / displayHeight - 1`.
     pub fn point(self, physical: (f32, f32)) -> (f32, f32) {
-        (
-            physical.0 / self.scale as f32,
-            physical.1 / self.scale as f32,
-        )
+        let display_width = self.display_width.max(1) as i32;
+        let display_height = self.display_height.max(1) as i32;
+        let mouse_x = physical.0 as i32;
+        let mouse_y = physical.1 as i32;
+        let x = mouse_x * self.width as i32 / display_width;
+        let bottom_y = display_height - mouse_y - 1;
+        let y = self.height as i32 - bottom_y * self.height as i32 / display_height - 1;
+        (x as f32, y as f32)
     }
 
-    pub fn row_at(self, x: f32, y: f32, count: usize) -> Option<usize> {
-        let top = 32.0;
-        let bottom = self.height as f32 - 64.0;
-        if !(32.0..self.width as f32 - 32.0).contains(&x) || y < top || y >= bottom {
+    /// Native `lg.d`: `max_scroll = content - (viewport - 4)`; a negative
+    /// value is halved with Java integer truncation to center short lists.
+    pub fn max_scroll(self, count: usize) -> f32 {
+        let content = count as i32 * 36;
+        let viewport = self.height as i32 - 64 - 32;
+        let mut max = content - (viewport - 4);
+        if max < 0 {
+            max /= 2;
+        }
+        max as f32
+    }
+
+    /// Native `lg.d` clamp order: lower bound zero first, then the (possibly
+    /// negative) upper bound.
+    pub fn clamp_scroll(self, scroll: f32, count: usize) -> f32 {
+        let max = self.max_scroll(count);
+        let mut scroll = if scroll < 0.0 { 0.0 } else { scroll };
+        if scroll > max {
+            scroll = max;
+        }
+        scroll
+    }
+
+    /// Native `lg.c`/`lg.a` row hit test. `scroll` is the float `m` field and
+    /// is truncated with Java `f2i` semantics.
+    pub fn row_at(self, x: f32, y: f32, count: usize, scroll: f32) -> Option<usize> {
+        let left = (self.width / 2) as i32 - 110;
+        let right = (self.width / 2) as i32 + 110;
+        let top = 32;
+        let bottom = self.height as i32 - 64;
+        let mouse_x = x as i32;
+        let mouse_y = y as i32;
+        if !(left..=right).contains(&mouse_x) || !(top..=bottom).contains(&mouse_y) {
             return None;
         }
-        let row = ((y - top) / 36.0).floor() as usize;
-        (row < count).then_some(row)
+        let row_y = mouse_y - top + scroll as i32 - 4;
+        if row_y < 0 {
+            return None;
+        }
+        let row = row_y / 36;
+        (row >= 0 && (row as usize) < count).then_some(row as usize)
+    }
+
+    fn center_x(self) -> f32 {
+        (self.width / 2) as f32
+    }
+
+    fn quarter_y(self) -> f32 {
+        (self.height / 4) as f32
     }
 
     pub fn singleplayer(self, x: f32, y: f32) -> bool {
         self.button_hit(
             x,
             y,
-            self.width as f32 / 2.0 - 100.0,
-            self.height as f32 / 4.0 + 48.0,
+            self.center_x() - 100.0,
+            self.quarter_y() + 48.0,
             200.0,
             20.0,
         )
@@ -273,8 +460,8 @@ impl Layout {
         self.button_hit(
             x,
             y,
-            self.width as f32 / 2.0 + 2.0,
-            self.height as f32 / 4.0 + 132.0,
+            self.center_x() + 2.0,
+            self.quarter_y() + 132.0,
             98.0,
             20.0,
         )
@@ -284,7 +471,7 @@ impl Layout {
         self.button_hit(
             x,
             y,
-            self.width as f32 / 2.0 - 154.0,
+            self.center_x() - 154.0,
             self.height as f32 - 52.0,
             150.0,
             20.0,
@@ -295,7 +482,7 @@ impl Layout {
         self.button_hit(
             x,
             y,
-            self.width as f32 / 2.0 + 4.0,
+            self.center_x() + 4.0,
             self.height as f32 - 28.0,
             150.0,
             20.0,
@@ -320,7 +507,7 @@ pub fn vertices(
     assets: &MenuAssets,
     entries: &[beta_viewer::world_select::WorldEntry],
     selected: Option<usize>,
-    first_visible: usize,
+    scroll: f32,
     page: Page,
     cursor: (f32, f32),
 ) -> Vec<Vertex> {
@@ -354,14 +541,7 @@ pub fn vertices(
     match page {
         Page::MainMenu => draw_main_menu(&mut out, size, layout, assets, cursor),
         Page::WorldList => draw_world_list(
-            &mut out,
-            size,
-            layout,
-            assets,
-            entries,
-            selected,
-            first_visible,
-            cursor,
+            &mut out, size, layout, assets, entries, selected, scroll, cursor,
         ),
     }
     out
@@ -376,7 +556,8 @@ fn draw_main_menu(
 ) {
     let w = layout.width as f32;
     let h = layout.height as f32;
-    let center = w / 2.0;
+    // Native `fu.a` computes every position from Java int fields.
+    let center = (layout.width / 2) as f32;
     quad(
         out,
         size,
@@ -395,7 +576,7 @@ fn draw_main_menu(
     );
     // Native fu.a renders both logo quads before the splash layer.
     draw_splash(out, size, layout, assets, assets.splash.as_str());
-    let y = h / 4.0 + 48.0;
+    let y = (layout.height / 4) as f32 + 48.0;
     for (index, key) in ["menu.singleplayer", "menu.multiplayer", "menu.mods"]
         .into_iter()
         .enumerate()
@@ -425,7 +606,7 @@ fn draw_main_menu(
             true,
         );
     }
-    let bottom_y = h / 4.0 + 132.0;
+    let bottom_y = (layout.height / 4) as f32 + 132.0;
     let options = [center - 100.0, bottom_y, 98.0, 20.0];
     let quit = [center + 2.0, bottom_y, 98.0, 20.0];
     for (rect, key) in [(options, "menu.options"), (quit, "menu.quit")] {
@@ -495,7 +676,10 @@ fn draw_splash(
     let y = anchor[1] - 8.0 * scale;
     // The sprite pipeline has no matrix stack; preserve the native anchor,
     // animation and colors while emitting scaled glyph quads directly.
-    for (shadow, color) in [(true, [0.0, 0.0, 0.0, 1.0]), (false, [1.0, 1.0, 0.0, 1.0])] {
+    // Native shadow color is `(color & 0xFCFCFC) >> 2`, i.e. dark yellow.
+    let yellow = [1.0, 1.0, 0.0, 1.0];
+    let shadow_color = shadow_color(yellow);
+    for (shadow, color) in [(true, shadow_color), (false, yellow)] {
         let mut cursor = x + if shadow { scale } else { 0.0 };
         for ch in text.chars() {
             let Some(byte) = char_to_font_byte(ch) else {
@@ -566,44 +750,47 @@ fn draw_world_list(
     assets: &MenuAssets,
     entries: &[beta_viewer::world_select::WorldEntry],
     selected: Option<usize>,
-    first_visible: usize,
+    scroll: f32,
     cursor: (f32, f32),
 ) {
-    let w = layout.width as f32;
-    let h = layout.height as f32;
-    draw_centered_text(
-        out,
-        size,
-        layout,
-        assets,
-        w / 2.0,
-        20.0,
-        assets.label("selectWorld.title"),
-        [1.0; 4],
-        true,
-    );
-    let bottom = h - 64.0;
-    let visible = ((bottom - 32.0) / 36.0).floor().max(0.0) as usize;
-    for local in 0..visible {
-        let Some(entry) = entries.get(first_visible + local) else {
+    let scale = layout.scale as f32;
+    let width = layout.width as i32;
+    let height = layout.height as i32;
+    let half = width / 2;
+    let top = 32;
+    let bottom = height - 64;
+    let scroll = layout.clamp_scroll(scroll, entries.len());
+    // Native `lg` keeps the scroll as a float and truncates it with `f2i`
+    // for every draw and hit-test.
+    let scroll_int = scroll as i32;
+
+    draw_list_overlay(out, size, scale, width, top, bottom, scroll_int);
+
+    let row_top = top + 4 - scroll_int;
+    for (index, entry) in entries.iter().enumerate() {
+        let row_y = row_top + index as i32 * 36;
+        if row_y > bottom {
             break;
-        };
-        let index = first_visible + local;
-        let y = 32.0 + local as f32 * 36.0;
+        }
+        if row_y + 32 < top {
+            continue;
+        }
+        let row_y = row_y as f32;
         if selected == Some(index) {
+            // Native `lg`: 0x808080 outer border and a black inner border.
             solid_quad(
                 out,
                 size,
-                layout.scale as f32,
-                [w / 2.0 - 110.0, y - 2.0, 220.0, 36.0],
+                scale,
+                [half as f32 - 110.0, row_y - 2.0, 220.0, 36.0],
                 [128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 1.0],
             );
             solid_quad(
                 out,
                 size,
-                layout.scale as f32,
-                [w / 2.0 - 109.0, y - 1.0, 218.0, 34.0],
-                [1.0; 4],
+                scale,
+                [half as f32 - 109.0, row_y - 1.0, 218.0, 34.0],
+                [0.0, 0.0, 0.0, 1.0],
             );
         }
         let disabled = entry.launch_reason.is_some();
@@ -612,65 +799,119 @@ fn draw_world_list(
         } else {
             [1.0; 4]
         };
-        draw_centered_text(
+        // Native `mg`: text left-aligned at width/2 - 106, shadowed.
+        let text_x = (half - 106) as f32;
+        let name = if entry.display_name.is_empty() {
+            format!("World {}", index + 1)
+        } else {
+            entry.display_name.clone()
+        };
+        draw_shadowed_text_at(
             out,
             size,
             layout,
             assets,
-            w / 2.0,
-            y + 1.0,
-            &entry.display_name,
+            text_x,
+            row_y + 1.0,
+            &name,
             primary,
-            true,
         );
         let secondary = if let Some(reason) = &entry.launch_reason {
+            // Rust safety extension: native has no unavailable-save state, so
+            // keep the reason visible instead of native metadata text.
             format!("{} — {}", entry.folder, reason)
         } else {
-            entry.folder.clone()
+            world_summary(entry)
         };
-        draw_centered_text(
+        let gray = [128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 1.0];
+        draw_shadowed_text_at(
             out,
             size,
             layout,
             assets,
-            w / 2.0,
-            y + 12.0,
+            text_x,
+            row_y + 12.0,
             &secondary,
-            [128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 1.0],
-            true,
+            gray,
         );
+        if entry.version != 19132 {
+            // Native `mg` appends the localized conversion label and a space.
+            let conversion = format!("{} ", assets.label("selectWorld.conversion"));
+            draw_shadowed_text_at(
+                out,
+                size,
+                layout,
+                assets,
+                text_x,
+                row_y + 22.0,
+                &conversion,
+                gray,
+            );
+        }
     }
-    let select = [w / 2.0 - 154.0, h - 52.0, 150.0, 20.0];
+
+    draw_list_fades(out, size, scale, width, top, bottom);
+    draw_list_scrollbar(
+        out,
+        size,
+        scale,
+        width,
+        top,
+        bottom,
+        entries.len() as i32 * 36,
+        scroll,
+    );
+
+    // Native `rq.a` draws the title after the list widget.
+    draw_centered_text(
+        out,
+        size,
+        layout,
+        assets,
+        half as f32,
+        20.0,
+        assets.label("selectWorld.title"),
+        [1.0; 4],
+        true,
+    );
+    let selected_valid = selected.is_some_and(|index| index < entries.len());
     let enable_select = selected.is_some_and(|index| {
         entries
             .get(index)
             .is_some_and(|entry| entry.launch_reason.is_none())
     });
-    let cancel = [w / 2.0 + 4.0, h - 28.0, 150.0, 20.0];
+    // Native `mg.a` only toggles select/rename/delete from the selected row;
+    // Create is never disabled. Actions are separate tasks, not faked here.
     for (rect, key, enabled) in [
-        (select, "selectWorld.select", enable_select),
         (
-            [w / 2.0 - 154.0, h - 28.0, 70.0, 20.0],
+            [half - 154, height - 52, 150, 20],
+            "selectWorld.select",
+            enable_select,
+        ),
+        (
+            [half - 154, height - 28, 70, 20],
             "selectWorld.rename",
-            false,
+            selected_valid,
         ),
         (
-            [w / 2.0 - 74.0, h - 28.0, 70.0, 20.0],
+            [half - 74, height - 28, 70, 20],
             "selectWorld.delete",
-            false,
+            selected_valid,
         ),
-        (
-            [w / 2.0 + 4.0, h - 52.0, 150.0, 20.0],
-            "selectWorld.create",
-            false,
-        ),
-        (cancel, "gui.cancel", true),
+        ([half + 4, height - 52, 150, 20], "selectWorld.create", true),
+        ([half + 4, height - 28, 150, 20], "gui.cancel", true),
     ] {
+        let rect = [
+            rect[0] as f32,
+            rect[1] as f32,
+            rect[2] as f32,
+            rect[3] as f32,
+        ];
         let hover = enabled && inside(cursor, rect[0], rect[1], rect[2], rect[3]);
         draw_button(
             out,
             size,
-            layout.scale as f32,
+            scale,
             rect,
             if hover {
                 2
@@ -700,6 +941,149 @@ fn draw_world_list(
     }
 }
 
+/// Native `lg` list overlay: dirt texture with UV `(x/32, (y+scroll)/32)`,
+/// tint `0x202020` and GL_REPEAT. The atlas stores one 16x16 dirt tile, so the
+/// repeat is emulated with 32-pixel tiles split at the texture wrap boundary.
+fn draw_list_overlay(
+    out: &mut Vec<Vertex>,
+    size: (u32, u32),
+    scale: f32,
+    width: i32,
+    top: i32,
+    bottom: i32,
+    scroll: i32,
+) {
+    const TILE: i32 = 32;
+    let tint = [
+        NATIVE_LIST_OVERLAY_TINT,
+        NATIVE_LIST_OVERLAY_TINT,
+        NATIVE_LIST_OVERLAY_TINT,
+        1.0,
+    ];
+    let mut y = top;
+    while y < bottom {
+        let tile_height = (bottom - y).min(TILE);
+        let v_origin = (y + scroll).rem_euclid(TILE) as f32 / 2.0;
+        let mut x = 0;
+        while x < width {
+            let tile_width = (width - x).min(TILE);
+            let mut offset = 0.0_f32;
+            let mut v = v_origin;
+            while offset < tile_height as f32 {
+                if v >= 16.0 {
+                    v = 0.0;
+                }
+                let piece = (tile_height as f32 - offset).min((16.0 - v) * 2.0);
+                if piece <= 0.0 {
+                    v = 0.0;
+                    continue;
+                }
+                quad(
+                    out,
+                    size,
+                    scale,
+                    [x as f32, y as f32 + offset, tile_width as f32, piece],
+                    [
+                        BACKGROUND_ORIGIN.0 as f32,
+                        BACKGROUND_ORIGIN.1 as f32 + v,
+                        tile_width as f32 / 2.0,
+                        piece / 2.0,
+                    ],
+                    tint,
+                );
+                offset += piece;
+                v += piece / 2.0;
+            }
+            x += tile_width;
+        }
+        y += tile_height;
+    }
+}
+
+/// Native `lg` 4-pixel black fades at the top and bottom list edges.
+fn draw_list_fades(
+    out: &mut Vec<Vertex>,
+    size: (u32, u32),
+    scale: f32,
+    width: i32,
+    top: i32,
+    bottom: i32,
+) {
+    let transparent = [0.0, 0.0, 0.0, 0.0];
+    let opaque = [0.0, 0.0, 0.0, 1.0];
+    let uv = [WHITE_PIXEL.0 as f32, WHITE_PIXEL.1 as f32, 1.0, 1.0];
+    quad_gradient(
+        out,
+        size,
+        scale,
+        [0.0, top as f32, width as f32, 4.0],
+        uv,
+        opaque,
+        transparent,
+    );
+    quad_gradient(
+        out,
+        size,
+        scale,
+        [0.0, (bottom - 4) as f32, width as f32, 4.0],
+        uv,
+        transparent,
+        opaque,
+    );
+}
+
+/// Native `lg` scrollbar: black track, gray thumb and a light inner highlight.
+#[allow(clippy::too_many_arguments)]
+fn draw_list_scrollbar(
+    out: &mut Vec<Vertex>,
+    size: (u32, u32),
+    scale: f32,
+    width: i32,
+    top: i32,
+    bottom: i32,
+    content: i32,
+    scroll: f32,
+) {
+    let viewport = bottom - top;
+    let max = content - (viewport - 4);
+    if max <= 0 {
+        return;
+    }
+    let x = (width / 2 + 124) as f32;
+    solid_quad(
+        out,
+        size,
+        scale,
+        [x, top as f32, 6.0, viewport as f32],
+        [0.0, 0.0, 0.0, 1.0],
+    );
+    let mut thumb = viewport * viewport / content;
+    if thumb < 32 {
+        thumb = 32;
+    }
+    if thumb > viewport - 8 {
+        thumb = viewport - 8;
+    }
+    let mut thumb_top = (scroll as i32) * (viewport - thumb) / max + top;
+    if thumb_top < top {
+        thumb_top = top;
+    }
+    solid_quad(
+        out,
+        size,
+        scale,
+        [x, thumb_top as f32, 6.0, thumb as f32],
+        [128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 1.0],
+    );
+    solid_quad(
+        out,
+        size,
+        scale,
+        [x, thumb_top as f32, 5.0, (thumb - 1) as f32],
+        [192.0 / 255.0, 192.0 / 255.0, 192.0 / 255.0, 1.0],
+    );
+}
+
 fn inside(point: (f32, f32), x: f32, y: f32, width: f32, height: f32) -> bool {
     (x..x + width).contains(&point.0) && (y..y + height).contains(&point.1)
 }
@@ -722,7 +1106,8 @@ fn solid_quad(
 }
 
 fn draw_button(out: &mut Vec<Vertex>, size: (u32, u32), scale: f32, rect: [f32; 4], state: u32) {
-    let half = rect[2] / 2.0;
+    // Native `ke.a`: the texture is split with Java int division.
+    let half = (rect[2] as i32 / 2) as f32;
     let v = 46.0 + state as f32 * 20.0;
     quad(
         out,
@@ -770,6 +1155,20 @@ fn draw_centered_text(
     }
 }
 
+/// Native `sj` shadow: `(color & 0xFCFCFC) >> 2` with the alpha preserved.
+fn shadow_color(color: [f32; 4]) -> [f32; 4] {
+    let channel = |component: f32| {
+        let byte = (component * 255.0).round() as u8;
+        f32::from((byte & 0xfc) >> 2) / 255.0
+    };
+    [
+        channel(color[0]),
+        channel(color[1]),
+        channel(color[2]),
+        color[3],
+    ]
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_shadowed_text_at(
     out: &mut Vec<Vertex>,
@@ -781,10 +1180,6 @@ fn draw_shadowed_text_at(
     text: &str,
     color: [f32; 4],
 ) {
-    let channel = |component: f32| {
-        let byte = (component * 255.0).round() as u8;
-        f32::from((byte & 0xfc) >> 2) / 255.0
-    };
     draw_text(
         out,
         size,
@@ -793,12 +1188,7 @@ fn draw_shadowed_text_at(
         x + 1.0,
         y + 1.0,
         text,
-        [
-            channel(color[0]),
-            channel(color[1]),
-            channel(color[2]),
-            color[3],
-        ],
+        shadow_color(color),
     );
     draw_text(out, size, layout, assets, x, y, text, color);
 }
@@ -878,6 +1268,20 @@ fn quad(
     uv: [f32; 4],
     color: [f32; 4],
 ) {
+    quad_gradient(out, size, scale, rect, uv, color, color);
+}
+
+/// Quad with independent top and bottom vertex colors, used by the native
+/// alpha-gradient fades.
+fn quad_gradient(
+    out: &mut Vec<Vertex>,
+    size: (u32, u32),
+    scale: f32,
+    rect: [f32; 4],
+    uv: [f32; 4],
+    top_color: [f32; 4],
+    bottom_color: [f32; 4],
+) {
     let [x, y, width, height] = rect;
     if width <= 0.0 || height <= 0.0 || size.0 == 0 || size.1 == 0 {
         return;
@@ -892,22 +1296,22 @@ fn quad(
     let a = Vertex {
         position: [x0, y0],
         uv: uv0,
-        color,
+        color: top_color,
     };
     let b = Vertex {
         position: [x1, y0],
         uv: [uv1[0], uv0[1]],
-        color,
+        color: top_color,
     };
     let c = Vertex {
         position: [x1, y1],
         uv: uv1,
-        color,
+        color: bottom_color,
     };
     let d = Vertex {
         position: [x0, y1],
         uv: [uv0[0], uv1[1]],
-        color,
+        color: bottom_color,
     };
     out.extend_from_slice(&[a, b, c, a, c, d]);
 }
@@ -924,9 +1328,11 @@ mod tests {
             parse_splashes("\u{00a0}kept\u{00a0}\n"),
             ["\u{00a0}kept\u{00a0}"]
         );
-        assert_eq!(choose_splash(&parsed, 0), "first");
-        assert_eq!(choose_splash(&parsed, 4), "second");
-        assert_eq!(choose_splash(&[], 0), "missingno");
+        assert_eq!(choose_splash(&[], 42), "missingno");
+        // Every seed still selects an in-range line through nextInt.
+        for seed in 0..32 {
+            assert!(parsed.contains(&choose_splash(&parsed, seed)));
+        }
     }
 
     #[test]
@@ -951,7 +1357,8 @@ mod tests {
     #[test]
     fn splash_transform_has_native_anchor_and_bounded_wave() {
         let (anchor, scale) = splash_transform(427, 100, 0);
-        assert_eq!(anchor, [303.5, 70.0]);
+        // 427 / 2 = 213 with Java int division, then + 90.
+        assert_eq!(anchor, [303.0, 70.0]);
         assert!((scale - 1.363_636_4).abs() < 1e-6);
         let (_, peak) = splash_transform(427, 100, 250);
         assert!(peak < scale);
@@ -1014,7 +1421,7 @@ mod tests {
             &assets,
             &[],
             None,
-            0,
+            0.0,
             Page::MainMenu,
             (0.0, 0.0),
         );
@@ -1036,13 +1443,22 @@ mod tests {
             assert_eq!(layout.scale, scale);
             assert_eq!((layout.width, layout.height), logical);
         }
+        // Native da.f: 640 * 427 / 1280 = 213 (int), and the bottom-left
+        // LWJGL mouse y converts back to 120.
         assert_eq!(
             Layout::with_gui_scale(1280, 720, 0).point((640.0, 360.0)),
-            (640.0 / 3.0, 120.0)
+            (213.0, 120.0)
         );
         for (width, height, setting, scale) in [(854, 480, 1, 1), (1280, 720, 3, 3)] {
             assert_eq!(Layout::with_gui_scale(width, height, setting).scale, scale);
         }
+        // Pinned native.tsv row: a fixed Large setting still stops at 2 for
+        // 854x480 because scale 3 would be below 320x240.
+        let bounded = Layout::with_gui_scale(854, 480, 3);
+        assert_eq!(
+            (bounded.scale, bounded.width, bounded.height),
+            (2, 427, 240)
+        );
     }
 
     #[test]
@@ -1061,7 +1477,7 @@ mod tests {
             &assets,
             &[],
             None,
-            0,
+            0.0,
             Page::MainMenu,
             (layout.width as f32 / 2.0, 110.0),
         );
@@ -1090,7 +1506,7 @@ mod tests {
             &assets,
             &[],
             None,
-            0,
+            0.0,
             Page::MainMenu,
             (0.0, 0.0),
         );
@@ -1107,6 +1523,8 @@ mod tests {
             width: 100,
             height: 100,
             scale: 1,
+            display_width: 100,
+            display_height: 100,
         };
         let mut vertices = Vec::new();
         draw_text(
@@ -1146,6 +1564,8 @@ mod tests {
             width: 854,
             height: 480,
             scale: 1,
+            display_width: 854,
+            display_height: 480,
         };
         draw_centered_text(
             &mut vertices,
@@ -1181,7 +1601,7 @@ mod tests {
             &assets,
             &[],
             None,
-            0,
+            0.0,
             Page::MainMenu,
             (0.0, 0.0),
         );
@@ -1212,35 +1632,85 @@ mod tests {
     }
 
     #[test]
-    fn world_list_rows_and_native_button_grid_fit_resized_scaled_viewport() {
-        let assets = MenuAssets::synthetic();
-        let layout = Layout::with_gui_scale(854, 480, 0);
-        let entry = beta_viewer::world_select::WorldEntry {
-            folder: "world-a".into(),
-            display_name: "World A".into(),
-            last_played: 4,
+    fn splash_selection_uses_java_util_random_next_int() {
+        // Sequences captured from java.util.Random on the pinned Java 8 JVM.
+        let mut random = JavaRandom::new(42);
+        let values: Vec<i32> = (0..8).map(|_| random.next_int(100)).collect();
+        assert_eq!(values, [30, 63, 48, 84, 70, 25, 5, 18]);
+        let mut random = JavaRandom::new(123_456_789);
+        let values: Vec<i32> = (0..8).map(|_| random.next_int(37)).collect();
+        assert_eq!(values, [33, 6, 21, 35, 32, 9, 0, 10]);
+        // Power-of-two and rejection paths stay in range.
+        let mut random = JavaRandom::new(7);
+        for bound in [1, 2, 4, 8, 16, 3, 37, 226] {
+            for _ in 0..64 {
+                let value = random.next_int(bound);
+                assert!((0..bound).contains(&value));
+            }
+        }
+        let lines: Vec<String> = (0..37).map(|index| format!("line {index}")).collect();
+        assert_eq!(choose_splash(&lines, 123_456_789), "line 33");
+    }
+
+    #[test]
+    fn native_world_rows_format_java_date_and_float_size() {
+        // new SimpleDateFormat() with en_US data on Java 8, TZ=UTC.
+        assert_eq!(format_last_played(0), "1/1/70 12:00 AM");
+        assert_eq!(format_last_played(86_400_000), "1/2/70 12:00 AM");
+        assert_eq!(format_last_played(1_292_345_678_000), "12/14/10 4:54 PM");
+        assert_eq!(format_last_played(1_700_000_400_000), "11/14/23 10:20 PM");
+        assert_eq!(format_last_played(1_700_000_399_000), "11/14/23 10:19 PM");
+        // Float.toString((SizeOnDisk / 1024 * 100 / 1024) / 100.0f).
+        assert_eq!(format_size_mb(0), "0.0");
+        assert_eq!(format_size_mb(1_024), "0.0");
+        assert_eq!(format_size_mb(1_048_576), "1.0");
+        assert_eq!(format_size_mb(1_536_000), "1.46");
+        assert_eq!(format_size_mb(234_567), "0.22");
+        assert_eq!(format_size_mb(67_108_864), "64.0");
+        assert_eq!(format_size_mb(51_200), "0.04");
+        let entry = entry("MenuCurrent", 1_700_000_300_000, 1_536_000, 19132);
+        assert_eq!(
+            world_summary(&entry),
+            "MenuCurrent (11/14/23 10:18 PM, 1.46 MB)"
+        );
+    }
+
+    fn entry(
+        folder: &str,
+        last_played: i64,
+        size_on_disk: i64,
+        version: i32,
+    ) -> beta_viewer::world_select::WorldEntry {
+        beta_viewer::world_select::WorldEntry {
+            folder: folder.into(),
+            display_name: folder.into(),
+            last_played,
+            size_on_disk,
+            version,
             spawn: [0, 64, 0],
             regions: vec![],
             launch_reason: None,
             pins: vec![],
-        };
-        assert_eq!(layout.row_at(40.0, 36.0, 1), Some(0));
-        assert_eq!(layout.row_at(31.0, 36.0, 1), None);
-        assert!(layout.select_world(
-            layout.width as f32 / 2.0 - 100.0,
-            layout.height as f32 - 48.0
-        ));
-        assert!(layout.cancel(
-            layout.width as f32 / 2.0 + 20.0,
-            layout.height as f32 - 20.0
-        ));
+        }
+    }
+
+    #[test]
+    fn world_list_rows_and_native_button_grid_fit_resized_scaled_viewport() {
+        let assets = MenuAssets::synthetic();
+        let layout = Layout::with_gui_scale(854, 480, 0);
+        let entry = entry("world-a", 4, 0, 19132);
+        let scroll = layout.clamp_scroll(0.0, 1);
+        assert_eq!(layout.row_at(213.0, 100.0, 1, scroll), Some(0));
+        assert_eq!(layout.row_at(31.0, 100.0, 1, scroll), None);
+        assert!(layout.select_world(100.0, layout.height as f32 - 48.0));
+        assert!(layout.cancel(220.0, layout.height as f32 - 20.0));
         let vertices = vertices(
             (854, 480),
             layout,
             &assets,
             &[entry],
             Some(0),
-            0,
+            scroll,
             Page::WorldList,
             (0.0, 0.0),
         );
@@ -1250,5 +1720,277 @@ mod tests {
                 .iter()
                 .all(|p| p.is_finite() && (-1.0..=1.0).contains(p))
         }));
+    }
+
+    #[test]
+    fn native_layout_uses_java_integer_halves_for_odd_widths() {
+        // 427 logical pixels is odd: 427/2 = 213, never 213.5.
+        let layout = Layout::with_gui_scale(427, 240, 1);
+        assert_eq!(layout.width, 427);
+        assert!(layout.singleplayer(213.0, 118.0));
+        assert!(layout.singleplayer(113.0, 118.0));
+        assert!(!layout.singleplayer(112.0, 118.0));
+        // Button hit tests use half-open [x, x+width) ranges.
+        assert!(!layout.singleplayer(313.0, 118.0));
+        // height / 4 = 60, so the Options/Quit row starts at 192.
+        assert!(layout.quit(215.0, 192.0));
+        assert!(!layout.quit(215.0, 191.0));
+    }
+
+    #[test]
+    fn native_mouse_mapping_uses_integer_da_f_arithmetic() {
+        let layout = Layout::with_gui_scale(1280, 720, 0);
+        assert_eq!(layout.scale, 3);
+        // x = mouseX * 427 / 1280; y converts the bottom-left LWJGL mouse.
+        assert_eq!(layout.point((640.0, 360.0)), (213.0, 120.0));
+        assert_eq!(layout.point((0.0, 0.0)), (0.0, 0.0));
+        assert_eq!(layout.point((1279.0, 719.0)), (426.0, 239.0));
+        // Not physical / scale: 100 / 3 = 33.33 truncates to 33.
+        assert_eq!(layout.point((100.0, 100.0)), (33.0, 33.0));
+    }
+
+    #[test]
+    fn native_short_list_centers_with_java_truncation_and_clamps_scroll() {
+        let layout = Layout::with_gui_scale(427, 240, 1);
+        // content 3*36 = 108, viewport 144-4 = 140 -> max = -32 -> /2 = -16.
+        assert_eq!(layout.max_scroll(3), -16.0);
+        assert_eq!(layout.clamp_scroll(0.0, 3), -16.0);
+        // Odd negative maximum truncates toward zero: 36-(145-4) = -105 -> -52.
+        let odd = Layout::with_gui_scale(427, 241, 1);
+        assert_eq!(odd.max_scroll(1), -52.0);
+        // Overflow clamps into [0, max].
+        assert_eq!(layout.max_scroll(10), 220.0);
+        assert_eq!(layout.clamp_scroll(-5.0, 10), 0.0);
+        assert_eq!(layout.clamp_scroll(1000.0, 10), 220.0);
+    }
+
+    #[test]
+    fn native_row_hitbox_uses_scroll_and_inclusive_horizontal_bounds() {
+        let layout = Layout::with_gui_scale(427, 240, 1);
+        let scroll = layout.clamp_scroll(0.0, 3); // -16, first row top = 52
+        assert_eq!(layout.row_at(213.0, 52.0, 3, scroll), Some(0));
+        assert_eq!(layout.row_at(213.0, 87.0, 3, scroll), Some(0));
+        assert_eq!(layout.row_at(213.0, 88.0, 3, scroll), Some(1));
+        assert_eq!(layout.row_at(103.0, 52.0, 3, scroll), Some(0));
+        assert_eq!(layout.row_at(323.0, 52.0, 3, scroll), Some(0));
+        assert_eq!(layout.row_at(102.0, 52.0, 3, scroll), None);
+        assert_eq!(layout.row_at(324.0, 52.0, 3, scroll), None);
+        assert_eq!(layout.row_at(213.0, 31.0, 3, scroll), None);
+        assert_eq!(layout.row_at(213.0, 177.0, 3, scroll), None);
+        assert_eq!(layout.row_at(213.0, 124.0, 2, scroll), None);
+    }
+
+    #[test]
+    fn native_list_overlay_tiles_dirt_with_scroll_phase() {
+        let mut vertices = Vec::new();
+        draw_list_overlay(&mut vertices, (427, 240), 1.0, 100, 32, 100, 5);
+        // First texel row is ((32 + 5) mod 32) / 2 = 2.5.
+        assert_eq!(vertices[0].uv[1] * 512.0, 2.5);
+        assert_eq!(
+            vertices[0].color,
+            [32.0 / 255.0, 32.0 / 255.0, 32.0 / 255.0, 1.0]
+        );
+        // The 16-texel atlas tile is never sampled outside its own region.
+        assert!(
+            vertices
+                .iter()
+                .all(|v| (0.0..=16.0).contains(&(v.uv[1] * 512.0)))
+        );
+
+        // A phase near the wrap boundary splits one 32-pixel tile.
+        let mut wrapped = Vec::new();
+        draw_list_overlay(&mut wrapped, (427, 240), 1.0, 32, 32, 64, 30);
+        // v starts at 15 and wraps through 16 -> 0.
+        assert!(wrapped.iter().any(|v| v.uv[1] * 512.0 == 15.0));
+        assert!(wrapped.iter().any(|v| v.uv[1] * 512.0 == 0.0));
+        assert!(
+            wrapped
+                .iter()
+                .all(|v| (0.0..=16.0).contains(&(v.uv[1] * 512.0)))
+        );
+    }
+
+    #[test]
+    fn native_row_text_starts_at_integer_left_edge() {
+        let assets = MenuAssets::synthetic();
+        let layout = Layout::with_gui_scale(427, 240, 1);
+        let scroll = layout.clamp_scroll(0.0, 1); // -52, row top = 88
+        let vertices = vertices(
+            (427, 240),
+            layout,
+            &assets,
+            &[entry("World", 0, 0, 19132)],
+            None,
+            scroll,
+            Page::WorldList,
+            (0.0, 0.0),
+        );
+        let ndc = |x: f32, y: f32| [2.0 * x / 427.0 - 1.0, 1.0 - 2.0 * y / 240.0];
+        // width/2 - 106 = 107 for the main text, +1 for the native shadow.
+        assert!(vertices.iter().any(|v| v.position == ndc(107.0, 89.0)));
+        assert!(vertices.iter().any(|v| v.position == ndc(108.0, 90.0)));
+        // Summary line is 11 pixels lower.
+        assert!(vertices.iter().any(|v| v.position == ndc(107.0, 100.0)));
+    }
+
+    #[test]
+    fn native_conversion_line_is_drawn_only_for_non_current_versions() {
+        let assets = MenuAssets::synthetic();
+        let layout = Layout::with_gui_scale(427, 240, 1);
+        let scroll = layout.clamp_scroll(0.0, 1);
+        let count = |version: i32| {
+            vertices(
+                (427, 240),
+                layout,
+                &assets,
+                &[entry("World", 0, 0, version)],
+                None,
+                scroll,
+                Page::WorldList,
+                (0.0, 0.0),
+            )
+            .len()
+        };
+        // "Must be converted! " is 16 letters + 3 spaces = 19 glyphs, drawn
+        // as a shadow pass plus the main pass.
+        assert_eq!(count(0) - count(19132), 19 * 6 * 2);
+    }
+
+    #[test]
+    fn native_selection_outline_is_gray_outer_and_black_inner() {
+        let assets = MenuAssets::synthetic();
+        let layout = Layout::with_gui_scale(427, 240, 1);
+        let scroll = layout.clamp_scroll(0.0, 1);
+        let vertices = vertices(
+            (427, 240),
+            layout,
+            &assets,
+            &[entry("World", 0, 0, 19132)],
+            Some(0),
+            scroll,
+            Page::WorldList,
+            (0.0, 0.0),
+        );
+        let ndc_x = |x: f32| 2.0 * x / 427.0 - 1.0;
+        let ndc_y = |y: f32| 1.0 - 2.0 * y / 240.0;
+        // Row top is 88: outer border spans y 86..122, inner 87..121.
+        assert!(vertices.iter().any(|v| v.color
+            == [128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 1.0]
+            && v.position == [ndc_x(103.0), ndc_y(86.0)]));
+        assert!(
+            vertices
+                .iter()
+                .any(|v| v.color == [0.0, 0.0, 0.0, 1.0]
+                    && v.position == [ndc_x(104.0), ndc_y(87.0)])
+        );
+    }
+
+    #[test]
+    fn native_scrollbar_and_edge_fades_follow_lg_geometry() {
+        let assets = MenuAssets::synthetic();
+        let layout = Layout::with_gui_scale(427, 240, 1);
+        let entries: Vec<_> = (0..10)
+            .map(|index| entry(&format!("w{index}"), index, 0, 19132))
+            .collect();
+        let scroll = layout.clamp_scroll(0.0, entries.len());
+        let frame = vertices(
+            (427, 240),
+            layout,
+            &assets,
+            &entries,
+            None,
+            scroll,
+            Page::WorldList,
+            (0.0, 0.0),
+        );
+        let ndc_x = |x: f32| 2.0 * x / 427.0 - 1.0;
+        let ndc_y = |y: f32| 1.0 - 2.0 * y / 240.0;
+        // Track: black, x = width/2 + 124 = 337, full viewport 32..176.
+        assert!(
+            frame
+                .iter()
+                .any(|v| v.color == [0.0, 0.0, 0.0, 1.0]
+                    && v.position == [ndc_x(337.0), ndc_y(32.0)])
+        );
+        // Thumb: gray 0x808080 and light 0xC0C0C0 highlight.
+        assert!(frame.iter().any(|v| v.color
+            == [128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 1.0]
+            && v.position[0] == ndc_x(337.0)));
+        assert!(frame.iter().any(|v| v.color
+            == [192.0 / 255.0, 192.0 / 255.0, 192.0 / 255.0, 1.0]
+            && v.position[0] == ndc_x(337.0)));
+        // Top fade: opaque black at y=32, transparent at y=36.
+        assert!(
+            frame
+                .iter()
+                .any(|v| v.color == [0.0, 0.0, 0.0, 0.0] && v.position[1] == ndc_y(36.0))
+        );
+        assert!(
+            frame
+                .iter()
+                .any(|v| v.color == [0.0, 0.0, 0.0, 0.0] && v.position[1] == ndc_y(172.0))
+        );
+
+        // A short list has no scrollbar.
+        let short = vertices(
+            (427, 240),
+            layout,
+            &assets,
+            &[entry("only", 0, 0, 19132)],
+            None,
+            layout.clamp_scroll(0.0, 1),
+            Page::WorldList,
+            (0.0, 0.0),
+        );
+        assert!(
+            !short
+                .iter()
+                .any(|v| v.color == [0.0, 0.0, 0.0, 1.0] && v.position[0] == ndc_x(337.0))
+        );
+    }
+
+    #[test]
+    fn native_create_is_always_enabled_and_row_buttons_follow_selection() {
+        let assets = MenuAssets::synthetic();
+        let layout = Layout::with_gui_scale(427, 240, 1);
+        let scroll = layout.clamp_scroll(0.0, 1);
+        let half = (layout.width / 2) as f32;
+        // Native button texture state rows: 46 (disabled), 66 (normal).
+        let state_of = |selected: Option<usize>, x: f32, y: f32| -> u32 {
+            let vertices = vertices(
+                (427, 240),
+                layout,
+                &assets,
+                &[entry("World", 0, 0, 19132)],
+                selected,
+                scroll,
+                Page::WorldList,
+                (0.0, 0.0),
+            );
+            let ndc = [2.0 * x / 427.0 - 1.0, 1.0 - 2.0 * y / 240.0];
+            let vertex = vertices
+                .iter()
+                .find(|v| {
+                    v.position == ndc && v.uv[0] == 0.0 && v.uv[1] >= GUI_ORIGIN.1 as f32 / 512.0
+                })
+                .expect("button quad vertex");
+            ((vertex.uv[1] * 512.0 - GUI_ORIGIN.1 as f32 - 46.0) / 20.0) as u32
+        };
+        let top = 240.0 - 52.0;
+        let bottom = 240.0 - 28.0;
+        assert_eq!(state_of(None, half - 154.0, top), 0); // Play
+        assert_eq!(state_of(None, half - 154.0, bottom), 0); // Rename
+        assert_eq!(state_of(None, half - 74.0, bottom), 0); // Delete
+        assert_eq!(state_of(None, half + 4.0, top), 1); // Create
+        assert_eq!(state_of(None, half + 4.0, bottom), 1); // Cancel
+        for (x, y) in [
+            (half - 154.0, top),
+            (half - 154.0, bottom),
+            (half - 74.0, bottom),
+            (half + 4.0, top),
+            (half + 4.0, bottom),
+        ] {
+            assert_eq!(state_of(Some(0), x, y), 1);
+        }
     }
 }

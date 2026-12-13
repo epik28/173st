@@ -26,6 +26,10 @@ pub struct WorldEntry {
     pub folder: String,
     pub display_name: String,
     pub last_played: i64,
+    /// Native `SizeOnDisk` (bytes); shown in the world-list summary.
+    pub size_on_disk: i64,
+    /// Native level `version`; anything but 19132 shows the conversion line.
+    pub version: i32,
     pub spawn: [i32; 3],
     pub regions: Vec<String>,
     pub launch_reason: Option<String>,
@@ -202,7 +206,7 @@ fn required_chunks(spawn: [i32; 3]) -> Vec<(i32, i32)> {
 }
 
 fn valid_pin_name(name: &str) -> bool {
-    if name == "level.dat" {
+    if name == "level.dat" || name == "level.dat_old" {
         return true;
     }
     let Some(coords) = name
@@ -230,11 +234,34 @@ fn invalid_entry(
         folder,
         display_name: display_name.into(),
         last_played: 0,
+        // Unavailable rows have no native metadata; never claim a conversion
+        // warning or a size that was not read.
+        size_on_disk: 0,
+        version: 19132,
         spawn: [0; 3],
         regions: vec![],
         launch_reason: Some(reason),
         pins,
     }
+}
+
+/// Read and pin one metadata file. The pin is only returned for the exact
+/// bytes that were parsed, so a concurrently rewritten file is rejected.
+fn read_level_file(
+    dir: &Path,
+    name: &str,
+) -> Result<(beta_core::world::WorldMetadata, SourcePin), SelectError> {
+    let path = dir.join(name);
+    let level_pin = pin(&path, name.to_owned())?;
+    let bytes = fs::read(&path)?;
+    if format!("{:x}", Sha256::digest(&bytes)) != level_pin.sha256 {
+        return Err(SelectError::Invalid(format!(
+            "{name} changed during discovery"
+        )));
+    }
+    let metadata = load_level_gzip(&bytes, WorldLimits::default())
+        .map_err(|error| SelectError::Invalid(format!("{name}: {error}")))?;
+    Ok((metadata, level_pin))
 }
 
 pub fn discover(root: &Path) -> Result<Vec<WorldEntry>, SelectError> {
@@ -259,57 +286,26 @@ pub fn discover(root: &Path) -> Result<Vec<WorldEntry>, SelectError> {
             .into_string()
             .map_err(|_| SelectError::Invalid("non-UTF8 save folder".into()))?;
         let dir = entry.path();
-        let level = dir.join("level.dat");
-        let level_pin = match pin(&level, "level.dat".into()) {
-            Ok(p) => p,
-            Err(e) => {
-                out.push(WorldEntry {
-                    folder,
-                    display_name: "Unreadable world".into(),
-                    last_played: 0,
-                    spawn: [0; 3],
-                    regions: vec![],
-                    launch_reason: Some(e.to_string()),
-                    pins: vec![],
-                });
-                continue;
-            }
-        };
-        let bytes = match fs::read(&level) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                out.push(invalid_entry(
-                    folder,
-                    "Unreadable world",
-                    error.to_string(),
-                    vec![],
-                ));
-                continue;
-            }
-        };
-        if format!("{:x}", Sha256::digest(&bytes)) != level_pin.sha256 {
-            out.push(invalid_entry(
-                folder,
-                "Changed world",
-                "level.dat changed during discovery".into(),
-                vec![level_pin],
-            ));
-            continue;
-        }
-        let metadata = match load_level_gzip(&bytes, WorldLimits::default()) {
-            Ok(m) => m,
-            Err(e) => {
-                out.push(WorldEntry {
-                    folder,
-                    display_name: "Malformed world".into(),
-                    last_played: 0,
-                    spawn: [0; 3],
-                    regions: vec![],
-                    launch_reason: Some(e.to_string()),
-                    pins: vec![level_pin],
-                });
-                continue;
-            }
+        // Native `tq.b`: parse level.dat first, then level.dat_old when the
+        // primary file is missing, unreadable or malformed.
+        let mut metadata_from_backup = false;
+        let (metadata, level_pin) = match read_level_file(&dir, "level.dat") {
+            Ok(found) => found,
+            Err(primary) => match read_level_file(&dir, "level.dat_old") {
+                Ok(found) => {
+                    metadata_from_backup = true;
+                    found
+                }
+                Err(backup) => {
+                    out.push(invalid_entry(
+                        folder,
+                        "Malformed world",
+                        format!("{primary}; {backup}"),
+                        vec![],
+                    ));
+                    continue;
+                }
+            },
         };
         let mut regions: Vec<String> = required_chunks(metadata.spawn)
             .into_iter()
@@ -369,10 +365,26 @@ pub fn discover(root: &Path) -> Result<Vec<WorldEntry>, SelectError> {
                 }
             }
         }
+        // The preview loader requires level.dat, so a world whose metadata
+        // came from level.dat_old stays visible with native text but cannot be
+        // launched yet (documented safety state, not native parity).
+        let reason = reason.or_else(|| {
+            metadata_from_backup
+                .then(|| "level.dat unavailable; metadata from level.dat_old".to_owned())
+        });
+        // Native `hi.b` substitutes the directory name for a missing or empty
+        // LevelName before the widget's own `World N` fallback can apply.
+        let display_name = if metadata.name.is_empty() {
+            folder.clone()
+        } else {
+            metadata.name
+        };
         out.push(WorldEntry {
             folder,
-            display_name: metadata.name,
+            display_name,
             last_played: metadata.last_played,
+            size_on_disk: metadata.size_on_disk,
+            version: metadata.version,
             spawn: metadata.spawn,
             regions,
             launch_reason: reason,
@@ -437,9 +449,9 @@ pub fn snapshot(
             )));
         }
     }
-    if !names.contains("level.dat") {
+    if !names.contains("level.dat") && !names.contains("level.dat_old") {
         return Err(SelectError::Invalid(
-            "snapshot pins must include level.dat".into(),
+            "snapshot pins must include level.dat or level.dat_old".into(),
         ));
     }
     let stamp = SystemTime::now()
@@ -449,7 +461,7 @@ pub fn snapshot(
     let out = destination_root.join(format!("world-select-{stamp}"));
     fs::create_dir_all(&out)?;
     for p in &entry.pins {
-        let src = if p.name == "level.dat" {
+        let src = if p.name == "level.dat" || p.name == "level.dat_old" {
             source.join(&p.name)
         } else {
             source.join("region").join(&p.name)
@@ -543,6 +555,126 @@ mod tests {
         encoder.write_all(&raw).unwrap();
         fs::write(path, encoder.finish().unwrap()).unwrap();
     }
+
+    fn write_level_details(
+        path: &Path,
+        name: &str,
+        last_played: i64,
+        size_on_disk: i64,
+        version: i32,
+    ) {
+        let raw = write_named(
+            &NamedTag {
+                name: String::new(),
+                value: Tag::Compound(vec![(
+                    "Data".into(),
+                    Tag::Compound(vec![
+                        ("LevelName".into(), Tag::String(name.into())),
+                        ("LastPlayed".into(), Tag::Long(last_played)),
+                        ("SizeOnDisk".into(), Tag::Long(size_on_disk)),
+                        ("version".into(), Tag::Int(version)),
+                    ]),
+                )]),
+            },
+            NbtLimits::default(),
+        )
+        .unwrap();
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(&raw).unwrap();
+        fs::write(path, encoder.finish().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn discovery_carries_native_size_and_version_into_entries() {
+        let root = temp_dir("metadata-fields");
+        let world = root.join("World");
+        fs::create_dir(&world).unwrap();
+        write_level_details(&world.join("level.dat"), "World", 10, 1_048_576, 19132);
+        let entries = discover(&root).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].size_on_disk, 1_048_576);
+        assert_eq!(entries[0].version, 19132);
+        assert_eq!(entries[0].pins[0].name, "level.dat");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn discovery_falls_back_to_level_dat_old_and_pins_the_file_used() {
+        let root = temp_dir("metadata-backup");
+        let world = root.join("Backup");
+        fs::create_dir(&world).unwrap();
+        fs::write(world.join("level.dat"), b"not gzip").unwrap();
+        write_level_details(
+            &world.join("level.dat_old"),
+            "Native Backup",
+            20,
+            345_678,
+            19132,
+        );
+        let entries = discover(&root).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].display_name, "Native Backup");
+        assert_eq!(entries[0].size_on_disk, 345_678);
+        assert_eq!(
+            entries[0]
+                .pins
+                .iter()
+                .map(|pin| pin.name.as_str())
+                .collect::<Vec<_>>(),
+            ["level.dat_old"]
+        );
+        assert!(entries[0].launch_reason.is_some());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn discovery_prefers_a_valid_level_dat_over_level_dat_old() {
+        let root = temp_dir("metadata-primary");
+        let world = root.join("World");
+        fs::create_dir(&world).unwrap();
+        write_level_details(&world.join("level.dat"), "Primary", 10, 1024, 19132);
+        write_level_details(&world.join("level.dat_old"), "Backup", 20, 2048, 0);
+        let entries = discover(&root).unwrap();
+        assert_eq!(entries[0].display_name, "Primary");
+        assert_eq!(entries[0].size_on_disk, 1024);
+        assert_eq!(entries[0].version, 19132);
+        assert_eq!(
+            entries[0]
+                .pins
+                .iter()
+                .map(|pin| pin.name.as_str())
+                .collect::<Vec<_>>(),
+            ["level.dat"]
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn snapshot_accepts_a_pinned_level_dat_old_metadata_file() {
+        let base = temp_dir("backup-snapshot");
+        let saves = base.join("saves");
+        let destination = base.join("artifacts");
+        let world = saves.join("World");
+        fs::create_dir_all(world.join("region")).unwrap();
+        fs::create_dir_all(&destination).unwrap();
+        let backup = b"backup level bytes";
+        fs::write(world.join("level.dat_old"), backup).unwrap();
+        let entry = WorldEntry {
+            folder: "World".into(),
+            display_name: "World".into(),
+            last_played: 0,
+            size_on_disk: 0,
+            version: 19132,
+            spawn: [0; 3],
+            regions: vec![],
+            launch_reason: None,
+            pins: vec![test_pin("level.dat_old", backup)],
+        };
+        let snapshot = snapshot(&entry, &saves, &destination).unwrap();
+        assert_eq!(fs::read(snapshot.join("level.dat_old")).unwrap(), backup);
+        fs::remove_dir_all(base).unwrap();
+    }
+
     #[test]
     fn negative_chunk_window_uses_floor_division() {
         assert_eq!(required_chunks([-1, 64, -17])[0], (-3, -4));
@@ -573,6 +705,8 @@ mod tests {
                 folder: "bad".into(),
                 display_name: "Bad".into(),
                 last_played: 0,
+                size_on_disk: 0,
+                version: 19132,
                 spawn: [0; 3],
                 regions: vec![],
                 launch_reason: Some("missing chunk".into()),
@@ -582,6 +716,8 @@ mod tests {
                 folder: "good".into(),
                 display_name: "Good".into(),
                 last_played: 0,
+                size_on_disk: 0,
+                version: 19132,
                 spawn: [0; 3],
                 regions: vec![],
                 launch_reason: None,
@@ -705,6 +841,8 @@ mod tests {
             folder: "World".into(),
             display_name: "World".into(),
             last_played: 0,
+            size_on_disk: 0,
+            version: 19132,
             spawn: [0; 3],
             regions: vec![],
             launch_reason: None,
@@ -734,6 +872,8 @@ mod tests {
             folder: "World".into(),
             display_name: "World".into(),
             last_played: 0,
+            size_on_disk: 0,
+            version: 19132,
             spawn: [0; 3],
             regions: vec![],
             launch_reason: None,
@@ -759,6 +899,8 @@ mod tests {
             folder: "../outside".into(),
             display_name: "outside".into(),
             last_played: 0,
+            size_on_disk: 0,
+            version: 19132,
             spawn: [0; 3],
             regions: vec![],
             launch_reason: None,
@@ -781,6 +923,8 @@ mod tests {
                 folder: "Link".into(),
                 display_name: "Link".into(),
                 last_played: 0,
+                size_on_disk: 0,
+                version: 19132,
                 spawn: [0; 3],
                 regions: vec![],
                 launch_reason: None,
@@ -812,6 +956,8 @@ mod tests {
                 folder: "World".into(),
                 display_name: "World".into(),
                 last_played: 0,
+                size_on_disk: 0,
+                version: 19132,
                 spawn: [0; 3],
                 regions: vec![],
                 launch_reason: None,
@@ -828,6 +974,8 @@ mod tests {
             folder: "World".into(),
             display_name: "World".into(),
             last_played: 0,
+            size_on_disk: 0,
+            version: 19132,
             spawn: [0; 3],
             regions: vec![],
             launch_reason: None,
