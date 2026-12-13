@@ -1,0 +1,285 @@
+case	x-torch-burnout	seed=5115
+place	0	64	0	1	0
+place	1	64	0	76	1
+place	0	64	-1	69	4
+place	2	64	0	69	5
+place	2	63	0	1	0
+step	hc0a	time=0
+act	activate	0	64	-1
+act	activate	2	64	0
+step	hc0b	time=2
+act	pump
+step	hc1a	time=4
+act	activate	0	64	-1
+act	activate	2	64	0
+step	hc1b	time=6
+act	pump
+step	hc2a	time=8
+act	activate	0	64	-1
+act	activate	2	64	0
+step	hc2b	time=10
+act	pump
+step	hc3a	time=12
+act	activate	0	64	-1
+act	activate	2	64	0
+step	hc3b	time=14
+act	pump
+step	hc4a	time=16
+act	activate	0	64	-1
+act	activate	2	64	0
+step	hc4b	time=18
+act	pump
+step	hc5a	time=20
+act	activate	0	64	-1
+act	activate	2	64	0
+step	hc5b	time=22
+act	pump
+step	hc6a	time=24
+act	activate	0	64	-1
+act	activate	2	64	0
+step	hc6b	time=26
+act	pump
+step	hc7a	time=28
+act	activate	0	64	-1
+act	activate	2	64	0
+step	hc7b	time=30
+act	pump
+step	hc8a	time=32
+act	activate	0	64	-1
+act	activate	2	64	0
+step	hc8b	time=34
+act	pump
+step	hc9a	time=36
+act	activate	0	64	-1
+act	activate	2	64	0
+step	hc9b	time=38
+act	pump
+step	hc10a	time=40
+act	activate	0	64	-1
+act	activate	2	64	0
+step	hc10b	time=42
+act	pump
+step	hc11a	time=44
+act	activate	0	64	-1
+act	activate	2	64	0
+step	hc11b	time=46
+act	pump
+step	hc12a	time=48
+act	activate	0	64	-1
+act	activate	2	64	0
+step	hc12b	time=50
+act	pump
+step	hc13a	time=52
+act	activate	0	64	-1
+act	activate	2	64	0
+step	hc13b	time=54
+act	pump
+step	hc14a	time=56
+act	activate	0	64	-1
+act	activate	2	64	0
+step	hc14b	time=58
+act	pump
+step	hc15a	time=60
+act	activate	0	64	-1
+act	activate	2	64	0
+step	hc15b	time=62
+act	pump
+#case_end	x-torch-burnout
+case	x-repeater-locked	seed=5212
+place	0	63	-1	1	0
+place	0	63	0	1	0
+place	0	63	1	1	0
+place	0	63	2	1	0
+place	1	63	0	1	0
+place	0	64	0	93	0
+place	0	64	1	55	0
+place	0	64	2	69	5
+place	0	64	-1	55	0
+place	1	64	0	69	5
+step	side-on	time=0
+act	activate	1	64	0
+step	in-on	time=0
+act	activate	0	64	2
+step	pump2	time=2
+act	pump
+step	in-off	time=2
+act	activate	0	64	2
+step	pump4	time=4
+act	pump
+step	side-off	time=4
+act	activate	1	64	0
+#case_end	x-repeater-locked
+case	x-door-iron-power	seed=5309
+place	0	63	0	1	0
+place	1	63	0	1	0
+place	0	64	0	71	0
+place	0	65	0	71	8
+place	1	64	0	69	5
+step	on	time=0
+act	activate	1	64	0
+step	off	time=0
+act	activate	1	64	0
+#case_end	x-door-iron-power
+case	x-door-wood-click	seed=5406
+place	0	63	0	1	0
+place	0	64	0	64	0
+place	0	65	0	64	8
+step	click-bottom	time=0
+act	activate	0	64	0
+step	click-top	time=0
+act	activate	0	65	0
+step	click-bottom2	time=0
+act	activate	0	64	0
+#case_end	x-door-wood-click
+case	x-piston-push	seed=5503
+place	-1	63	0	1	0
+place	0	63	0	1	0
+place	1	63	0	1	0
+place	2	63	0	1	0
+place	0	64	0	33	5
+place	1	64	0	1	0
+place	-1	64	0	69	5
+step	extend	time=0
+act	activate	-1	64	0
+step	retract	time=0
+act	activate	-1	64	0
+#case_end	x-piston-push
+case	x-piston-sticky-pull	seed=5600
+place	-1	63	0	1	0
+place	0	63	0	1	0
+place	1	63	0	1	0
+place	2	63	0	1	0
+place	0	64	0	29	13
+place	1	64	0	36	5
+place	2	64	0	1	0
+place	-1	64	0	69	13
+tileinv	1	64	0	uk	34	5	5	1	0
+step	snapshot	time=0
+act	pump
+step	retract	time=0
+act	activate	-1	64	0
+#case_end	x-piston-sticky-pull
+case	x-piston-limit13	seed=5697
+place	-7	63	0	1	0
+place	-6	63	0	1	0
+place	-5	63	0	1	0
+place	-4	63	0	1	0
+place	-3	63	0	1	0
+place	-2	63	0	1	0
+place	-1	63	0	1	0
+place	0	63	0	1	0
+place	1	63	0	1	0
+place	2	63	0	1	0
+place	3	63	0	1	0
+place	4	63	0	1	0
+place	5	63	0	1	0
+place	6	63	0	1	0
+place	7	63	0	1	0
+place	-6	64	0	33	5
+place	-7	64	0	69	5
+place	-5	64	0	1	0
+place	-4	64	0	1	0
+place	-3	64	0	1	0
+place	-2	64	0	1	0
+place	-1	64	0	1	0
+place	0	64	0	1	0
+place	1	64	0	1	0
+place	2	64	0	1	0
+place	3	64	0	1	0
+place	4	64	0	1	0
+place	5	64	0	1	0
+place	6	64	0	1	0
+place	7	64	0	1	0
+step	blocked13	time=0
+act	activate	-7	64	0
+step	off13	time=0
+act	activate	-7	64	0
+step	remove13th	time=0
+act	setblock	7	64	0	0	0
+step	push12	time=0
+act	activate	-7	64	0
+step	retract12	time=0
+act	activate	-7	64	0
+#case_end	x-piston-limit13
+case	x-piston-obsidian	seed=5794
+place	-1	63	0	1	0
+place	0	63	0	1	0
+place	1	63	0	1	0
+place	2	63	0	1	0
+place	0	64	0	33	5
+place	1	64	0	49	0
+place	-1	64	0	69	5
+step	blocked	time=0
+act	activate	-1	64	0
+step	off	time=0
+act	activate	-1	64	0
+step	swap-stone	time=0
+act	setblock	1	64	0	1	0
+step	push	time=0
+act	activate	-1	64	0
+step	retract	time=0
+act	activate	-1	64	0
+#case_end	x-piston-obsidian
+case	x-dispenser-empty	seed=5891
+place	0	64	0	23	5
+place	0	63	0	1	0
+place	0	64	1	69	5
+place	0	63	1	1	0
+step	on	time=0
+act	activate	0	64	1
+step	pump3	time=3
+act	pump
+step	pump4	time=4
+act	pump
+step	off	time=4
+act	activate	0	64	1
+#case_end	x-dispenser-empty
+case	x-dispenser-arrow	seed=5988
+place	0	64	0	23	5
+place	0	63	0	1	0
+place	0	64	1	69	5
+place	0	63	1	1	0
+tileinv	0	64	0	0	262	2	0
+step	on	time=0
+act	activate	0	64	1
+step	pump3	time=3
+act	pump
+step	pump4	time=4
+act	pump
+step	off	time=4
+act	activate	0	64	1
+#case_end	x-dispenser-arrow
+case	x-wire-slope	seed=6085
+place	-1	63	0	1	0
+place	0	63	0	1	0
+place	1	64	0	1	0
+place	-1	64	0	69	5
+place	0	64	0	55	0
+place	1	65	0	55	0
+step	on	time=0
+act	activate	-1	64	0
+step	off	time=0
+act	activate	-1	64	0
+#case_end	x-wire-slope
+case	x-wire-support-lost	seed=6182
+place	-1	63	0	1	0
+place	0	63	0	1	0
+place	-1	64	0	69	5
+place	0	64	0	55	0
+step	on	time=0
+act	activate	-1	64	0
+step	remove-support	time=0
+act	setblock	0	63	0	0	0
+#case_end	x-wire-support-lost
+case	x-button-wall	seed=6279
+place	0	64	0	1	0
+place	2	63	0	1	0
+place	1	64	0	77	1
+place	2	64	0	55	0
+step	press	time=0
+act	activate	1	64	0
+step	pump19	time=19
+act	pump
+step	pump20	time=20
+act	pump
+#case_end	x-button-wall

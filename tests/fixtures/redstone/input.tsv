@@ -1,0 +1,173 @@
+case	wire-line-lever	seed=4242
+place	-2	63	0	1	0
+place	-1	63	0	1	0
+place	0	63	0	1	0
+place	1	63	0	1	0
+place	-2	64	0	69	5
+place	-1	64	0	55	0
+place	0	64	0	55	0
+place	1	64	0	55	0
+step	on	time=0
+act	activate	-2	64	0
+step	off	time=0
+act	activate	-2	64	0
+#case_end	wire-line-lever
+case	wire-weak-through-stone	seed=4339
+place	-2	63	0	1	0
+place	-1	63	0	1	0
+place	0	63	0	1	0
+place	1	63	0	1	0
+place	2	63	0	1	0
+place	-2	64	0	69	5
+place	-1	64	0	55	0
+place	0	64	0	1	0
+place	1	64	0	55	0
+place	2	64	0	64	0
+place	2	65	0	64	8
+step	on	time=0
+act	activate	-2	64	0
+step	off	time=0
+act	activate	-2	64	0
+#case_end	wire-weak-through-stone
+case	torch-inversion	seed=4436
+place	0	64	0	1	0
+place	1	64	0	76	1
+place	0	64	-1	69	4
+place	2	64	0	69	5
+place	2	63	0	1	0
+step	power-on	time=0
+act	activate	0	64	-1
+act	activate	2	64	0
+step	pump1	time=1
+act	pump
+step	pump2	time=2
+act	pump
+step	power-off	time=2
+act	activate	0	64	-1
+act	activate	2	64	0
+step	pump3	time=3
+act	pump
+step	pump4	time=4
+act	pump
+step	pump6	time=6
+act	pump
+#case_end	torch-inversion
+case	repeater-delay-2-4-8	seed=4533
+place	0	63	-1	1	0
+place	0	63	0	1	0
+place	0	63	1	1	0
+place	0	63	2	1	0
+place	0	63	3	1	0
+place	0	64	0	93	0
+place	0	64	1	55	0
+place	0	64	2	55	0
+place	0	64	3	69	5
+place	0	64	-1	55	0
+step	in-on	time=0
+act	activate	0	64	3
+step	pump1	time=1
+act	pump
+step	pump2	time=2
+act	pump
+step	in-off	time=2
+act	activate	0	64	3
+step	pump4	time=4
+act	pump
+step	cycle4	time=4
+act	activate	0	64	0
+step	in-on4	time=4
+act	activate	0	64	3
+step	pump7	time=7
+act	pump
+step	pump8	time=8
+act	pump
+step	in-off8	time=8
+act	activate	0	64	3
+step	pump12	time=12
+act	pump
+step	cycle6	time=12
+act	activate	0	64	0
+step	cycle8	time=12
+act	activate	0	64	0
+step	in-on8	time=12
+act	activate	0	64	3
+step	pump19	time=19
+act	pump
+step	pump20	time=20
+act	pump
+step	in-off20	time=20
+act	activate	0	64	3
+step	pump24	time=24
+act	pump
+step	pump28	time=28
+act	pump
+#case_end	repeater-delay-2-4-8
+case	button-pulse	seed=4630
+place	0	63	0	1	0
+place	1	63	0	1	0
+place	-1	64	0	1	0
+place	0	64	0	77	1
+place	1	64	0	55	0
+step	press	time=0
+act	activate	0	64	0
+step	pump19	time=19
+act	pump
+step	pump20	time=20
+act	pump
+step	press2	time=20
+act	activate	0	64	0
+step	pump40	time=40
+act	pump
+#case_end	button-pulse
+case	plate-wood-player	seed=4727
+place	0	63	0	1	0
+place	1	63	0	1	0
+place	0	64	0	72	0
+place	1	64	0	55	0
+step	press	time=0
+act	entity	0	64	0	player
+step	release	time=20
+act	entity	0	64	0	none
+act	tickblock	0	64	0
+step	drain	time=20
+act	pump
+#case_end	plate-wood-player
+case	plate-stone-mob	seed=4824
+place	0	63	0	1	0
+place	1	63	0	1	0
+place	0	64	0	70	0
+place	1	64	0	55	0
+step	press	time=0
+act	entity	0	64	0	mob
+step	release	time=20
+act	entity	0	64	0	none
+act	tickblock	0	64	0
+step	drain	time=20
+act	pump
+#case_end	plate-stone-mob
+case	plate-stone-player-rejected	seed=4921
+place	0	63	0	1	0
+place	1	63	0	1	0
+place	0	64	0	70	0
+place	1	64	0	55	0
+step	player-try	time=0
+act	entity	0	64	0	player
+step	mob-press	time=0
+act	entity	0	64	0	mob
+step	player-release	time=20
+act	entity	0	64	0	player
+act	tickblock	0	64	0
+step	drain	time=20
+act	pump
+#case_end	plate-stone-player-rejected
+case	lever-direct-power	seed=5018
+place	-1	63	0	1	0
+place	1	63	0	1	0
+place	-1	64	0	69	2
+place	0	64	0	1	0
+place	1	64	0	55	0
+step	on	time=0
+act	activate	-1	64	0
+step	off	time=0
+act	activate	-1	64	0
+#case_end	lever-direct-power
