@@ -2308,3 +2308,122 @@ match every raw field, plus atomic rejection checks); `cargo test --locked
 and `git diff --check` → PASS. Scope remains the seven frozen synthetic water
 scenes; this does not claim local-player/controller behavior, lava, drowning, or
 arbitrary world/environment queries.
+
+## SAVE-001-A02 — bounded viewer session save+reload через принятые beta-core примитивы (эта сессия)
+
+- Задача: `SAVE-001-A02`; worktree `/home/andrew/173st/save-a02`, ветка
+  `agents/save-a02`; модель Muse Ember 1.1 Free (opencode), без
+  делегирования. Принятые предпосылки SAVE-001-C01 (native oracle/runner) и
+  SAVE-001-A01 (`beta_core::save`, `region_edit::replace_native`,
+  `save_core_probe`, коммит `23fb147`) не переоткрывались; C02 не выполнялась.
+  Чужие worktree, refs и status-JSON не трогались.
+- **SHA коммита с кодом: `1c8b845917d749507cee7dc3b5102683e1bd7ad7`**
+  (`SAVE-001-A02: bounded viewer session save+reload via native primitives`).
+  Этот handoff записан следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью `docs/tasks/SAVE-001.md` (раздел A02),
+  `AGENTS.md`, `docs/workflow.md`, обе handoff-цепочки, `tools/parity/save_run.py`,
+  `tools/oracle/save_corpus.py`, `SaveVerify.java`, `save_core_probe.rs` (A01)
+  и существующие viewer save-модули/тесты. Набор полей native player writer
+  сверен `javap -p -c` по `sn/ls/gs` закреплённого JAR (только чтение).
+- Файлы (только разрешённые карточкой): `crates/beta-viewer/src/player_inventory_save.rs`,
+  `save_compositor.rs`, `save_transaction.rs`, `save_publish.rs`,
+  `crates/beta-viewer/src/lib.rs` (экспорт `save_publish`),
+  `crates/beta-viewer/src/main.rs`, новые
+  `crates/beta-viewer/examples/save_probe.rs`,
+  `crates/beta-viewer/tests/save_viewer_session.rs`, этот handoff.
+  `save_snapshot.rs`, `save_metadata.rs`, beta-core, tools/oracle/parity,
+  fixtures и Cargo/lockfile не изменялись; существующие `save_*.rs` тесты
+  не переписывались (адаптированы только unit-тесты внутри изменённых
+  модулей, где прежние ожидания противоречили native-семантике).
+- Что сделано:
+  - `player_inventory_save`: новый bounded native writer
+    (`with_level_player_state_native`) поверх `beta_core::save::with_supported_player_fields`:
+    Pos — сохранённая eye point (`saved_eye_position`: `feet.y + f64::from(1.62f32)`),
+    Health/Air/Fire/main inventory 0–35, armor и прочие слоты opaque; после
+    записи Player прунится к 18 полям цепочки `gs.d` (`sn.e`+`ls.b`+`gs.b`),
+    поэтому `Score` и прочие неподдерживаемые поля native writer теряет —
+    как зафиксировано в C01. Generic `with_level_player_state` сохранён
+    без изменений для существующих вызывающих и их тестов.
+  - `save_compositor`: обе точки входа переведены на native-примитивы
+    (`with_native_chunk_fields`, `replace_native` с native allocation
+    policy и `allocation_delta_bytes` в результате). Allowlist block-ID и
+    scan-проверка HeightMap сняты (native `to.a` пишет любые ID; height
+    двигается инкрементально как в A01); пустые `TileEntities`/`Entities`
+    принимаются в обоих native-представлениях (Byte list у native writer,
+    Compound у старых синтетических). Добавлены строгий
+    `compose_native_chunk_save` (пустые Entities/TileEntities, без
+    неизвестных chunk-тегов, `LastUpdate` от уровня) и `diff_block_edits`.
+  - `save_transaction`: новый `prepare_native` — chunk-правки через strict
+    native compositor, player — через native writer, метаданные
+    `version=19132`/`LastPlayed=now_ms`/`SizeOnDisk=source+delta`;
+    block-only (`player=None, metadata=None`) уровень не переписывает.
+    Старый `prepare` сохранён по сигнатуре, но тоже идёт через native
+    player writer и native-backed compositor.
+  - `save_publish` экспортирован из `lib.rs` и пишет `level.dat` через
+    `beta_core::save::gzip_nbt`; staged snapshot → fsync дерева →
+    renameat2 NOREPLACE → fsync родителя (как раньше, все publish-тесты зелёные).
+  - `save_probe` (пример, строгий протокол `save_run.py`): frozen corpus со
+    stdin, pristine/case markers и хеши до/после, первая правка через
+    `prepare_native`+`publish_copy` в `published-1`, reload Rust-loader'ами,
+    retained Level NBT + first-save файлы, вторая правка (block (4,10,4),
+    Health 18) через второй publish из первой копии, reload снова; строки
+    накапливаются в памяти — поздняя ошибка даёт пустой stdout, exit 2
+    (проверено вручную: битый corpus → exit 2, stdout 0 байт).
+  - Viewer save action в `main.rs` (F6): только при закрытых
+    inventory/crafting/furnace экранах; сначала read-only сверка Prism
+    источника с pins снимка, проверка, что копия — `world-select-*` снимок
+    под `artifacts/viewer` и не пересекается с источником; снапшот
+    нормализуется в `region/`-раскладку (`save-source-<n>`), живые чанки
+    диффятся к снапшоту, всё публикуется новым sibling'ом
+    `world-save-<n>`; источник и снапшот никогда не пишутся.
+- Локальный манифест источника: в этой worktree `artifacts/` отсутствовал;
+  `artifacts/user-world-postplay.sha256` (ignored, не коммитится) воссоздан
+  из `source_manifest` в принятом `tests/fixtures/save/audit.json` после
+  проверки, что все шесть файлов Prism-мира совпадают с ним по размеру и
+  SHA-256. Runner фиксирует равенство манифеста before/after.
+- Точные команды и результаты на чистой ревизии `1c8b845`:
+  - `cargo test --locked --offline -p beta-viewer --all-targets` → **PASS**
+    (все targets, 0 failed; lib 130, binary 242 passed/3 ignored, включая
+    прежние `save_publish*`/`save_restart`/`save_metadata` и новый
+    `save_viewer_session`: publish+reload+second save+restart-child,
+    atomic failure, NOREPLACE-гонки, Score-prune, armor opaque);
+  - `cargo test --locked --offline -p beta-core` → **PASS** (25 targets ok);
+  - `cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings`
+    → PASS; `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS;
+  - `python3 tools/parity/run.py save --strict` → **pass, exit 0**:
+    `mismatch_count=0`, 3 cases, `rust_dirty=false`, `rust_revision=1c8b845…`,
+    `source_manifest == source_manifest_after`, cross-verify native
+    `SaveVerify` по всем трём Rust first-save копиям — `ok` (player/chunk
+    cross-load + вторая native правка), отчёт
+    `artifacts/parity/save/run-f54wiiaf/report.json`;
+  - `python3 tools/parity/verify_report.py <report> --protocol` → **PASS**
+    (mutations rejected=9, ignored=1 — timestamp);
+  - `python3 tools/oracle/save_compositor_native_check.py` и
+    `save_transaction_native_check.py` → **PASS** (прежние примеры и их
+    native-проверки через qj не сломаны рефакторингом);
+  - полный `python3 tools/check.py` намеренно не запускался (запрещён
+    назначением; его выполняет координатор/C02).
+- Что доказано: strict save проходит с обеими сторонами на чистой ревизии:
+  канонические строки Rust совпали с native.tsv по всем трём кейсам
+  (exact Level hash, player projection, logical region slots), а pinned
+  native classes перечитали и продолжили каждую Rust-записанную копию.
+  Viewer-тесты доказывают sibling-publish без мутации источника/снапshot,
+  retained-first-save после второй публикации и перезагрузку в свежем процессе.
+- Ограничения: по-прежнему bounded — один chunk/сценарий корпуса и один
+  player compound; только правки ID без metadata/light (opacity/emission)
+  изменений, иначе весь save отказывает атомарно; strict native path
+  требует пустых Entities/TileEntities и отсутствия неизвестных chunk-тегов
+  (legacy compositor unknown-теги сохраняет). F6-save не пишет production
+  overwrite и не персистит сущности/мобов/dropped items/furnace tile state;
+  GUI save-меню/title parity нет. В generic player updater неизвестные поля
+  по-прежнему сохраняются (задокументированное отклонение legacy API), в
+  native writer — прунятся к набору `gs.d`. Сжатые gzip/zlib байты с Java
+  не совпадают (сравниваются decompressed payload/проекции). Нормализация
+  F6 оставляет disposable `save-source-<n>` под `artifacts/viewer`.
+  В `docs/tasks/status/agy.json` записи `SAVE-001` нет, и она не
+  выдумывалась. Отметка `agent_session.py start agy` не ставилась: ветка
+  `agents/save-a02` не совпадает с ожидаемой `agy/development`.
+- Следующий шаг: координатору принять `1c8b845917d749507cee7dc3b5102683e1bd7ad7`
+  (и следующий handoff-коммит) и выполнить C02: проверку diff/команд,
+  `python3 tools/parity/run.py save --strict` + `verify_report --protocol`
+  на чистой merged-ревизии, мутации C02, `python3 tools/check.py`.
