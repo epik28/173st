@@ -102,14 +102,21 @@ SAVE-C01 (`save-c01/`), TICKS-C01 (`ticks-c01/`). Все работают в ф�
 - Отдельной настройки «скорости» у субагента нет: скорость и качество
   определяются выбранной моделью и её variant.
 
+## Завершённые пакеты (приняты в codex/verification)
+
+- SURVIVAL-001: C01, A01, A02, C02, A03, A04 приняты; `furnace`, `durability` и
+  `death-respawn` strict проходят с `mismatch_count=0`.
+- TICKS-001: C01 и A01 приняты; `ticks-queue` и `ticks-random` strict проходят.
+- SAVE-001: C01 и A01 приняты (канонические строки совпали с native; A01 объединён
+  после коллизии `lib.rs` с TICKS-A01).
+
 ## Незавершённые пакеты на 2026-12-13 (сохранено, не принято)
 
 | Пакет | Ветка | Последний SHA | Состояние |
 | --- | --- | --- | --- |
 | POPULATE-001-A01 | `agents/populate-a01` | `7e5b016` | PARTIAL: features/rng/callers/base/markers 35/35, cells 4/35, neighbors 0/35; остались fluid update, `ih`, `ws`/`pw`, учёт соседей |
-| SAVE-001-A01 | `agents/save-a01` | `44470d1` | WIP после прерывания: примитивы save writer компилируются, но не проверены и не приняты |
-| TICKS-001-A01 | `agents/ticks-a01` | нет коммита | прерван, worktree чистый |
-| SURVIVAL-001-A03 | `agents/survival-a03` | нет коммита | прерван, worktree чистый |
+| TICKS-001-A02 | `agents/ticks-a02` | — | запущен: fire/mushroom |
+| SAVE-001-A02 | `agents/save-a02` | — | запущен: viewer save integration |
 | LIGHT-UPDATE-002 | `agents/light-update-002` | `7aafbe9` | сохранён handoff прерванной сессии |
 
 Ни один из этих пакетов не считается выполненным: приёмка требует strict-совпадения с замороженной фикстурой.
