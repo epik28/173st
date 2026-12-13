@@ -29,6 +29,7 @@ pub mod farmland_tick;
 pub mod fire_tick;
 pub mod fluids;
 pub mod food;
+pub mod furnace;
 pub mod geometry;
 pub mod grass_tick;
 pub mod height_map;
