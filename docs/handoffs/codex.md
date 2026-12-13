@@ -512,6 +512,102 @@
   зафиксированному протоколу; затем C03/координатор выполняет
   `python3 tools/parity/run.py ticks-queue --strict`,
   `python3 tools/parity/run.py ticks-random --strict` на общей ревизии.
+## MENU-PARITY-001-C01 (M1–M5) — исправленный native-аудит меню, parity-сохранения и захват (эта сессия)
+
+- Задача: `MENU-PARITY-001-C01`, только M1–M5 из
+  `docs/tasks/MENU-PARITY-001-CLOSE.md`; ветка `agents/menu-parity-close`,
+  worktree `/home/andrew/173st/menu-parity-close`. Модель SubQ Savant 1.4 Free
+  (opencode), без делегирования. Чужие worktree/ref и Rust-изменения R1–R9 не
+  трогались; C02 (M6–M8) не выполнялся.
+- Коммит с кодом/фикстурами/тестами:
+  `8be402480a0db311c220ca12f19c052f7d5a1178`
+  (`MENU-PARITY-001-C01: fix native menu audit facts, add parity saves and
+  capture evidence`). Этот handoff записан следующим коммитом; его SHA
+  выводится Git и сообщён координатору.
+- Прочитаны полностью `docs/tasks/MENU-PARITY-001.md`,
+  `docs/tasks/MENU-PARITY-001-CLOSE.md`, `AGENTS.md`, `docs/workflow.md`,
+  `docs/handoffs/codex.md`; байткод `da/mg/lg/rq/ke/qq/kv/sj/nh` проверен
+  `javap -p -c` по закреплённому JAR
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`.
+- **M1**: `EXPECTED_LAYOUT` и `tests/fixtures/menu_parity/audit.json` исправлены
+  по фактическому байткоду: `da.b` рисует ОДИН quad `(0,0)-(width,height)` с
+  цветом `0x404040` и UV `x/32,(y+scroll)/32` (GL_REPEAT, а не «32-px плитки»);
+  `lg` рисует overlay списка с tint `0x202020` и UV `x/32,(y+(int)scroll)/32`;
+  все позиции — Java int division (`width/2`, `height/4`, ...), а логическая
+  мышь — `mouseX*width/displayWidth` (`da.f`), не `physical/scale`; `mg` рисует
+  текст слева `width/2-106` в строках `row_y+1/+12/+22` (conversion-строка
+  цветом 8421504); Create всегда enabled (`mg.a(int,boolean)` трогает только
+  select/rename/delete); row hitbox `width/2±110`,
+  `y=mouse_y-top-r+(int)scroll-4`, row=`y/36`. В `EVIDENCE.mg` добавлены
+  `bipush 10`, `iconst_2`, `iconst_1`, точный вызов
+  `rq.b:(Lsj;Ljava/lang/String;III)V`; в `lg`/`da` — `bipush 92/16`,
+  `int 2105376`, `idiv`. Добавлены 8 mutation-тестов (фон, overlay, text_x/y,
+  Create, hitbox, f32-половины, mg-evidence); `test_menu_parity_audit` → 11 PASS.
+- **M2**: новый `tests/fixtures/menu_parity/parity_saves.json`
+  (SHA-256 `ef288d2e22b3e6b96e86c098268dc4fe8bb6f1a610643d5b00f8c00312bc46c9`)
+  и генератор `create_parity_saves`/`spawn_region_payloads` в
+  `native_menu_capture.py`; `synthetic_saves.json` не изменён. Те же 4 кейса
+  (каталог, имя, LastPlayed, SizeOnDisk, RandomSeed, version, corrupt/backup), но
+  spawn нормализован на `(8,64,8)`, чтобы окно 5×5 было единым; native-список
+  этого поля не отображает и на parity-сохранениях выдаёт тот же закреплённый
+  TSV (`menu_save_list_audit.py --save-set parity` → PASS).
+  Регионы: 25 spawn-центрированных чанков с валидным Level NBT
+  (`xPos/zPos/Blocks/Data/BlockLight/SkyLight/HeightMap/LastUpdate(long)/
+  TerrainPopulated`). **Отклонение от буквы плана**: чанк (0,0) лежит на углу
+  региона, поэтому окно 5×5 пересекает четыре файла
+  (`r.-1.-1.mcr`, `r.-1.0.mcr`, `r.0.-1.mcr`, `r.0.0.mcr`; в `r.0.0.mcr` — 9
+  чанков). Один `r.0.0.mcr` с 25 чанками возможен только при spawn-чанке в
+  диапазоне 2..29; это записано в фикстуре.
+- **M3**: точная команда
+  `env -u WAYLAND_DISPLAY xvfb-run -a -s '-screen 0 1400x900x24' python3 tools/oracle/native_menu_capture.py --runtime artifacts/menu-parity-close/parity-runtime --output artifacts/menu-parity-close/parity-frames --save-set parity`
+  → **PASS, 22 native кадра**, 0 rejected attempts. Добавлены: `TZ=UTC` и JVM
+  `-Duser.language=en -Duser.country=US`; указатель в `(0,0)` перед main;
+  hover строки; Return no-op (`frame_unchanged_from_selected=true`); Cancel;
+  Escape; bounded double-click/Play сценарий (`--play-timeout 45`) на профиле
+  `1024x768-gui2`. Проверка строк по пиксельным band'ам: `[183,149,153]`
+  (854×480/GUI1), `[1647,1341,1377]` (1280×720/GUI3), `[732,596,612]`
+  (1024×768/GUI2); actual viewport равен профилю во всех трёх. Кадр с
+  `Bad file descriptor` в логе или без ожидаемых строк отвергается и
+  повторяется (до 3 попыток); в прогоне таких не было.
+- **M4**: scale-3 conversion row закрыт как интермиттирующий native/JVM-сбой
+  чтения metadata (EBADF), а не правило GUI scale. Сделаны **3 чистых повтора**
+  `--profile 1280x720-gui3 --attempts 1`: во всех трёх кадр списка
+  `05cfde8b3ce8167f14f14e3496357571702af4406c375ddac18cf8c825c125e4`, 3 строки
+  подтверждены, EBADF нет, 5 metadata-файлов совпадают побайтно
+  (`MenuConvert/level.dat a215bfc1…`, `MenuCurrent/level.dat 6e11a86f…`,
+  `MenuFallback/level.dat c1d573a0…`, `MenuFallback/level.dat_old 3cab55a9…`,
+  `MenuInvalid/level.dat c1d573a0…`), регионы `8a182955…/b9c31c5d…/3162f6ea…/
+  739919db…`. Правило: эталон = захват со всеми 3 строками и без EBADF;
+  2-строчный кадр rejected. Ранее предоставленное доказательство (кадры
+  745d/9f85 с 2 строками против 7811/1949 с 3 при тех же 5 SHA-256; в старом
+  `1280x720-gui3.log` `java.io.IOException: Bad file descriptor` в стеке
+  `as.a → tq.b → hi.b → rq.l`) не перечитывалось из чужого worktree.
+- **M5**: недоступные сохранения — native UI-эквивалента нет (`hi.b`
+  отбрасывает невалидные каталоги). Это явно закреплено в audit-фикстуре
+  (`LIMITATIONS`, mutation-тест) и в manifest (`unavailable_save_case`);
+  Rust safety-state проверяется отдельным Rust-тестом
+  `crates/beta-viewer/tests/menu_parity_saves.rs`, не выдаётся за native parity.
+- Точные команды и результаты:
+  - `python3 tools/oracle/menu_parity_audit.py` → PASS;
+  - `python3 tools/oracle/menu_save_list_audit.py` → PASS;
+  - `python3 tools/oracle/menu_save_list_audit.py --save-set parity` → PASS
+    (тот же закреплённый native TSV);
+  - `python3 -m unittest tests.python.test_menu_parity_audit tests.python.test_menu_save_list_audit -v`
+    → **17 PASS**; вместе с `tests.python.test_menu_parity_saves` → **22 PASS**;
+  - `MENU_PARITY_SAVES=$PWD/artifacts/menu-parity-close/parity-runtime/home/.minecraft/saves cargo test --locked --offline -p beta-viewer --test menu_parity_saves`
+    → **2 passed** (MenuConvert/MenuCurrent launchable с 4 регионами; MenuInvalid
+    и мир без region отклоняются как Rust safety-state);
+  - `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS.
+  - Полный `python3 tools/check.py` намеренно не запускался (по инструкции).
+- Ограничения: MenuFallback в текущем Rust не launchable, пока не реализован
+  R4b (`level.dat_old` fallback); после R4b тест ожидает его строку. Play-сценарий
+  доказывает активацию double-click (кадр отличается от списка), но полную
+  загрузку мира не утверждает. M4-доказательство старое перечитано не из
+  чужого worktree; EBADF в этой сессии не воспроизвёлся. Pixel parity, C02 и
+  R1–R9 остаются вне этой карточки.
+- Следующий шаг: координатору принять
+  `8be402480a0db311c220ca12f19c052f7d5a1178` и handoff-коммит, затем agy
+  выполняет R1–R9 в своём worktree; C02 (M6–M8) запускается после Rust-фиксов.
 
 ## ENTITIES-001-C01 — нативный oracle мобов/сущностей и строгий corpus (эта сессия)
 
