@@ -1,5 +1,143 @@
 # Отчёт Gemini / agy
 
+## REDSTONE-001-A01 — Rust сигнальное ядро redstone (провод/факел/повторитель/рычаг/кнопка/плиты/двери), probe и байт-паритет с C01 core (эта сессия)
+
+- Задача: `REDSTONE-001-A01` (только A01: сигнальное ядро + probe + fixture-тест;
+  A02 поршень/диспенсер, A03 viewer, C02 runner и C03 не выполнялись).
+  Worktree `/home/andrew/173st/redstone-a01`, ветка `agents/redstone-a01`;
+  модель Muse Ember 1.1 Free (opencode), без делегирования.
+  Предпосылка `REDSTONE-001-C01` (`4b1c0b5…`, core+extended fixtures)
+  принята и не переоткрывалась; замороженные фикстуры не изменялись,
+  чужие worktree/refs/status не трогались.
+- **SHA коммита с кодом: `6d8053ac2be2803d55cbc6ef27637f99448adcb0`**
+  (`REDSTONE-001-A01: Rust redstone signal core, probe and core fixture
+  byte parity`). Этот handoff зафиксирован следующим коммитом; его SHA
+  выводится Git и сообщён координатору в итоговом отчёте.
+- Прочитаны полностью `docs/tasks/REDSTONE-001.md` (A01 и трейт
+  `RedstoneWorld`), `AGENTS.md`, `docs/workflow.md`,
+  `docs/handoffs/codex.md`/`agy.md`,
+  `tests/fixtures/redstone/{provenance.md,input.tsv,native.tsv}`,
+  `tools/oracle/redstone_corpus.py` и `tools/oracle/src/RedstoneOracle.java`;
+  байткод `fd, lm, uu, sm, db, vm, wo, xr, oi, bv, le, wf, jj` сверен
+  `javap -p -c` по закреплённому JAR (SHA до/после не менялся:
+  `af1fa04b…db4c`), таблицы `uu.t/f/e`, `db.a`, `wo.c`, `bv.a`, `le`
+  материал получены reflection-пробой из JAR.
+- Файлы: новый `crates/beta-core/src/redstone.rs` (трейт `RedstoneWorld`
+  дословно по карточке + `RedstoneRuntime<W>`, типы `PlateKind`,
+  `SpawnRecord`, `PistonTile`, `ItemStackCore`, `RedstoneEvent`,
+  `WireNotifySet`), одна строка `pub mod redstone;` в
+  `crates/beta-core/src/lib.rs`, новый
+  `crates/beta-core/examples/redstone_probe.rs`, новый
+  `crates/beta-core/tests/redstone_fixture.rs`, этот handoff.
+  `tick_queue.rs` и его фикстуры, `tests/fixtures/redstone*`,
+  oracle и runner не изменялись.
+- Реализация `redstone.rs`: методы зеркалят native —
+  `set_block` (`fd.b`→`lm.a`: запись id → `onRemoved` со старой метой →
+  запись меты → `onAdded` → `notify_light` → `notify_neighbors`;
+  событие `setblock` пишется до записи, только при изменении),
+  `set_meta_notify` (`fd.d`: событие `setmeta` → raw-запись → световой
+  `notify_light` при `uu.t[id]` → `notify_neighbors`),
+  `set_meta_raw` (`fd.e`), `notify_neighbors` (`fd.i`, порядок
+  `-x,+x,-y,+y,-z,+z`, события `notify` перед колбэками, подавление
+  колбэков при `fd.o`), `schedule` через существующий
+  `beta_core::tick_queue::TickQueue` (`ScheduleContext{time,
+  area_loaded(radius 8), remote:false, world_block}`, событие
+  `schedule` до постановки, дубликаты тоже потребляют sequence),
+  `pump(force)` (лимит `min(pending,1000)` взят один раз, записи сняты
+  до колбэка, гейты area/id как в `fd.a(Z)`), `activate`,
+  `stepped_on`, `tick_block`, `block_event`, запросы
+  `direct_power_to_world`=`fd.j`, `powering_access`=`fd.k`,
+  `any_direct_power`=`fd.r`, `any_access_power`=`fd.s`.
+  Runtime также ведёт симулированный `TrackedRandom` (`fd.r`):
+  каждый `next(bits)` пишется событием `draw`; сид выставляется probe
+  из `seed=` кейса. Все native-события собираются в упорядоченный лог
+  runtime (`take_events`), а trait-`record_*` — побочные эффекты мира
+  (probe их не дублирует в вывод; токен плит probe подставляет при
+  форматировании `entityquery` из своего скриптованного состояния).
+- Провод: полная трансляция `sm.a/h/i/f/e` и `sm.c` (access с
+  west/east/north/south булевыми и slope-поправками), флаг `sm.a`
+  только на время `fd.s(self)`, рекурсия с origin-исключением,
+  HashSet-уведомления 7 клеток при переходе через 0. Порядок флаша —
+  точная симуляция JDK17 `HashMap` для `wf` (`hash=x*8976890+y*981131+z`,
+  spread `h^(h>>>16)`, таблица 16, рост ×2 при >3/4, вставка в хвост
+  бакета, `clear` сохраняет таблицу) в `WireNotifySet`; юнит-тест
+  сверяет флашь сегмента `button-pulse` из C01-фикстуры побайтово.
+- Факел: задержка ровно 2, инверсия через очередь, burnout как поле
+  runtime (список `(x,y,z,time)`, порог 8, окно строго `time−100>100`
+  с чисткой только головы), fizz+5 smoke с теми же Random-расходами.
+  Повторитель: задержки 2/4/6/8 из бит меты ×2, цикл кликом,
+  вход `wo.f`, выход `wo.c` (`dir→side {0:3,1:4,2:2,3:5}`), updateTick
+  в обе стороны, лока в 1.7.3 нет. Рычаг: тоггл бита 8, звук
+  `0.3/0.6|0.5`, нотифай себя и support-клетки. Кнопка: бит 8, 20 тиков,
+  повторный клик во время нажатия — no-op. Плиты: запросы `b(null)`
+  (дерево) и `a(ls)` (камень) с box
+  `(x+0.125, y, z+0.125, x+1−0.125, y+0.25, z+1−0.125)` в float-арифметике,
+  мета 1 = нажата, повторное расписание 20. Двери: открытый бит 4,
+  верх = низ+8, клик только по дереву (верх делегирует вниз), сила
+  приоритетна в neighbor-change, железная дверь клик-no-op, потеря
+  опоры/верха снимает половины по байткоду `le.b` (третья ветка только
+  при потере опоры). Поддержка-потеря (провод/факел/рычаг/кнопка/
+  повторитель/плита/дверь) — drop-путь `uu.g` с `hl` spawn-записью.
+- Probe: строгий разбор frozen `input.tsv` (ASCII/LF/финальный LF,
+  канонические десятичные, домен `x,z∈[-7,7] y∈[60,68]`, ≤64 place,
+  ≤40 шагов, уникальные кейсы/метки, монотонное время, известные ID;
+  неизвестный ID и незагруженная клетка — ошибка), печатает заголовок и
+  строки `case/place/tileinv/step/act` затем `event/power/state/tiles/
+  queue/identities/summary` в native-порядке, все `act`-строки шага
+  до его событий; весь вывод собирается в строку — поздняя ошибка даёт
+  пустой stdout, stderr и exit 2 (проверено подпроцессом: неизвестный
+  ID 200 и лишний аргумент → exit 2, stdout 0 байт).
+- Точные команды и результаты на чистой `6d8053a`:
+  - `cargo run --quiet --locked --offline -p beta-core --example
+    redstone_probe < tests/fixtures/redstone/input.tsv >
+    /tmp/opencode/redstone-rust.tsv` + `cmp /tmp/opencode/redstone-rust.tsv
+    tests/fixtures/redstone/native.tsv` → **PASS: байтово идентично**,
+    exit 0, SHA-256 обеих сторон
+    `271ef0d2138161b928a19dfea4a7c24d4aa0d414e7f3beb0b7170802192faef7`
+    (input `9f14213e…4880` без изменений); секции: 9 кейсов / 47 шагов /
+    56 place / 52 act / **653 события** / 47×(power,state,tiles,queue,
+    identities,summary) / 1113 строк файла, несовпадений 0;
+  - `cargo test --locked --offline -p beta-core` → **PASS: 382 теста,
+    0 failed** по всем таргетам (lib 279, включая новые redstone unit:
+    bucket-order по фикстуре, tracked RNG против `JavaRandom`,
+    lever→wire через камень, задержка факела 2, строгое истечение
+    burnout; `redstone_fixture` 7 тестов, включая полный replay);
+  - `cargo clippy --locked --offline -p beta-core --all-targets --
+    -D warnings` → PASS; `cargo fmt --all -- --check` → PASS;
+    `git diff --check` → PASS;
+  - полный `python3 tools/check.py` намеренно не запускался (запрещён
+    назначением; его выполняет координатор в C03).
+- Диагностика вне приёмки (не заявляется как паритет): probe на
+  extended-сигналах по одному кейсу совпал байтово в
+  `x-torch-burnout`, `x-repeater-locked`, `x-door-iron-power`,
+  `x-door-wood-click`, `x-wire-slope`, `x-wire-support-lost`,
+  `x-button-wall`; кейсы поршней/диспенсера честно падают с
+  `unsupported in A01: A02 piston/dispenser` и пустым stdout.
+- Что доказано: все 9 core-кейсов C01 (653 события) воспроизводятся
+  побайтово настоящим probe-выводом, включая порядок `fd.i`/`sm.h`
+  флашей, sequence-расход дублирующихся schedule, слабую силу через
+  камень в `power` при нулевой мете дальнего провода, задержку
+  факела ровно 2 и повторителя 2/4/6/8, пульс кнопки 20 и скриптованные
+  токены плит. Юнит-тесты сами по себе не являются приёмкой —
+  доказательство выше именно byte-comparison.
+- Ограничения: поршень/диспенсер (`jq/h/ut/uk/xq/az`) — A02; в A01 их
+  neighbor/update/blockEvent/onAdded/onRemoved возвращают явную ошибку
+  `Unsupported`, activate диспенсера тоже. Нет viewer-интеграции (A03),
+  рандом-тик пути вне scheduled/`tickblock`, placement рычага/кнопки/
+  повторителя/поршня игроком (только raw place/setblock/setmeta из
+  фикстуры), физики плит сверх скриптованного токена, сохранения
+  очереди/burnout. `WireNotifySet` не treeify-ит бакеты ≥8 при
+  таблице ≥64 (в core-кейсах не наступает; рост таблицы и
+  bucket-order при ≤1005 клетках сохранены). В
+  `docs/tasks/status/agy.json` записи `REDSTONE` нет, и она не
+  выдумывалась. Отметка `agent_session.py start agy` не ставилась
+  (ветка `agents/redstone-a01`).
+- Следующий шаг: координатору принять `6d8053ac…`; A02 реализует
+  поршень и диспенсер поверх этого трейта/runtime (`block_event`,
+  `piston_tile`/`dispenser_items`, spawn-записи), затем C02 создаёт
+  строгий runner `tools/parity/redstone_run.py` и C03 регистрирует
+  группу `redstone`.
+
 ## TICKS-001-A02 (+C02) — огонь и грибы: native oracle, корпуса и Rust-паритет (эта сессия)
 
 - Задачи: `TICKS-001-C02` и `TICKS-001-A02`; worktree `/home/andrew/173st/ticks-a02`,
