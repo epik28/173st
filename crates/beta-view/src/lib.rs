@@ -20,6 +20,7 @@ use beta_core::{
 use glam::{Mat4, Vec3, Vec4};
 
 pub mod fluid;
+pub mod mob;
 mod plant;
 pub use plant::tall_grass_biome_coords;
 mod cactus;
