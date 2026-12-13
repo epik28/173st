@@ -5,26 +5,30 @@
 закреплённый клиент Beta 1.7.3 (`af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`),
 очередь `docs/tasks/queue.json` и карточки в `docs/tasks/`. Ответы по-русски.
 
-## 1. Состояние билда (финальная интеграция 2026-11-22)
+## 1. Состояние билда (последняя интеграция 2026-12-13)
 
-- Интеграционная ревизия: `main` и `codex/verification` на `8971f73`
-  (дальше — коммит с обновлением этой инструкции).
+- Интеграционная ревизия: `main` и `codex/verification` на `8074a77`.
 - `cargo build --workspace --all-targets --locked --offline` → **PASS**.
-- `python3 tools/check.py` → **PASS**: 369 Python-тестов (21 opt-in skip),
-  `cargo fmt`, `cargo check`, `cargo clippy -D warnings`, all-target и doc tests.
+- `python3 tools/check.py` → **PASS**: 454 Python-тестов (opt-in skip отмечаются
+  отдельно), `cargo fmt`, `cargo check`, `cargo clippy -D warnings`, all-target и
+  doc tests.
 - `git diff --check` → PASS.
 
-`tools/check.py` НЕ заменяет strict parity: группы ниже запускаются отдельно.
-На интеграционной ревизии 19 групп строгой проверки дали `pass` с нулевым
-`mismatch_count`: `rng`, `rng-extended`, `chunk`, `nbt`, `math`, `java`,
-`geometry`, `color`, `light`, `movement`, `fluid`, `block`, `items`,
-`water-tick`, `water-schedule`, `fluids-tick`, `crafting`, `worldgen`, `entities`.
-Группы `region`, `view`, `world` в текущем
-окружении дают **`error`** с причиной `source size/hash mismatch` — это сработал
-защитный хеш локального исходного мира, а не дефект кода. Повторять после
-обновления локального baseline пользователя; выдавать за `pass` запрещено.
+`tools/check.py` НЕ заменяет strict parity: группы запускаются отдельно.
+Ранее подтверждённые группы с нулевым `mismatch_count`: `rng`, `rng-extended`,
+`chunk`, `nbt`, `math`, `java`, `geometry`, `color`, `light`, `movement`,
+`fluid`, `block`, `items`, `water-tick`, `water-schedule`, `fluids-tick`,
+`crafting`, `worldgen`, `entities`, `entities-render`, `furnace`, `durability`,
+`ticks-queue`/`ticks-random` (native-сторона). Группы `region`, `view`,
+`world` и `save` в окружении без локального манифеста исходного мира дают
+**`error`** с причиной `source size/hash mismatch` / `local source manifest is
+missing` — это защитный хеш локального мира или отсутствующий ignored-файл,
+а не дефект кода. Повторять после обновления локального baseline пользователя;
+выдавать за `pass` запрещено.
 
-Оценка готовности после принятой интеграции — **≈55%** (было ≈53%).
+Оценка готовности после принятой интеграции — **≈55%**; часть принятых пакетов
+(SAVE/TICKS/POPULATE/SUBT) ещё не переоценена, поэтому фактическая цифра может
+быть чуть выше после следующей переоценки.
 
 ## 2. Что сделано к моменту передачи
 
