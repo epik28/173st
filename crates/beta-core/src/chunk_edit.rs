@@ -105,6 +105,55 @@ pub fn with_chunk_data(root: &NamedTag, chunk: &ChunkData) -> Result<NamedTag, C
     Ok(updated_root)
 }
 
+/// Return a copied chunk NBT root with its `Level.HeightMap` byte array
+/// replaced. The field must occur exactly once as a 256-byte byte array;
+/// all other tags are copied unchanged and the input is never modified.
+pub fn with_height_map(root: &NamedTag, height_map: [u8; 256]) -> Result<NamedTag, ChunkEditError> {
+    let Tag::Compound(root_fields) = &root.value else {
+        return Err(ChunkEditError::InvalidRoot);
+    };
+    let level_index =
+        unique_index(root_fields, "Level", true)?.ok_or(ChunkEditError::InvalidLevel)?;
+    let Tag::Compound(level_fields) = &root_fields[level_index].1 else {
+        return Err(ChunkEditError::InvalidLevel);
+    };
+    let height_index = unique_index(level_fields, "HeightMap", false)?
+        .ok_or(ChunkEditError::MissingLevelField("HeightMap"))?;
+    let Tag::ByteArray(bytes) = &level_fields[height_index].1 else {
+        return Err(ChunkEditError::InvalidArrayType("HeightMap"));
+    };
+    if bytes.len() != 256 {
+        return Err(ChunkEditError::InvalidArrayLength {
+            field: "HeightMap",
+            actual: bytes.len(),
+            expected: 256,
+        });
+    }
+
+    let mut updated_level = level_fields.to_vec();
+    updated_level[height_index].1 =
+        Tag::ByteArray(height_map.iter().map(|byte| *byte as i8).collect());
+    let mut updated_root = root.clone();
+    let Tag::Compound(updated_root_fields) = &mut updated_root.value else {
+        unreachable!("root compound checked above")
+    };
+    updated_root_fields[level_index].1 = Tag::Compound(updated_level);
+    Ok(updated_root)
+}
+
+/// Return a copied chunk root with the four raw arrays of [`with_chunk_data`]
+/// and a validated `HeightMap` replacement applied atomically: either both
+/// edits are present in the returned tree or an error is returned and the
+/// borrowed input is unchanged.
+pub fn with_chunk_data_and_height_map(
+    root: &NamedTag,
+    chunk: &ChunkData,
+    height_map: [u8; 256],
+) -> Result<NamedTag, ChunkEditError> {
+    let updated = with_chunk_data(root, chunk)?;
+    with_height_map(&updated, height_map)
+}
+
 fn unique_index(
     fields: &[(String, Tag)],
     name: &'static str,
@@ -316,5 +365,70 @@ mod tests {
                 })
             );
         }
+    }
+
+    #[test]
+    fn height_map_replacement_preserves_unknown_tags_and_is_atomic() {
+        let root = valid_root();
+        let original = root.clone();
+        let updated = with_height_map(&root, [7; 256]).unwrap();
+        assert_eq!(root, original);
+        let Tag::Compound(updated_fields) = &updated.value else {
+            unreachable!()
+        };
+        let Tag::Compound(level) = &updated_fields[0].1 else {
+            unreachable!()
+        };
+        assert_eq!(
+            named_field(level, "HeightMap"),
+            &Tag::ByteArray(vec![7; 256])
+        );
+        assert_eq!(
+            named_field(level, "FutureList"),
+            &Tag::List {
+                element_type: TagType::Long,
+                values: vec![Tag::Long(i64::MIN), Tag::Long(42)],
+            }
+        );
+
+        let chunk = chunk_with_pattern();
+        let combined = with_chunk_data_and_height_map(&root, &chunk, [9; 256]).unwrap();
+        let Tag::Compound(combined_fields) = &combined.value else {
+            unreachable!()
+        };
+        let Tag::Compound(combined_level) = &combined_fields[0].1 else {
+            unreachable!()
+        };
+        assert_eq!(
+            named_field(combined_level, "HeightMap"),
+            &Tag::ByteArray(vec![9; 256])
+        );
+        assert_eq!(root, original);
+
+        let mut wrong_length = valid_root();
+        let Tag::Compound(root_fields) = &mut wrong_length.value else {
+            unreachable!()
+        };
+        let Tag::Compound(level_fields) = &mut root_fields[0].1 else {
+            unreachable!()
+        };
+        level_fields.retain(|(name, _)| name != "HeightMap");
+        level_fields.push(("HeightMap".into(), byte_array(255, 0)));
+        assert_eq!(
+            with_chunk_data_and_height_map(&wrong_length, &chunk, [1; 256]),
+            Err(ChunkEditError::InvalidArrayLength {
+                field: "HeightMap",
+                actual: 255,
+                expected: 256,
+            })
+        );
+        assert_eq!(
+            with_height_map(&wrong_length, [1; 256]),
+            Err(ChunkEditError::InvalidArrayLength {
+                field: "HeightMap",
+                actual: 255,
+                expected: 256,
+            })
+        );
     }
 }

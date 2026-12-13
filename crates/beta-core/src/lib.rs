@@ -58,6 +58,7 @@ pub mod sand_fall;
 pub mod sapling_birch_scene;
 pub mod sapling_generator;
 pub mod sapling_tick;
+pub mod save;
 pub mod table_crafting;
 pub mod tick_queue;
 pub mod torch_shape;

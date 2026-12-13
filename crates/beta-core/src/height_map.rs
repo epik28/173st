@@ -94,6 +94,39 @@ pub fn height_after_block_edit(
     Ok(candidate as u8)
 }
 
+/// HeightMap slot index `(z << 4) | x` for a valid local column, or `None`
+/// when `x`/`z` are outside `0..16`.
+#[must_use]
+pub const fn height_map_index(x: usize, z: usize) -> Option<usize> {
+    if x < 16 && z < 16 {
+        Some((z << 4) | x)
+    } else {
+        None
+    }
+}
+
+/// Apply the native incremental HeightMap transition for one already-edited
+/// block cell to a whole HeightMap copy, returning the new column height.
+///
+/// `blocks` must already contain `new_id` at `(x, y, z)`. Coordinates are
+/// validated before anything is read, and the map is mutated only after
+/// [`height_after_block_edit`] has accepted every input, so a rejected edit
+/// leaves `height_map` byte-for-byte unchanged.
+pub fn apply_height_after_block_edit(
+    height_map: &mut [u8; 256],
+    blocks: &[u8],
+    x: usize,
+    y: usize,
+    z: usize,
+    new_id: u8,
+    opacity: &[u8; 256],
+) -> Result<u8, HeightMapError> {
+    let index = height_map_index(x, z).ok_or(HeightMapError::InvalidCoordinates)?;
+    let new_height = height_after_block_edit(blocks, x, y, z, new_id, height_map[index], opacity)?;
+    height_map[index] = new_height;
+    Ok(new_height)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,6 +134,7 @@ mod tests {
     fn opacity() -> [u8; 256] {
         let mut table = [0; 256];
         table[1] = 255; // stone
+        table[3] = 255; // dirt
         table[8] = 3; // water
         table[18] = 1; // leaves
         table[20] = 0; // glass
@@ -213,5 +247,44 @@ mod tests {
                 expected: 0
             })
         );
+    }
+
+    #[test]
+    fn apply_updates_only_the_edited_column_and_is_atomic_on_error() {
+        assert_eq!(height_map_index(3, 4), Some((4 << 4) | 3));
+        assert_eq!(height_map_index(16, 0), None);
+        assert_eq!(height_map_index(0, 16), None);
+
+        let mut height = [0u8; 256];
+        height[(4 << 4) | 3] = 11;
+        let blocks = blocks_with(&[(3, 10, 4, 3), (3, 9, 4, 1)]);
+        let before = height;
+        assert_eq!(
+            apply_height_after_block_edit(&mut height, &blocks, 3, 10, 4, 3, &opacity()),
+            Ok(11)
+        );
+        assert_eq!(height, before);
+
+        // Raising an opaque block to the old top raises the column.
+        let blocks = blocks_with(&[(3, 11, 4, 1)]);
+        assert_eq!(
+            apply_height_after_block_edit(&mut height, &blocks, 3, 11, 4, 1, &opacity()),
+            Ok(12)
+        );
+        assert_eq!(height[(4 << 4) | 3], 12);
+
+        let snapshot = height;
+        assert_eq!(
+            apply_height_after_block_edit(&mut height, &blocks, 16, 11, 4, 1, &opacity()),
+            Err(HeightMapError::InvalidCoordinates)
+        );
+        assert_eq!(
+            apply_height_after_block_edit(&mut height, &blocks, 3, 11, 4, 0, &opacity()),
+            Err(HeightMapError::BlockIdMismatch {
+                actual: 1,
+                expected: 0
+            })
+        );
+        assert_eq!(height, snapshot);
     }
 }
