@@ -49,6 +49,9 @@ def main():
     if report.get("suite") == "entities-render":
         from entities_render_review import verify_report as verify_entities_render
         return verify_entities_render(args.report, report, args.protocol)
+    if report.get("suite") == "save":
+        from save_review import verify_save
+        return verify_save(args.report, report, mutations=args.protocol)
     if report["status"] != "pass":
         raise SystemExit("requires a successful live report")
     if report["suite"] == "nbt":

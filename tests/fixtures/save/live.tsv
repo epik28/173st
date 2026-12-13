@@ -1,0 +1,7 @@
+# edit:   case_id        kind    chunk_x chunk_z x  y   z  old_id new_id
+save-block-01	edit	0	0	3	10	4	1	3
+# player: case_id        kind    pos_x pos_y              pos_z health air fire inventory(slot:id:count:damage;...)
+save-player-01	player	-9.0	66.62000000476837	-5.0	17	321	-80	0:1:5:0;35:17:2:3
+# both: обе строки под одним case_id
+save-both-01	edit	0	0	3	10	4	1	3
+save-both-01	player	-9.0	66.62000000476837	-5.0	17	321	-80	0:1:5:0;35:17:2:3

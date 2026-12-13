@@ -62,3 +62,16 @@ classes from the pinned client JAR through reflection, with an Unsafe-allocated
 `tests/fixtures/worldgen/`; the default mode rechecks them offline and `--live`
 repeats the native capture. Format, capture order and hashes are documented in
 `tests/fixtures/worldgen/provenance.md`.
+
+SAVE-001: `src/SaveOracle.java` (Java 8) drives the real `mx/fm`, `ld/to/qj`
+and `gs` save/reload paths on marked disposable copies, and
+`src/SaveVerify.java` re-reads a written copy through the native read paths and
+continues the session. `python3 tools/oracle/save_corpus.py --live --write`
+compares two independent native runs and pins
+`tests/fixtures/save/{native.tsv,audit.json}`; without `--live` it only checks
+the committed pins. The user's world is never passed to a native save class:
+`artifacts/user-world-postplay.sha256` is verified before and after every run.
+Protocol, class hashes and limitations are documented in
+`tests/fixtures/save/provenance.md`; the strict group
+`python3 tools/parity/run.py save --strict` is `not_implemented` until
+`crates/beta-viewer/examples/save_probe.rs` exists.
