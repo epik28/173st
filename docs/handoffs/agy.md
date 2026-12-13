@@ -137,6 +137,121 @@
   `piston_tile`/`dispenser_items`, spawn-записи), затем C02 создаёт
   строгий runner `tools/parity/redstone_run.py` и C03 регистрирует
   группу `redstone`.
+## DIMENSIONS-001-A01 — Rust portal/travel/transport/weather-sequence core и strict probe (эта сессия)
+
+- Задача: `DIMENSIONS-001-A01` только; worktree `/home/andrew/173st/dimensions-a01`,
+  ветка `agents/dimensions-a01`; модель Muse Ember 1.1 Free (opencode), без
+  делегирования. Родительская ревизия `7a92b3f8275ec4062e07e614dbcdd736bdcc8238`
+  (на принятом `DIMENSIONS-001-C01` `f4bf591` + его handoff `2324de3`).
+  C02 не выполнялся, viewer не тронут, чужие worktree/refs не трогались.
+  Замороженные fixtures не изменялись (SHA-256 сверены после работы:
+  `input.tsv 716a5918…d03`, `portal-native.tsv 51d51ab2…599`,
+  `transport-native.tsv 2f0bf8d0…f88`, `weather-multi-native.tsv 9e666a23…ab6f` —
+  совпадают с пинами C01).
+- **SHA коммита с кодом: `0489245ca0dfd6140acd58ed140d186a8d0aef6e`**
+  (`DIMENSIONS-001-A01: native portal/travel/transport core and strict probe`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью `docs/tasks/DIMENSIONS-001.md` (A01), `AGENTS.md`,
+  `docs/workflow.md`, обе handoff-цепочки, `tests/fixtures/dimensions/provenance.json`,
+  `tools/parity/dimensions_run.py`, замороженные `input.tsv` и три native-секции,
+  а также oracle-исходники C01. Порядок вызовов и формулы сверены по байткоду
+  `javap -p -c` закреплённого JAR (только чтение) для
+  `ak, ye, yq, ur, fz, yl, pc, sn, eq, fd.h` и материалов `ln/sg/lu/aq`.
+- Файлы: новый `crates/beta-core/src/dimensions.rs` (подмодули `portal`,
+  `travel`, `transport`, `weather`), одна строка `pub mod dimensions;` в
+  `crates/beta-core/src/lib.rs`, новый `crates/beta-core/examples/dimensions_probe.rs`,
+  новый `crates/beta-core/tests/dimensions_fixture.rs`, этот handoff.
+  `weather.rs`, `light.rs`, `world.rs`, `motion.rs`, `tools/`, fixtures,
+  queue и viewer не изменялись (git diff по ним пуст).
+- Реализация:
+  - `portal`: рекордер в стиле синтетического `fd.f` (`set` с флагом `o`,
+    `onRemoved`, `onAdded`, записи с мета 0); `try_activate_portal` повторяет
+    скан `ak.a_` точно, включая пропуск четырёх геометрических углов
+    (missing-geometric-corner активируется, как запинено в C01);
+    `ignite_with_flint` повторяет `ye.a` (side-анализ цели, звук
+    `fire.ignite` с pitch из `Random(seed+1000)`, урон огниву на стороне
+    probe) и фолбэк `yq.c` (активация / расписание без записи в очередь
+    одночанкового мира / удаление неподдержанного огня);
+    `portal_neighbor_changed` повторяет `ak.b` (низ/высота/соседство);
+    `portal_contact` повторяет `ak.a -> gs.S` (`z>0 -> 10`, иначе флаг).
+    Невалидный центр/сторона отклоняется до любой записи.
+  - `travel`: `scale_travel` — байткодное деление/умножение x/z на 8
+    (`Minecraft.m` не исполняется, как в C01); `find_portal`/
+    `teleport_to_portal` повторяют `ur.b` (кандидаты — низ каждого
+    непрерывного портального отрезка, порядок x/z/сегментов сверху вниз,
+    строгое `<`, центр-сдвиги к соседним порталам, `sn.c` с eye height
+    1.8, yaw сохранён, pitch 0, motion 0); `make_portal` повторяет `ur.c`
+    (фаза A из 4 ориентаций, фаза B из 2, аборт кандидата при первой
+    невалидной ориентации, очистка+кламп y 70..118 без сайта, четыре
+    прохода сборки с `o=true`); `travel_via_portal` повторяет `ur.a`.
+  - `transport`: `boat_tick` повторяет подключённый путь `fz.w_` при
+    `fd.B=false` (плотность воды по 5 срезам, подъём/гравитация, доводка
+    ездоком ×0.2 и кламп ±0.4, движение `sn.b` с клиппингом по полным
+    кубам, splash-частицы с дро `nextFloat/nextInt(2)/nextBoolean` из
+    RNG лодки `seed+11`, трение 0.99/0.95, разворот yaw с клампом ±20);
+    `boat_damage` повторяет `fz.a` (урон ×10, таймеры, выброс ездока,
+    ровно 3×wood(5) + 2×stick(280) при damage>40); `minecart_tick`
+    повторяет `yl.w_` для прямого рельса 66 meta 0/1 и off-rail ветки
+    (проекция на ось рельса, `yl.i`-точка, трение 0.96, motionY −0.0,
+    yaw-флип при ±170). Склоны/кривые и powered/detector рельсы
+    отклоняются атомарно до мутации; лавовые сцены лодки тоже.
+  - `weather`: только обёртка последовательности поверх существующего
+    `WeatherState::tick` на одном `JavaRandom(seed)`; `weather.rs` не менялся.
+  - `dimensions_probe`: читает frozen `input.tsv` со stdin (ASCII/LF,
+    финальный LF, лимиты 8 MiB/100000 строк/4096 кейсов, точный header,
+    канонические десятичные и float-токены, уникальные case ID,
+    точные ключи/порядок params и кросс-правила сценариев), печатает
+    конкатенацию portal + transport + weather в порядке
+    `dimensions_run.py`. Весь вывод собирается в строку до успеха:
+    поздняя ошибка даёт пустой stdout, диагностику в stderr и exit 2
+    (проверено вручную: мутация seed последнего кейса `42 -> 042` —
+    exit 2, stdout 0 байт, `input row 29: noncanonical decimal "042"`).
+- Точные команды и результаты на чистой ревизии `0489245`:
+  - `cargo test --locked --offline -p beta-core` → **PASS: 386 тестов,
+    0 failed** (все бинари/примеры/fixtures, включая новые
+    `dimensions_fixture` 13 тестов и 3 probe-теста);
+  - `cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings`
+    → PASS; `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS;
+  - `cargo build --locked --offline -p beta-core --example dimensions_probe`
+    + `dimensions_probe < tests/fixtures/dimensions/input.tsv` →
+    **byte-comparison PASS по каждой секции отдельно**:
+    portal 13846 байт (`51d51ab2…599`), transport 42468 байт
+    (`2f0bf8d0…f88`), weather-multi 1883 байта (`9e666a23…ab6f`);
+    суммарный выход 58197 байт / 121 строка, SHA-256
+    `054a82991b3e454a9e05aec9dcec98f4afc0db243afe26fc5cacb43d6ce25caf`,
+    stderr пуст, exit 0. Первый mismatch отсутствует.
+  - полный `python3 tools/check.py` и `tools/parity/run.py dimensions
+    --strict` намеренно не запускались: запрещены назначением A01,
+    их выполняет координатор в C02.
+- Что доказано: все 28 кейсов C01 (15 portal/travel + 9 transport +
+  4 weather-multi) воспроизводятся побайтово из frozen-входа —
+  порядок событий активации/разрушения/контакта, создание портала
+  `ur.c` (80 set-вызовов), телепорты в обе стороны с raw bits,
+  5 тиков лодки в трёх водных сценах с ездоком/без (включая splash-
+  частицы), урон/дропы лодки, 3 тика вагонетки на прямом рельсе,
+  mount типа 0 и 3-тиковая погода на одном RNG. Unit-тесты сами по
+  себе приёмкой не являются — доказательство выше именно
+  byte-comparison probe-вывода с каждой native-секцией.
+- Ограничения: только зафиксированные сцены C01 — один чанк на мир,
+  ≤5 тиков; склоны/кривые/powered/detector рельсы, типы вагонеток
+  1/2, посадка с физикой сверх записанных mount-вызовов, лавовые
+  сцены лодки и `sn.U` splash-частицы при входе в воду вне scope и
+  отклоняются явно. Предикат нормального куба для `yq.c`-фолбэка
+  ограничен непрозрачными полными кубами сцен; коллизии транспорта —
+  только полные кубы (жидкости/рельсы/огонь/портал не коллидируют).
+  Направление `travel-create` ограничено записанным 0 -> -1;
+  destination-поле для него строится прямоугольником, покрывающим
+  все координаты, достижимые поиском `ur.c`, что эквивалентно
+  полностью заполненному чанку C01 с modulo-16 адресацией.
+  Масштаб 8:1 — байткодный (`Minecraft.m` не исполнялся, как в C01).
+  Нет генерации Незера, сохранений перехода, рендера и подключения
+  к viewer. В `docs/tasks/status/agy.json` записи `DIMENSIONS-001`
+  нет, и она не выдумывалась; отметка `agent_session.py start agy`
+  не ставилась (ветка `agents/dimensions-a01`).
+- Следующий шаг: координатору принять `0489245ca0dfd6140acd58ed140d186a8d0aef6e`
+  (и этот handoff-коммит) и выполнить C02:
+  `python3 tools/parity/run.py dimensions --strict`, затем общую
+  приёмку по карточке DIMENSIONS-001.
 
 ## TICKS-001-A02 (+C02) — огонь и грибы: native oracle, корпуса и Rust-паритет (эта сессия)
 
