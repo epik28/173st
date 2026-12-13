@@ -61,6 +61,13 @@
 | executor | ENTITIES-001-C01 — нативный oracle мобов (**принят** как `f06e240`) | `entities-c01/` · `agents/entities-c01` | `tools/oracle/src/EntityMobOracle.java`, `tools/oracle/entities_corpus.py`, `tests/fixtures/entities/*`, `tools/parity/entities_*`, `tools/parity/run.py` |
 | executor | ENTITIES-001-A01 — decision-модели мобов в Rust (**принят**: 64/64 кейсов, `entities --strict` PASS) | `entities-a01/` · `agents/entities-a01` | `crates/beta-core/src/entities.rs` (registry/entity/mob/path/spawn/mob_drop), `examples/entities_probe.rs` |
 
+## Перезапуск 2026-12-13
+
+После исчерпания лимита бесплатного использования субагенты перезапущены координатором:
+POPULATE-001-C01 (исполнитель, `populate-c01/`) и разведка SAVE-001, SURVIVAL-001,
+TICKS-001, ENTITIES-002, MENU-PARITY-001, LIGHT-UPDATE-002. Все работают в фоне;
+координатор ждёт отчётов и не дублирует их работу.
+
 ## Известная особенность свежих worktree
 
 `config/local.toml` и игнорируемые `artifacts/` не копируются Git. В новом worktree
