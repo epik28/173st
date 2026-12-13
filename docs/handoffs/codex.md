@@ -108,6 +108,95 @@
   A01 реализует `crates/beta-core/src/populate.rs` и
   `crates/beta-core/examples/populate_probe.rs` по этому TSV-протоколу, затем C02
   повторит `python3 tools/parity/run.py populate --strict` и приёмку.
+## ENTITIES-002-C01 — нативная геометрия моделей мобов: oracle, корпус и строгая группа (эта сессия)
+
+- Задача: `ENTITIES-002-C01`; ветка `agents/entities-render-c01`, worktree
+  `/home/andrew/173st/entities-render-c01`. Модель SubQ Savant 1.4 Free (opencode),
+  без делегирования; чужие worktree и refs не трогались.
+- Коммит с кодом и фикстурами: `b6a34d8b0bec496ca46a339d0d4db22d18b94538`
+  (`ENTITIES-002-C01: native mob model geometry oracle, pinned corpus and strict runner`).
+  Этот handoff зафиксирован следующим коммитом.
+- Файлы: `tools/oracle/src/EntityRenderOracle.java`,
+  `tools/oracle/stub/org/lwjgl/opengl/GL11.java`,
+  `tools/oracle/entities_render_corpus.py`,
+  `tests/fixtures/entities_render/{native.tsv,audit.json,provenance.md}`,
+  `tools/parity/entities_render_run.py`, `tools/parity/entities_render_review.py`,
+  аддитивная группа `entities-render` в `tools/parity/run.py` и dispatch в
+  `tools/parity/verify_report.py`, `tests/python/test_entities_render_corpus.py`,
+  этот handoff. Rust-геометрия (A01), viewer (A02) и C02 не выполнялись;
+  `crates/*` не изменялись.
+- Native-факты: реально создаются модели `il()` (Creeper), `eh()` (Pig),
+  `mw()` (Sheep), `ej()` (Zombie); фиксируется поза `P0` (`ko.m=0.0f`,
+  `ko.n=false`, аргументы render `0,0,0,0,0,0.0625f`). Вызывается настоящий
+  `ko.a(...)` (он же `ko.b(...)`, `ps.a(float)`, `tz.a(nw,float)`, `nw.b()`,
+  `nw.b(FFF)`, `nw.a(DDDDD)`, `nw.a()`, `ge.a(int)`), квады читаются
+  рефлексией `ps.k -> tz.a -> ib.a/b/c`, координаты — из `bt.a/b/c`.
+  `org.lwjgl.opengl.GL11` заменён no-op stub’ом, который считает только
+  `glDrawArrays`; GL-контекст, окно, GPU и LWJGL native не создаются.
+- Маска `rendered` получена нативно: скрыть все `ps.i`, открыть одну часть,
+  вызвать render и проверить `glDrawArrays count > 0`. Итог: Creeper 6/7,
+  Pig 6/6, Sheep 6/6, Zombie 7/9; частей 7/6/6/9 = 28.
+- TSV: `#ENTITIES_RENDER_NATIVE 1 <JAR_SHA>` + 14 `#class_sha256` + три `#row`;
+  **4 case + 28 part + 672 vertex = 704 строки данных** (722 строки файла).
+  Порядок: кейсы Creeper,Pig,Sheep,Zombie; части лексикографически по
+  `<объявляющий_класс>.<поле>` (`il.a..g`, `nn.d..i`, `nn.d..i`, `fh.a..i`);
+  `part_index` — глобальный 0..27; квады 0..5; углы 0..3. Все float — 8-hex
+  `Float.floatToRawIntBits` (включая `-0.0` = `80000000`), boolean 0/1, LF.
+  Case `part_count`/`vertex_count` = 7/168, 6/144, 6/144, 9/216 (все части,
+  включая нерендерящиеся). Oracle падает, если `tz.b != 4` или `tz.c != false`,
+  или если double-координата не представима точно как float.
+- JAR SHA до и после: `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`.
+  Class SHA (первые байты): `ko 8720a56e…`, `ps 1eae7027…`, `tz 001cabb5…`,
+  `ib c8c4c3bc…`, `bt 32018dce…`, `nw 2facc45f…`, `ge 4c302c84…`,
+  `il 69fdf86e…`, `eh 4434e730…`, `nn a882688b…`, `mw 57bc569a…`,
+  `ej d3883f66…`, `fh ea1aa5fc…`, `in 8693f317…`; полные хеши в `audit.json`.
+  Каждый класс проверен через `CodeSource`; stub обязан быть не из JAR.
+- SHA-256 фикстур: `native.tsv`
+  `2aa5bfc45b52c1cd0ceb3931499fa526df107afef385558ca202215437ae8c9e`,
+  `audit.json` `867d2778fbe747f79c0234d56cfc2b3fcc767e9027e5a49f87585bd21c10998d`,
+  `provenance.md` `fe9c758aabf1f45c41d93b095accf6fed4d7158f52dcec347e9afb389141806e`;
+  источник `EntityRenderOracle.java`
+  `7255c074510018bf9bffba9d30a2921fbad4ef5487437a2700cee4e1826c74e8`,
+  stub `GL11.java` `4da5b0b1bafe4b46dd448ceaa3c1f4017ce211af36e430f97f6df7c0cbdbff56`.
+  Два независимых JVM-запуска дали байтово идентичные stdout и AUDIT.
+- Точные команды и результаты:
+  - `python3 tools/oracle/entities_render_corpus.py --live --write` → PASS
+    (выполнено **один раз**);
+  - `python3 tools/oracle/entities_render_corpus.py` → PASS (аудит сохранённой фикстуры);
+  - `python3 tools/oracle/entities_render_corpus.py --live` → PASS (свежий захват равен фикстуре);
+  - `python3 -m unittest tests.python.test_entities_render_corpus -v` → **8 PASS**
+    (пины, форма 4/28/672/704 и rendered 6/6/6/7, отказ на усечение/лишнюю/
+    переставленные/мутированные строки, неверный JAR, изменённый class hash,
+    не-канонический int, не-finite bits, смена pose и rendered mask, аудит,
+    vertex-bit и UV 1-ulp через точное сравнение, not_implemented);
+  - `python3 tools/parity/run.py entities-render --strict` → **not_implemented,
+    exit 1** (Rust `mob_model_probe` отсутствует; нативный oracle выполнен дважды):
+    `artifacts/parity/entities-render/run-38mrb7bs/report.json`;
+  - `python3 tools/parity/verify_report.py artifacts/parity/entities-render/run-38mrb7bs/report.json --protocol`
+    → exit 0, все 9 guard’ов отклонены (неверный JAR, изменённый class, vertex-bit,
+    UV 1-ulp, rendered mask, pose, порядок кейсов, порядок частей, усечение):
+    `artifacts/parity/entities-render/run-38mrb7bs/protocol-review.json`;
+  - `python3 -m unittest tests.python.test_entities_corpus tests.python.test_color_corpus tests.python.test_color_runner`
+    → 18 тестов OK (5 skip) — аддитивные правки `run.py`/`verify_report.py` ничего не сломали;
+  - `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS.
+  Полный `python3 tools/check.py` намеренно не запускался (запрещён задачей; его выполняет координатор).
+- Что доказано: эталон — настоящий байткод закреплённого клиента, а не формула:
+  реальные конструкторы моделей, реальный `ko.a` с внутренним `ko.b`, реальные
+  `ps/tz/nw/ge` и native-driven маска; хеши JAR и каждого класса проверены до
+  вызова; порядок частей/квадов/углов детерминирован; два JVM-прогона
+  совпадают побайтово; любая мутация фикстуры (бит вершины, UV 1 ulp, маска,
+  поза, порядок, усечение) отклоняется, а отсутствие Rust-зонда никогда не даёт
+  `pass`.
+- Ограничения: это model-space CPU-геометрия при фиксированной позе P0, без
+  сущностей, мира, viewer, текстурированного кадра и пиксельного паритета.
+  Числа углов — уже после `setRotationAngles`; `x/y/z` — точные float-биты
+  double-значений Vec3. Охвачены только 4 модели и 14 классов; рендереры
+  `gv/m/me/xy/yx/v/th/bw` не исполнялись. `audit.json` хранит абсолютный путь
+  JAR. Rust probe отсутствует, поэтому строгая группа честно `not_implemented`.
+- Следующий шаг: A01 реализует `crates/beta-view/src/mob.rs` и
+  `crates/beta-view/examples/mob_model_probe.rs` по замороженному
+  `native.tsv`; затем C02 выполнит `python3 tools/parity/run.py entities-render --strict`,
+  `verify_report.py --protocol` и общую приёмку.
 
 ## ENTITIES-001-C01 — нативный oracle мобов/сущностей и строгий corpus (эта сессия)
 
