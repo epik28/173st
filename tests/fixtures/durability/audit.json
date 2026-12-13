@@ -1,0 +1,60 @@
+{
+  "audit_sha256": [
+    "7fdb56fe14d2f91763713d625a2445856312440ca8fab99e36fdaa88e287abf0",
+    "7fdb56fe14d2f91763713d625a2445856312440ca8fab99e36fdaa88e287abf0"
+  ],
+  "bootstrap": {
+    "base64": "MTYgYWNoaWV2ZW1lbnRzCjE1MSByZWNpcGVzCg==",
+    "bytes": 28,
+    "sha": "0b280c253ec80f2690447bfc42cadac3ed78f1d388bdbe2d10b340c76daacc4e"
+  },
+  "capture_sha256": [
+    "e4cd8492b467b757ff7b4e5217532f4f0fbf26415e9e44e93a756c26fd0f78cc",
+    "e4cd8492b467b757ff7b4e5217532f4f0fbf26415e9e44e93a756c26fd0f78cc"
+  ],
+  "case_count": 288,
+  "class_sha256": {
+    "gm": "f9d971a83efa0c6399f1fc4bc0bc06c6a6249908afc6b46f5889a49365c190c7",
+    "gs": "52e2d97748d9a306703e018822fece7d0ef9ca8ddf3448a1d0e568f2fbe29202",
+    "iz": "3e8a07bf8c43729c8367bab454af876e698505620f230e012432c04e3828d6d6"
+  },
+  "input_sha256": "bd64fdc7a0587e6e68726bfff42d7f5132fdabdcecda9f633c64ab4072ce25df",
+  "invocation_counts": {
+    "damage_calls": 2591,
+    "holder_allocations": 1,
+    "matrix_rows": 288,
+    "repeat_steps": 2303,
+    "stat_calls": 68
+  },
+  "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+  "jar_size": 1465375,
+  "java_runtime": "17.0.21.1",
+  "java_vendor": "Arch Linux",
+  "jvm_runs": 2,
+  "max_damage": {
+    "256": 250,
+    "267": 250,
+    "276": 1561,
+    "359": 238
+  },
+  "method_descriptors": "iz.<init>(int,int,int):void;iz.a(int,sn):void;iz.h():int;iz.i():int;iz.j():int;iz.e():boolean;iz.g():boolean;iz.c():int;iz.b(int):void;gm.c:gm[];gm.f():int;gs.a(vr,int):void;jl.F:vr[]",
+  "native_audit": "DURABILITY_NATIVE_AUDIT\t1\tjar=af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c\tjar_size=1465375\tcode_source=<configured-original-jar>\tjava_runtime=17.0.21.1\tjava_vendor=Arch Linux\tplatform=Linux/amd64\tclasses=iz:3e8a07bf8c43729c8367bab454af876e698505620f230e012432c04e3828d6d6,gm:f9d971a83efa0c6399f1fc4bc0bc06c6a6249908afc6b46f5889a49365c190c7,gs:52e2d97748d9a306703e018822fece7d0ef9ca8ddf3448a1d0e568f2fbe29202,\tmethod_descriptors=iz.<init>(int,int,int):void;iz.a(int,sn):void;iz.h():int;iz.i():int;iz.j():int;iz.e():boolean;iz.g():boolean;iz.c():int;iz.b(int):void;gm.c:gm[];gm.f():int;gs.a(vr,int):void;jl.F:vr[]\tholder_allocations=1\tnative_world_constructors=0\tsynthetic_gs_ctor_calls=0\tsave_access=false\tsave_api_calls=0\tdamage_calls=2591\tstat_calls=68\tmatrix_rows=288\trepeat_steps=2303\tbootstrap_bytes=28\tbootstrap_sha=0b280c253ec80f2690447bfc42cadac3ed78f1d388bdbe2d10b340c76daacc4e\tbootstrap_base64=MTYgYWNoaWV2ZW1lbnRzCjE1MSByZWNpcGVzCg==\toutput_sha256=e4cd8492b467b757ff7b4e5217532f4f0fbf26415e9e44e93a756c26fd0f78cc",
+  "native_tsv_sha256": "e4cd8492b467b757ff7b4e5217532f4f0fbf26415e9e44e93a756c26fd0f78cc",
+  "native_world_constructors": 0,
+  "oracle_source_sha256": "e89234967256a3f5c50c5a04dff7ce7d1ba77daeb162c4117992be58662ea032",
+  "outputs_identical": true,
+  "platform": "Linux/amd64",
+  "repeat_rows": 2303,
+  "row_count": 2591,
+  "save_access": false,
+  "schema_version": 1,
+  "suite": "durability",
+  "tsv_schema": {
+    "event": "native iz.g() after the call (0/1)",
+    "line_ending": "LF",
+    "native_header": "case\tid\tevent\tcount_before\tdamage_before\tcount_after\tdamage_after\tmax_damage\tdamageable\tstat_event",
+    "order": "ids x counts x damages x amounts x holders, then repeat_until_break per id",
+    "separator": "tab",
+    "stat_event": "- or item ID when a player holder received a break stat"
+  }
+}

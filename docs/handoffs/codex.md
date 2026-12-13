@@ -197,6 +197,118 @@
   `crates/beta-view/examples/mob_model_probe.rs` по замороженному
   `native.tsv`; затем C02 выполнит `python3 tools/parity/run.py entities-render --strict`,
   `verify_report.py --protocol` и общую приёмку.
+## SURVIVAL-001-C01 — нативные oracle furnace/durability, корпуса и parity-группы (эта сессия)
+
+- Задача: `SURVIVAL-001-C01`; ветка `agents/survival-c01`, worktree
+  `/home/andrew/173st/survival-c01`. Модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Родительская ревизия
+  `27187b0b1fa90ef56cd0a37291b5277ec4f04ef5`. SHA коммита с этой карточкой
+  выводится Git и сообщён координатору в итоговом отчёте (в файл не вписывается
+  во избежание самоссылки).
+- Прочитаны полностью `docs/tasks/SURVIVAL-001.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/parity-testing.md`, `docs/handoffs/codex.md`;
+  сигнатуры и bytecode сверены `javap -p -c` по классам `sk, ow, ey, iz, gm, uu,
+  tc, fd, gs, sn, jl, vr, ln` из закреплённого JAR. Модель структуры взята из
+  `tools/oracle/src/WorldGenOracle.java` и `tools/oracle/worldgen_corpus.py`.
+- Файлы: `tools/oracle/src/FurnaceOracle.java`,
+  `tools/oracle/src/DurabilityOracle.java`, `tools/oracle/furnace_corpus.py`,
+  `tools/oracle/durability_corpus.py`,
+  `tests/fixtures/furnace/{input.tsv,native.tsv,registry.tsv,audit.json,provenance.md}`,
+  `tests/fixtures/durability/{input.tsv,native.tsv,audit.json,provenance.md}`,
+  `tests/python/test_furnace_corpus.py`, `tests/python/test_durability_corpus.py`,
+  `tools/parity/furnace_run.py`, `tools/parity/furnace_review.py`,
+  `tools/parity/durability_run.py`, `tools/parity/durability_review.py`,
+  аддитивные группы `furnace`/`durability` в `tools/parity/run.py`, этот handoff.
+  `crates/*`, чужие fixture/oracle/status-файлы и другие worktree/refs не трогались.
+- JAR: SHA-256 `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`,
+  size 1465375. Class SHA (full в audit.json):
+  furnace `sk=c445dab1…ab61d, ow=b3d2c691…89cf, ey=e9d28081…591b,
+  iz=3e8a07bf…d6d6, gm=f9d971a8…90c7, uu=caeaf354…0845, tc=95d1a432…1b277,
+  fd=b91d4726…4100`; durability `iz, gm, gs=52e2d977…9202`. CodeSource каждого
+  класса проверен через `getProtectionDomain().getCodeSource()`.
+- Реализация furnace: настоящий `sk` (`new sk()`), синтетический
+  `TrackedWorld extends fd` через `Unsafe.allocateInstance` (конструктор `fd`
+  никогда не исполняется), поля `d,e,f,g`, `a,b,c` и слоты через нативный
+  `sk.a(int, iz)`. `TrackedWorld` переопределяет только `e(III)I` (metadata=2),
+  `b(III)Low`, `f(IIII)Z`, `d(IIII)V`, `a(IIILow)V`, `b(IIILow)V` и пишет
+  упорядоченные события `set_block/set_meta/set_te/mark_dirty`; `ow.y_()`
+  даёт `mark_dirty`. Каждый тик вызывает настоящий `sk.n_()`; `canSmelt` —
+  приватный нативный `sk.l()` до и после. `k_calls` считает реальный подкласс
+  `sk`, чей `k()` вызывает `super.k()`. Registry — настоящие `ey.a().b()`,
+  `ey.a(int)` и `sk.a(iz)` (private reflection) по всем 202 существующим item ID.
+- Реализация durability: настоящий `iz` (`new iz(id,count,damage)`) на матрице
+  `ids × counts × damages × amounts × holders` (288 строк) и
+  `repeat_until_break` (по одной строке на шаг до `count==0`, bound
+  `count*(max+2)`), нативный `iz.a(int,sn)`. Holder player —
+  `HolderPlayer extends gs` через Unsafe; его `a(vr,int)` только записывает
+  нативное stat-событие и проверяет, что индекс в `jl.F` равен item ID стека.
+  Non-player holder — `null`. `event` — нативный `iz.g()` после вызова.
+- Количества: furnace **17 cases / 3938 tick rows** + **10 recipe / 19 fuel**
+  (202 fuel probes, `k_calls=9`, `n_calls=3938`, `l_direct_calls=7876`,
+  8×set_block/set_meta/set_te, 18×mark_dirty). Durability **288 matrix rows +
+  2303 repeat rows = 2591**, max damage `256:250, 267:250, 276:1561, 359:238`,
+  68 stat-событий. Два независимых JVM-запуска на каждый режим дали
+  byte-identical stdout и нормализованный audit.
+- SHA-256 фикстур: furnace `input.tsv`
+  `3f55cc589ffff2d96677f8e899a3970a50b2c983e2f21ee9a8ee04b8828960e6`
+  (совпадает с draft карточки), `native.tsv`
+  `a86487c461154a74d881b6741da50d386460072a9c3fcc99f94a7bbfa2818820`,
+  `registry.tsv` `31065cdd9c80757c1b5523510f387be2a1be595dfe016ac770ba5af76bb3a116`,
+  `audit.json` `c3c4f72e9a0fff619a35671a92cde16bcfe0c8f56578878b0af360056b3573b2`,
+  `provenance.md` `eae1040755c56b9c295314567670f65799c73f5000b9aeddc8963ea058518b32`;
+  durability `input.tsv`
+  `bd64fdc7a0587e6e68726bfff42d7f5132fdabdcecda9f633c64ab4072ce25df`
+  (совпадает с draft карточки), `native.tsv`
+  `e4cd8492b467b757ff7b4e5217532f4f0fbf26415e9e44e93a756c26fd0f78cc`,
+  `audit.json` `bdfbc3132e40b22bdebd8c8815978df19e3b4b3748e6edd8b344db4c1fc41447`,
+  `provenance.md` `06ecba9edfdf890c0748096b276a8165aea513ebab91828017927bd1e4fd0138`.
+  Источники: `FurnaceOracle.java`
+  `3b5cb01c001a1444a52a09e513b2f17964da9a59026c1fd878e78723979e667e`,
+  `DurabilityOracle.java`
+  `e89234967256a3f5c50c5a04dff7ce7d1ba77daeb162c4117992be58662ea032`,
+  `furnace_corpus.py`
+  `77accc98882ef4604198278e675d187e5890052ff6d1060c9b9be5e37a44bb38`,
+  `durability_corpus.py`
+  `a32e59f4d4acd9de616edd3a9440d2d10d7f2ad6a85c88f13d42a27a0354b539`.
+- Точные команды и результаты (все exit 0, кроме strict-групп):
+  - `python3 tools/oracle/furnace_corpus.py --write` → PASS (выполнено один раз,
+    после двух одинаковых JVM-захватов); повторный
+    `python3 tools/oracle/furnace_corpus.py` → PASS; `--live` → PASS;
+    `python3 tools/oracle/durability_corpus.py --write` → PASS; повторный
+    `python3 tools/oracle/durability_corpus.py` → PASS; `--live` → PASS;
+  - `python3 -m unittest tests.python.test_furnace_corpus -v` → **7 PASS**;
+    `python3 -m unittest tests.python.test_durability_corpus -v` → **7 PASS**
+    (пины, форма/порядок, malformed/лишние/переставленные/мутированные строки,
+    неверный JAR, изменённый class hash, live-мутации, mandatory
+    not_implemented);
+  - `python3 tools/parity/run.py furnace --strict` → `not_implemented`, exit 1,
+    нативный oracle выполнен дважды; отчёт
+    `artifacts/parity/furnace/run-phuhdz_h/report.json`;
+    `python3 tools/parity/furnace_review.py <report> --protocol` → PASS;
+  - `python3 tools/parity/run.py durability --strict` → `not_implemented`,
+    exit 1; отчёт `artifacts/parity/durability/run-7k_zl1ho/report.json`;
+    `python3 tools/parity/durability_review.py <report> --protocol` → PASS;
+  - `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS.
+    Полный `python3 tools/check.py` намеренно не запускался.
+- Что доказано: эталон — настоящий байткод закреплённого клиента, а не формула;
+  JAR и происхождение классов проверены до вызова; рецепты/топливо/тик и
+  damage/break/stat получены вызовами реальных методов на настоящих `sk`/`iz`;
+  воспроизводимость подтверждена двумя прогонами; любая мутация fixture или
+  пинов ломает проверку; отсутствие Rust-зонда никогда не даёт `pass`.
+- Ограничения: Rust A01/A02 не реализованы, поэтому strict-группы честно
+  `not_implemented` с ненулевым кодом. Приватные нативные `sk.l()`/`sk.a(iz)`,
+  вызываемые внутри `n_()`, нельзя перехватить без инструментации байткода;
+  audit считает только прямые вызовы (`l_direct_calls`, `fuel_ticks_calls`), а
+  `k_calls` перехвачен подклассом. Проверяется только синтетический мир и узкая
+  матрица; furnace GUI/container (`bm/ov`, `/gui/furnace.png`), NBT persistence,
+  интеграция в inventory и полный survival playthrough не покрыты. Локально
+  доступен JDK 17, компиляция с `--release 8` (не отдельный Java 8 runtime).
+  Серверный JAR отсутствует; multiplayer/server-side не заявляется.
+- Следующий шаг: координатору принять этот коммит и передать зафиксированный
+  контракт A01 (`beta_core::furnace` + `furnace_probe.rs`) и A02
+  (`apply_damage` + `durability_probe.rs`); после их коммитов выполнить
+  `python3 tools/parity/run.py furnace --strict` и
+  `python3 tools/parity/run.py durability --strict`.
 
 ## ENTITIES-001-C01 — нативный oracle мобов/сущностей и строгий corpus (эта сессия)
 

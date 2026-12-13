@@ -918,7 +918,7 @@ def run_region(root=ROOT, timeout=60):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("group", choices=("list", "rng", "rng-extended", "chunk", "nbt", "region", "world", "view", "math", "java", "geometry", "movement", "color", "light", "fluid", "block", "items", "worldgen", "entities", "entities-render", "water-tick", "water-schedule", "fluids-tick", "crafting", "populate"))
+    parser.add_argument("group", choices=("list", "rng", "rng-extended", "chunk", "nbt", "region", "world", "view", "math", "java", "geometry", "movement", "color", "light", "fluid", "block", "items", "worldgen", "entities", "entities-render", "water-tick", "water-schedule", "fluids-tick", "crafting", "populate", "furnace", "durability"))
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--timeout", type=float, default=60, help="per-process timeout in seconds")
     args = parser.parse_args(argv)
@@ -949,6 +949,8 @@ def main(argv=None):
         print("fluids-tick: FLUIDS-001 bounded original water/lava block ticks, queues and boundaries; requires fluids_tick_probe")
         print("crafting: CRAFTS-001 all 151 native Beta 1.7.3 recipe rows; requires the reflective Java registry oracle and crafting_registry_probe")
         print("populate: POPULATE-001 native chunk population on a pre-generated base chunk with loaded neighbors; requires configured client JAR and populate_probe; not_implemented without it")
+        print("furnace: SURVIVAL-001 native furnace recipes/fuel/tick on a synthetic world; requires furnace_probe")
+        print("durability: SURVIVAL-001 native iz.a(int,sn) damage/break and player stat; requires durability_probe")
         return 0
     try:
         if args.group == "region":
@@ -1010,6 +1012,12 @@ def main(argv=None):
         elif args.group == "populate":
             from populate_run import run_populate_suite
             report, path = run_populate_suite(timeout=args.timeout)
+        elif args.group == "furnace":
+            from furnace_run import run_furnace
+            report, path = run_furnace(timeout=args.timeout)
+        elif args.group == "durability":
+            from durability_run import run_durability
+            report, path = run_durability(timeout=args.timeout)
         else:
             report, path = run_rng(timeout=args.timeout, suite=args.group)
     except (OSError, ValueError) as error:
