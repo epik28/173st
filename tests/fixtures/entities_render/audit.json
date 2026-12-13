@@ -1,0 +1,133 @@
+{
+  "capture_audit_sha256": "acbae420ee50c2070a85aa190343a24d3dab2497d0355e8c6c3196df09bb81f6",
+  "capture_output_sha256": [
+    "2aa5bfc45b52c1cd0ceb3931499fa526df107afef385558ca202215437ae8c9e",
+    "2aa5bfc45b52c1cd0ceb3931499fa526df107afef385558ca202215437ae8c9e"
+  ],
+  "case_count": 4,
+  "class_sha256": {
+    "bt": "32018dcec6f1af1efa93baac09178456d9d2537367721875dae6547588a308f8",
+    "eh": "4434e73057dc49f10219b77662e970ed1350650802f8ea8fbdc10ef6cfebe9bf",
+    "ej": "d3883f66eaae1409b5f5c4240ea52258b6c4e47de2b18e4db0ad9c820b46a5cd",
+    "fh": "ea1aa5fcf53badf72b80701138bd9541759569ba44ac1ce58a8d82f73aa6d1a1",
+    "ge": "4c302c844a8fae626f6ab56de47dc5b1032131e176e1fac7754869c472b57722",
+    "ib": "c8c4c3bcaf82d9a0e85015df1abeef6d4ce88da9891e8259f2b31e2ff4426db2",
+    "il": "69fdf86e81ad3d8022d67bcab3b5d93fdc6779f599b6fe7d9ee4005c6c79de96",
+    "in": "8693f3179fb0ff1df382e1d3388d23ab688ad3e26415454655da88f10b054f63",
+    "ko": "8720a56ef568d66ba1d92da066d82a4ac3a715032b1d26dd1bafbcd728d7dcba",
+    "mw": "57bc569a99029a450f2d6130679c1772e26411771e18922549f917e74e1a3d83",
+    "nn": "a882688b08321062e91682259b0e6dd1d2b7668e01b34fc2a0472e0318cc0f81",
+    "nw": "2facc45feb91d0fea0c5888ac6793a87ffa6e4cdf5b0cc4e418c6c162ca8bf33",
+    "ps": "1eae70271f16e3f3a865263d6fe1c216ea18a4f8ec33449e770f5a6f30444397",
+    "tz": "001cabb527aff70f938083fd2ef0da730557151e64b657df5533ec68b85d2a0b"
+  },
+  "class_source": {
+    "bt": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "eh": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "ej": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "fh": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "ge": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "ib": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "il": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "in": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "ko": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "mw": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "nn": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "nw": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "ps": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar",
+    "tz": "/home/andrew/173st/.local/minecraft/client-b1.7.3.jar"
+  },
+  "gl_stub_sha256": "4da5b0b1bafe4b46dd448ceaa3c1f4017ce211af36e430f97f6df7c0cbdbff56",
+  "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+  "method_signatures": [
+    "ko.a(FFFFFF)V",
+    "ko.b(FFFFFF)V",
+    "ps.a(F)V",
+    "ps.a(FFF)V",
+    "ps.a(FFFIIIF)V",
+    "tz.a(Lnw;F)V",
+    "tz.<init>([Lib;IIII)V",
+    "ib.<init>(FFFFF)V",
+    "nw.a()V",
+    "nw.b()V",
+    "nw.b(FFF)V",
+    "nw.a(DDDDD)V",
+    "ge.a(I)I",
+    "in.a(F)F",
+    "in.b(F)F",
+    "il.<init>()V",
+    "eh.<init>()V",
+    "mw.<init>()V",
+    "ej.<init>()V"
+  ],
+  "native_calls": "ko.a(FFFFFF);ko.b(FFFFFF);ps.a(F);tz.a(nw,F);nw.b();nw.b(FFF);nw.a(DDDDD);nw.a();ge.a(I);GL11.glDrawArrays",
+  "output_sha256": "2aa5bfc45b52c1cd0ceb3931499fa526df107afef385558ca202215437ae8c9e",
+  "part_count": 28,
+  "part_counts": {
+    "Creeper": 7,
+    "Pig": 6,
+    "Sheep": 6,
+    "Zombie": 9
+  },
+  "pose_bits": [
+    "00000000",
+    "00000000",
+    "00000000",
+    "00000000",
+    "00000000",
+    "3d800000"
+  ],
+  "provenance_sha256": "fe9c758aabf1f45c41d93b095accf6fed4d7158f52dcec347e9afb389141806e",
+  "rendered_counts": {
+    "Creeper": 6,
+    "Pig": 6,
+    "Sheep": 6,
+    "Zombie": 7
+  },
+  "row_count": 704,
+  "schema_version": 1,
+  "source_sha256": {
+    "EntityRenderOracle.java": "7255c074510018bf9bffba9d30a2921fbad4ef5487437a2700cee4e1826c74e8",
+    "GL11.java": "4da5b0b1bafe4b46dd448ceaa3c1f4017ce211af36e430f97f6df7c0cbdbff56"
+  },
+  "tsv_schema": {
+    "case_order": [
+      "Creeper",
+      "Pig",
+      "Sheep",
+      "Zombie"
+    ],
+    "corner_order": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "float_encoding": "Float.floatToRawIntBits as 8 lowercase hex",
+    "header": "#ENTITIES_RENDER_NATIVE 1 af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+    "line_ending": "LF",
+    "model_order": [
+      "il",
+      "eh",
+      "mw",
+      "ej"
+    ],
+    "part_index": "global 0-based over all 28 parts",
+    "part_order": "lexicographic <declaring_class>.<field>",
+    "quad_order": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "row_headers": [
+      "#row case mob model pose_limb_swing pose_limb_yaw pose_age pose_head_yaw pose_head_pitch pose_scale part_count vertex_count",
+      "#row part mob model part_index field_name rotation_x rotation_y rotation_z angle_x angle_y angle_z mirror show hidden rendered",
+      "#row vertex mob model part_index quad_index corner x y z u v"
+    ],
+    "separator": "tab"
+  },
+  "vertex_count": 672
+}
