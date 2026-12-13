@@ -1,5 +1,128 @@
 # Отчёт Gemini / agy
 
+## MENU-PARITY-001-A01 (R1–R9) — native-паритет меню и списка миров (эта сессия)
+
+- Задача: `MENU-PARITY-001-A01` follow-up, пункты R1–R9 из
+  `docs/tasks/MENU-PARITY-001-CLOSE.md` §2.2; ветка `agents/menu-parity-rust`,
+  worktree `/home/andrew/173st/menu-parity-rust`; модель SubQ Savant 1.4 Free
+  (opencode), без делегирования. Предпосылка `MENU-PARITY-001-C01` (M1–M5)
+  принята. `tools/oracle` и `tests/fixtures` не изменялись; чужие worktree,
+  refs и status-JSON не трогались.
+- **SHA коммита с кодом и тестами: `5fc535abb066b447169e205415e7ece3e5c5074b`**
+  (`MENU-PARITY-001-A01: native menu/list parity R1-R9`). Этот handoff
+  зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью `docs/tasks/MENU-PARITY-001.md`,
+  `docs/tasks/MENU-PARITY-001-CLOSE.md` (§2.2 R1–R9 и §3 pixel policy),
+  `AGENTS.md`, `docs/workflow.md`, `docs/handoffs/codex.md`; байткод
+  `Minecraft, fu, rq, mg, lg, ke, hi, tq, qq, vb, nw, ub, sj` перепроверен
+  `javap -p -c` по закреплённому JAR
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`.
+  Формат даты и `Float.toString` проверены запуском закреплённой Java 8
+  (`PrismLauncher/java/jre-legacy`, только чтение) с `en_US`/`TZ=UTC`.
+- Файлы: `crates/beta-viewer/src/menu.rs`, `main.rs`, `world_select.rs` и их
+  unit-тесты; `tools/viewer_smoke.py`; этот handoff. Cargo/lockfile, fixtures,
+  oracle, loader и чужие файлы не менялись.
+- **R1 done.** Все экранные координаты считаются от Java int-полей:
+  `center = width/2 as f32`, `height/4`, логотип `width/2-137`, splash-anchor
+  `width/2+90`, кнопки `width/2±…`, заголовок списка `width/2`, строки,
+  outline и футер. `Layout::point` теперь воспроизводит `da.f` целочисленно:
+  `x = mouseX*width/displayWidth`, `y = height - (displayHeight-mouseY-1)*height/displayHeight - 1`,
+  а не `physical/scale`. Дополнительно `with_gui_scale` повторяет `qq`:
+  настройка — верхняя граница (auto=1000), scale растёт только пока следующий
+  логический размер ≥ 320×240, поэтому 854×480/Large даёт 2, как в
+  закреплённом `native.tsv`.
+- **R2 done.** Overlay списка рисуется до строк: quad `x=0..width`,
+  `y=32..height-64`, tint `0x202020`, UV `x/32,(y+(int)scroll)/32` с эмуляцией
+  GL_REPEAT: атлас хранит одну 16×16 dirt-плитку, поэтому 32-px плитки
+  разбиваются на границе wrap. Проверено пиксельно на живом кадре: область
+  списка темнее фона (15,11,7 против 30,21,15 при GUI 1).
+- **R3 done.** `max_scroll = content-(viewport-4)`; отрицательный максимум
+  делится на 2 с Java-усечением; clamp сначала `>=0`, затем `<=max` (итог
+  может быть отрицательным). Scroll хранится как `f32` в `Chooser` и
+  используется и для рисования, и для hit-test: `row_top = 32+4-(int)scroll`,
+  hitbox `x∈[width/2-110, width/2+110]` включительно,
+  `y5 = mouse_y-32+(int)scroll-4`, `row = y5/36` при `y5>=0 && row<count`.
+  Для 3 строк pinned значения совпадают с handoff C01: row_top 172 (854×480)
+  и 52 (427×240).
+- **R4 done.** Текст строки слева `width/2-106`: имя белое `y+1` (fallback
+  `World N`), summary серым `y+12` = `folder (date, X MB)`, conversion-строка
+  серым `y+22` = `Must be converted! ` при `version != 19132`. В `WorldEntry`
+  и `discover` добавлены `size_on_disk` и `version`; MB считается Java-формулой
+  `(size/1024*100/1024)/100.0f` с Java-подобным `Float.toString`, дата —
+  en_US-формат закреплённой Java 8 в UTC. Пустой `LevelName` заменяется именем
+  папки, как в `hi.b`.
+- **R4b done.** `discover` читает `level.dat`, при ошибке (missing,
+  unreadable, changed, malformed) читает `level.dat_old` и пинит именно
+  использованный файл (`level.dat_old`); `snapshot` принимает такой pin.
+  Такой мир остаётся видимым с native-текстом, но получает launch reason:
+  preview loader требует `level.dat`, и запуск без него не поддерживается.
+- **R5 done.** Create всегда enabled; Rename/Delete enabled при валидном выборе;
+  их действия не изображаются (WORLD-ACTIONS-001). Play остаётся с Rust
+  safety-проверкой launchable.
+- **R6 done (native-строго).** Main menu: только мышь; `fu.a(char,int)`
+  переопределён как no-op, поэтому Enter/стрелки/Escape ничего не делают.
+  World list: Escape возвращает в main (как `da` → `Minecraft.a(null)`),
+  Enter/стрелки ничего не делают, выбор и double-click только мышью.
+  `tools/viewer_smoke.py` переписан на XTest-мышь; клавиши больше не
+  используются.
+- **R7 done.** Заголовок окна статичен `Minecraft Minecraft Beta 1.7.3`
+  (`Display.setTitle` в `Minecraft`); смена заголовков страниц удалена.
+  Readiness в smoke теперь по изменившемуся кадру (32×32 grayscale-подпись),
+  а не по title.
+- **R8 done, кроме drag.** Track (`0x000000`), thumb (`0x808080`) с highlight
+  (`0xC0C0C0`), верхний/нижний 4-px чёрные alpha-градиенты и wheel-scroll,
+  общий с native scroll-state. Перетаскивание thumb (`lg.r`) не реализовано.
+  Wheel — документированное отклонение: native `rq` не обрабатывает колесо
+  (Minecraft маршрутизирует его только в hotbar).
+- **R9 done.** Splash выбирается `java.util.Random`-совместимым 48-bit LCG
+  (`nextInt` с power-of-two и rejection ветками) от time-based seed, а не
+  `epoch_millis % len`; последовательности `nextInt` совпадают с Java 8.
+- Точные команды и результаты (все exit 0):
+  - `cargo test --locked --offline -p beta-viewer --all-targets` → **PASS**:
+    117 library + 228 binary (3 ignored) + все integration/example targets;
+    28 focused `menu::tests`, 16 `world_select::tests`.
+  - `cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings`
+    → PASS; `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS.
+  - `python3 -m unittest tests.python.test_viewer_smoke -v` → 2 PASS.
+  - `MENU_PARITY_SAVES=artifacts/menu-parity-rust-check/runtime/home/.minecraft/saves
+    cargo test --locked --offline -p beta-viewer --test menu_parity_saves`
+    → **2 PASS** на реальных parity-сохранениях (level.dat_old fallback,
+    порядок каталогов, region-пины); runtime подготовлен только чтением
+    `native_menu_capture.py --prepare-only`.
+  - `python3 tools/oracle/menu_parity_audit.py` → PASS; `python3
+    tools/oracle/menu_save_list_audit.py --save-set parity` → PASS (oracle
+    только запускался, не изменялся).
+  - Xvfb smoke на одноразовом конфиге `/tmp/opencode/menu-parity-smoke`
+    (client JAR только читается, пустой или синтетический saves, без запуска мира):
+    `env -u WAYLAND_DISPLAY BETA_MENU_WINDOW_SIZE=854x480 BETA_MENU_GUI_SCALE=1
+    xvfb-run -a -s '-screen 0 1400x900x24' python3 tools/viewer_smoke.py
+    --binary target/debug/beta-viewer --output <out>` → **PASS**
+    (main menu → list → cancel → quit, main-menu readiness 3 capture);
+    тот же прогон для `1280x720`/GUI 3 → **PASS** (clicks
+    641,355 / 878,667 / 794,607; main-menu readiness 2);
+    профиль с 13 мирами → scrollbar виден: track (0,0,0), thumb (128,128,128)
+    с highlight (192,192,192), fade темнее фона.
+  - `python3 tools/check.py` **не запускался** (запрещён задачей; его выполняет
+    координатор при приёмке).
+- Ограничения: paired native/Rust pixel-сравнение не выполнялось; pixel
+  parity требует C02 pixel policy и native-кадров. Splash остаётся случайным и
+  анимированным (маскируется политикой). Дата форматируется в UTC, как
+  закреплённый capture; на хосте с другим TZ native показал бы локальное время.
+  Задача R4 говорит «MEDIUM date», но закреплённый байткод использует
+  `new SimpleDateFormat()`, что на Java 8/en_US даёт SHORT
+  `M/d/yy h:mm a` — реализовано фактическое поведение. Заголовок окна по
+  байткоду `Minecraft Minecraft Beta 1.7.3`, хотя в тексте задачи сокращён до
+  `Minecraft Beta 1.7.3`. В замороженном `audit.json` inner outline указан
+  белым (`16777215`), но `lg` после серого `0x808080` вызывает `nw.b(0)`,
+  т.е. рисует чёрный внутренний контур — реализовано по байткоду; fixture не
+  менялся. Wheel-scroll и отсутствие scrollbar-drag перечислены выше.
+  Rename/Delete/Create и Options/Multiplayer/Mods остаются presentation-only
+  до WORLD-ACTIONS-001/MENU-ACTIONS-001. Недоступные сохранения сохраняют
+  Rust safety-текст причины вместо native summary (M5).
+- Следующий шаг: координатору принять `5fc535a…`; C02 (M6–M8) выполняет
+  pixel-policy, paired native/Rust отчёт и закрывает расхождения по
+  зафиксированным кадрам.
+
 ## ENTITIES-002-A02 — viewer mob runtime и текстурированный рендер (эта сессия)
 
 - Задача: `ENTITIES-002-A02`; ветка `agents/entities-render-a02`, worktree
