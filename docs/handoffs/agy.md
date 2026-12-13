@@ -1,5 +1,110 @@
 # Отчёт Gemini / agy
 
+## ENTITIES-002-A02 — viewer mob runtime и текстурированный рендер (эта сессия)
+
+- Задача: `ENTITIES-002-A02`; ветка `agents/entities-render-a02`, worktree
+  `/home/andrew/173st/entities-render-a02`; модель SubQ Savant 1.4 Free (opencode),
+  без делегирования; чужие worktree, refs, fixtures и статусы не трогались.
+  Родительская ревизия `20dbdc5` (handoff ENTITIES-002-A01).
+- **SHA коммита с кодом: `9bec02868eb8a588568538167c7814e31b0074e9`**
+  (`ENTITIES-002-A02: viewer mob runtime and textured opaque rendering`).
+  Этот handoff зафиксирован следующим коммитом; его точный SHA выводится Git.
+- Прочитаны полностью `docs/tasks/ENTITIES-002.md` (раздел A02 и границы),
+  `AGENTS.md`, `docs/workflow.md`, `docs/handoffs/agy.md` (A01 и ENTITIES-001-A01),
+  `docs/handoffs/codex.md` (C01), `crates/beta-core/src/entities.rs`,
+  `crates/beta-view/src/mob.rs`, `crates/beta-viewer/src/main.rs`, `hud.rs` и
+  существующие runtime-модули viewer.
+- Файлы: новые `crates/beta-viewer/src/mob_runtime.rs` (trait/world/runtime,
+  9 тестов) и `crates/beta-viewer/src/mob_render.rs` (vertices, 3 теста);
+  `crates/beta-viewer/src/hud.rs` (константы и `load_mob_textures` + тест);
+  `crates/beta-viewer/src/main.rs` (`mod`, поля `App`/`Gpu`, spawn, tick,
+  `mob_vertices`, bind groups, buffer, draw); этот handoff. Cargo/lockfile,
+  ENTITIES-001 контракты, fixtures, JAR, сохранение и чужие статусы не менялись.
+- Что сделано:
+  - `MobWorld` trait: `colliders(Aabb) -> Option<Vec<Aabb>>`,
+    `block(x,y,z) -> Option<BlockData>` (`None` = незагруженный чанк или высота
+    вне мира, никогда не air), `in_bounds(x,z)`. `ViewerWorld<'_> { scene:
+    &Scene, blocks: &BlockScene }` реализует его в viewer; bounds берутся из
+    `BlockScene::bounds()`.
+  - `MobState`: `kind`, `motion: MotionState`, `health`, `hurt_cooldown`,
+    `attack_cooldown`, `ai_timer`, `yaw`, `age` и `target`. Размеры из native
+    конструкторов: Creeper/Zombie 0.6×1.8, Pig 0.9×0.9, Sheep 0.9×1.3; bbox
+    строится из них. `health` в этом bounded runtime не уменьшается.
+  - Спавн: ровно один моб каждого типа, детерминированные offset-ы
+    `(+2,0), (-2,0), (0,+2), (0,-2)` в порядке `MobKind::ALL`; якорь
+    `start_position`, при неудаче `safe_spawn`; поиск пола от `anchor.y+3` вниз
+    через `BlockScene` (твёрдый блок под, воздух на `ceil(height)` клеток,
+    только загруженные чанки). Вне scene bounds не спавнит; при неудаче моб
+    пропускается, без panic.
+  - Тик 20 Гц в существующем `while self.controller.ticks_due() > 0`:
+    гравитация `-0.08`, `motion::move_entity` по colliders из
+    `scene.colliders_in`, обнуление вертикальной скорости на земле, drag
+    `0.98`. Горизонтальное движение ограничено `0.02` блока/тик в направлении
+    цели (не native-паритет скорости).
+  - AI только через принятые решения ENTITIES-001: passive раз в 40 тиков
+    `mob::wander(kind, seed, x, y, z)` (seed = мировой seed + age + ordinal
+    вида), поворот на цель; monster - `mob::target` вызывается только после
+    runtime-гейта расстояния `<= 16` (native radius; сам `target` его не
+    проверяет), поворот на игрока; при `< 2.0` и `attack_cooldown == 0` -
+    `mob::ai_tick(...)`, счётчик событий, cooldown 20 (единое bounded-правило,
+    включая крипера). Урон игроку не применяется (в `ai_tick` передаётся 0,
+    результат `player_health` игнорируется), смерть моба и дропы не вызываются.
+    События только считаются (`MobEntities::event_count`, `last_events`) и
+    логируются через `log_debug!`.
+  - Удаление моба, если `floor(position)` вне bounds или `block()` вернул
+    `None` (незагруженный чанк / вне высоты).
+  - Рендер: `mob_render::vertices(kind, position, yaw, brightness) ->
+    Vec<[f32;8]>` поверх A01 `append_posed_vertices` (только rendered-части,
+    лимит 600); каждый native квад раскрывается в два треугольника
+    `[0,1,2] + [0,2,3]` (viewer рисует triangle list без индексов), цвет =
+    brightness во всех трёх каналах. Итог: 216/216/216/252 = 900 вершин.
+    В main один vertex buffer на 900 вершин и четыре bind group из
+    `/mob/{creeper,pig,sheep,zombie}.png` (64×32, SHA-256 проверяется в
+    `load_mob_textures`, nearest/clamp через существующий sampler).
+    Рисуется существующим opaque pipeline (`fs_main` с alpha discard, blend
+    `REPLACE`) после terrain и до dropped items; UV не переворачиваются.
+- Точные команды и результаты в этой worktree на `9bec028`:
+  - `cargo test --locked --offline -p beta-viewer mob` → **PASS: 13 тестов**
+    (9 `mob_runtime`, 3 `mob_render`, 1 `hud::resource_tests`), 0 failed.
+  - `cargo check --locked --offline -p beta-viewer` → **PASS**.
+  - `cargo test --locked --offline -p beta-viewer --all-targets` → **PASS**:
+    113 lib-тестов, 216 viewer binary (3 ignored), все example/integration
+    targets, 0 failed.
+  - `cargo test --locked --offline -p beta-view` → **PASS**: 70 lib-тестов,
+    0 failed.
+  - `cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings`
+    → **PASS**; `cargo fmt --all -- --check` → **PASS**;
+    `git diff --check` → **PASS**.
+  - SHA-256 закреплённого JAR до и после: `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`
+    (не изменён).
+  - Xvfb smoke `tools/viewer_smoke.py --enter-world` не запускался: он
+    опционален и не является pixel-parity доказательством.
+- Покрытие тестами: падение/приземление/стабилизация на полу; 4 моба на
+  детерминированных offset-ах; skip без пола; bounds-инвариант и удаление;
+  100 тиков детерминированы (полное состояние); passive retarget ровно раз в
+  40 тиков; monster-гейт ровно 16 блоков; cooldown 20 после атаки; события
+  считаются; счётчики вершин 216/216/216/252 (900), UV ∈ [0,1], конечность,
+  brightness в color; загрузчик текстур проверяет SHA и 64×32 на закреплённом
+  JAR (skip без локального JAR) и отвергает неверный размер и испорченные байты.
+- Что доказано: компоненты runtime и рендера проходят unit-тесты, а mob-текстуры
+  действительно читаются из закреплённого JAR с проверкой SHA и размеров.
+  Юнит-тест компонента не доказывает игровую интеграцию или визуальный паритет.
+- Ограничения: нет pixel parity и native frame capture мобов; нет боя, смерти,
+  дропов, звука, частиц и анимации конечностей; урон игроку не применяется;
+  нет природного спавна и path following (моб идёт напрямую к цели и может
+  застрять у стены); скорость 0.02 не native; yaw — конвенция viewer (радианы,
+  0 = +Z), а не native render yaw; `health`/`hurt_cooldown` переносятся, но
+  боевыми моделями не используются. В `docs/tasks/status/agy.json` записи
+  `ENTITIES-002` нет (и в `queue.json` этого worktree её нет), поэтому она не
+  выдумывалась. Отметка `agent_session.py start agy` не ставилась: ветка
+  `agents/entities-render-a02` не совпадает с ожидаемой `agy/development`.
+- Следующий шаг: координатору принять `9bec02868eb8a588568538167c7814e31b0074e9`
+  и выполнить C02: `cargo test -p beta-viewer mob`, общий набор карточки
+  (`cargo test --locked --offline -p beta-view` для A01 уже зелёный),
+  `python3 tools/check.py` и
+  `cargo build --workspace --all-targets --locked --offline`, затем сверить
+  SHA/diff/чистоту worktree и неизменность JAR.
+
 ## ENTITIES-002-A01 — Rust-геометрия моделей мобов и strict probe (эта сессия)
 
 - Задача: `ENTITIES-002-A01`; ветка `agents/entities-render-a01`, worktree
