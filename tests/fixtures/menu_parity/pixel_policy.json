@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "scope": "menu/world-list client area only",
+  "capture_constraints": {
+    "locale": "en_US",
+    "timezone": "UTC",
+    "pointer": [0, 0],
+    "same_pinned_jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+    "profiles": [[854, 480, 1], [1280, 720, 3], [1024, 768, 2]]
+  },
+  "masks": {
+    "splash": {
+      "detect_rgb": {"r_min": 180, "g_min": 180, "b_max": 80},
+      "rule": "union of per-frame yellow-text bboxes, expanded 6 px; bbox recorded"
+    },
+    "hover": "only explicitly named hover cases; exact button rect"
+  },
+  "structural": {
+    "logical_rects": "must equal native fixture exactly (0 px)",
+    "text_baselines": "exact",
+    "source": "Rust vertex dump + menu_parity_audit fixture, not pixels"
+  },
+  "global": {
+    "dimensions": "exact",
+    "exact_fraction_min": 0.999,
+    "mean_absolute_error_max": 0.05,
+    "p99_channel_delta_max": 8,
+    "max_channel_delta": 64,
+    "pixels_over_delta_8_max": 8,
+    "component_over_delta_8_max_px": 2
+  },
+  "regions": {
+    "exact_fraction_min": 0.99,
+    "centroid_shift_px_max": 0.25,
+    "named": ["title", "logo", "footer", "button.menu.singleplayer",
+      "button.menu.multiplayer", "button.menu.mods", "button.menu.options",
+      "button.menu.quit", "button.list.select", "button.list.rename",
+      "button.list.delete", "button.list.create", "button.list.cancel",
+      "row.<index>"]
+  },
+  "report_required": ["policy_sha256", "jar_sha256", "frame_sha256",
+    "mask_bboxes", "global_metrics", "region_metrics", "residual_pixels",
+    "verdict"],
+  "immutability": "policy hash recorded before evaluation; change requires a new policy version and a fresh full run"
+}

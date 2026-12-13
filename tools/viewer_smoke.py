@@ -4,7 +4,9 @@
 Run under xvfb-run. The chooser mirrors native Beta 1.7.3 input: the main menu
 and the world list are mouse-driven (Enter and the arrow keys do nothing) and
 the window title never changes, so page transitions are detected from changed
-frames rather than titles. Default: main menu -> list -> cancel -> quit. With
+frames rather than titles. After a transition the frame must differ from the
+previous page and, for the non-animated world list, be stable across two
+identical consecutive captures. Default: main menu -> list -> cancel -> quit. With
 --enter-world: explicitly select a listed world, open its disposable snapshot
 and capture the game. This checks Rust UI integration, not native pixel parity.
 """
@@ -14,6 +16,7 @@ from __future__ import annotations
 import argparse
 import ctypes as c
 from ctypes.util import find_library
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -80,6 +83,12 @@ class Display:
             if key in ("Absolute upper-left X", "Absolute upper-left Y", "Width", "Height"):
                 fields[key] = int(value.strip())
         return fields
+
+    def move_pointer(self, x, y):
+        """Move the pointer to root coordinates (used to park it at (0, 0))."""
+        if not self.test.XTestFakeMotionEvent(self.display, -1, int(x), int(y), 0):
+            raise RuntimeError("XTestFakeMotionEvent failed")
+        self.x.XSync(self.display, 0)
 
     def click(self, window, x, y):
         geometry = self.geometry(window)
@@ -154,6 +163,54 @@ def signature_changed(previous, current, threshold=60):
     return sum(abs(a - b) > 16 for a, b in zip(previous, current)) >= threshold
 
 
+def wait_for_page_transition(capture, is_rendered, signature, pixel_hash,
+                             previous_signature, timeout=8.0, interval=0.1,
+                             require_stable=True, clock=time.monotonic,
+                             sleep=time.sleep):
+    """Retry captures until the frame differs from ``previous_signature``.
+
+    With ``require_stable`` (the non-animated world list), the differing
+    frame must also be stable: two consecutive captures with identical pixel
+    hashes. A single changed frame is not enough, because X11 can expose a
+    transitional or not-yet-presented buffer that merely differs from the
+    previous page (previously, a scale-3 "world-list" capture was in fact
+    still the main menu). Returns (attempts, signature, pixel_hash, stable).
+    """
+    deadline = clock() + timeout
+    attempts = 0
+    candidate_hash = None
+    while True:
+        attempts += 1
+        capture()
+        if is_rendered():
+            current = signature()
+            if signature_changed(previous_signature, current):
+                if not require_stable:
+                    return attempts, current, None, False
+                current_hash = pixel_hash()
+                if candidate_hash is not None and current_hash == candidate_hash:
+                    return attempts, current, current_hash, True
+                candidate_hash = current_hash
+            else:
+                candidate_hash = None
+        else:
+            candidate_hash = None
+        if clock() >= deadline:
+            detail = ("did not change and stabilize" if require_stable
+                      else "did not change")
+            raise TimeoutError(f"viewer page {detail} after mouse input")
+        sleep(interval)
+
+
+def frame_pixel_sha256(path):
+    """Hash of the full RGBA pixel data, used for stability detection."""
+    result = subprocess.run(
+        ["convert", str(path), "-depth", "8", "rgba:-"],
+        check=True, capture_output=True, timeout=8,
+    )
+    return hashlib.sha256(result.stdout).hexdigest()
+
+
 def rendered_frame(path):
     result = subprocess.run(
         ["identify", "-format", "%[fx:mean]", str(path)],
@@ -174,7 +231,12 @@ def main():
     gui_setting = int(os.environ.get("BETA_MENU_GUI_SCALE", "0"))
     display = Display()
     report = {"scope": "Rust UI flow only; no native pixel parity",
-              "captures": [], "actions": []}
+              "captures": [], "actions": [],
+              "gui_scale_setting": gui_setting,
+              "window_size_env": os.environ.get("BETA_MENU_WINDOW_SIZE"),
+              "environment": {"TZ": os.environ.get("TZ"),
+                              "LANG": os.environ.get("LANG"),
+                              "LC_ALL": os.environ.get("LC_ALL")}}
     process = None
     try:
         with (args.output / "viewer.log").open("w") as log:
@@ -213,24 +275,38 @@ def main():
                 report["actions"].append(
                     {"logical": list(point), "physical": list(physical)})
 
-            def wait_for_page(window, previous, name, timeout=8.0):
+            def wait_for_page(window, previous, name, timeout=8.0, require_stable=True):
                 path = args.output / f"{name}.png"
-                deadline = time.monotonic() + timeout
-                while time.monotonic() < deadline:
+
+                def capture_frame():
                     subprocess.run(["import", "-window", str(window), str(path)],
                                    check=True, timeout=8)
-                    if rendered_frame(path):
-                        current = frame_signature(path)
-                        if signature_changed(previous, current):
-                            report["captures"].append(str(path))
-                            return current
-                    time.sleep(0.1)
-                raise TimeoutError("viewer page did not change after mouse input")
+
+                attempts, current, pixel_hash, stable = wait_for_page_transition(
+                    capture_frame, lambda: rendered_frame(path),
+                    lambda: frame_signature(path),
+                    lambda: frame_pixel_sha256(path),
+                    previous, timeout=timeout, interval=0.1,
+                    require_stable=require_stable)
+                report["captures"].append(str(path))
+                report.setdefault("page_transitions", {})[name] = {
+                    "attempts": attempts, "stable": stable,
+                    "require_stable": require_stable,
+                    "pixel_sha256": pixel_hash,
+                    "differs_from_previous": True}
+                return current
 
             menu = wait_for_window(lambda title: title == "Minecraft Minecraft Beta 1.7.3")
-            main_signature = capture(menu, "main-menu")
             geometry = display.geometry(menu)
             logical = logical_size(geometry["Width"], geometry["Height"], gui_setting)
+            report["window_size"] = {"width": geometry["Width"], "height": geometry["Height"]}
+            report["logical_size"] = list(logical)
+            # Park the pointer at the root origin before the main frame so no
+            # button is hovered, matching the pinned native capture.
+            display.move_pointer(0, 0)
+            report["pointer_before_main"] = [0, 0]
+            time.sleep(0.2)
+            main_signature = capture(menu, "main-menu")
             # Native main menu: Singleplayer is at (width/2, height/4+48+10).
             click_logical(menu, (logical[0] / 2, logical[1] / 4 + 58))
             list_signature = wait_for_page(menu, main_signature, "world-list")
@@ -244,7 +320,9 @@ def main():
             else:
                 # Cancel is at (width/2+4+75, height-28+10).
                 click_logical(menu, (logical[0] / 2 + 79, logical[1] - 18))
-                wait_for_page(menu, list_signature, "cancel-to-menu")
+                # Back on the main menu the splash animates, so consecutive
+                # frames are never identical; require only a changed page.
+                wait_for_page(menu, list_signature, "cancel-to-menu", require_stable=False)
                 # Quit is at (width/2+2+49, height/4+132+10).
                 click_logical(menu, (logical[0] / 2 + 51, logical[1] / 4 + 142))
                 if process.wait(timeout=8) != 0:
