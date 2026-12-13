@@ -80,6 +80,105 @@
   `python3 tools/parity/run.py ticks-fire --strict`,
   `ticks-mushroom --strict`, регрессии `ticks-queue/ticks-random/water-tick/
   water-schedule/fluids-tick`, `python3 tools/check.py`.
+## REDSTONE-001-C01 — нативный redstone oracle (core+extended), закреплённые fixtures и guard-тесты (эта сессия)
+
+- Задача: `REDSTONE-001-C01`; ветка `agents/redstone-c01`, worktree
+  `/home/andrew/173st/redstone-c01`. Модель SubQ Savant 1.4 Free
+  (opencode), без делегирования; чужие worktree/refs/status не трогались.
+  **SHA коммита C01: `4b1c0b5a086fecd1e295dfa5300f72e915c0a228`**
+  (`REDSTONE-001-C01: native redstone oracle, pinned core+extended
+  fixtures and guard tests`); этот handoff — следующим коммитом.
+- Прочитаны полностью `docs/tasks/REDSTONE-001.md` (секция C01),
+  `AGENTS.md`, `docs/workflow.md`, `docs/parity-testing.md`,
+  `docs/handoffs/codex.md`; сигнатуры и bytecode сверены `javap -p -c`
+  по классам `fd, lm, uu, sm, db, wo, jq, xr, oi, bv, le, xq, az, uk,
+  ut, h, qy, ei, xa, gs, sn, cl, wj, vm, rw, ow, eq, iz, gm` из
+  закреплённого JAR. JAR SHA до/после:
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`.
+- Файлы: `tools/oracle/src/RedstoneOracle.java`,
+  `tools/oracle/redstone_corpus.py`,
+  `tests/fixtures/redstone/{input.tsv,native.tsv,audit.json,provenance.md}`,
+  `tests/fixtures/redstone_extended/{input.tsv,native.tsv,audit.json,provenance.md}`,
+  `tests/python/test_redstone_corpus.py`, этот handoff. Rust (A01/A02/A03),
+  строгий runner (C02) и `tools/parity/run.py` (C03) не создавались и не
+  изменялись.
+- Реализация: гибрид `LightUpdateOracle.W` (чанки `lm(fd,cx,cz)`,
+  `lm.c()` + drain `fd.j()`, `x,z=-1..1`) и `TicksQueueOracle`
+  (поля мира/очереди `E/F/P`, `Q=0`, `o=B=a=false`, `v`=stub `cl`,
+  `t=xa.a(0)`, `x=ei`, `r`=TrackedRandom, `g=0`, `qy.f=0` перед кейсом).
+  `TrackedWorld` переопределяет ровно методы карточки: schedule
+  `c(IIIII)`, setblock `f/b` только при реальном изменении, setmeta
+  `d(IIII)`, rawmeta `e(IIII)`, notify `i(IIII)`, blockevent
+  `d(IIIII)` (с `super`), playevent `a(gs,…)`, blockfx `e(…)`, sound,
+  fx, spawn-запись `b(sn)` без добавления в мир, tileset/removetile
+  `a(III,ow)/p(III)`, entityquery `b(sn,eq)/a(Class,eq)` со
+  скриптованным токеном (`none|mob|player|any`); `TrackedRandom`
+  пишет сырые `next(bits)`; активации — `Unsafe`-аллоцированный
+  `DummyPlayer extends gs`. `db.b` burnout-список и `sm.b` HashSet
+  провода (свежий на кейс: bucket-order JDK17 без истории) чистятся
+  reflection; `az.b` заменяется на tracked world Random. JAR SHA,
+  SHA каждого из 16 классов и CodeSource проверяются до вызовов.
+  Лимиты: 64 place, 40 шагов, 512 событий/шаг, очередь 1005
+  (проверяются и в Java, и в Python).
+- Корпус: **core 9 кейсов / 47 шагов / 653 события** (wire-line-lever,
+  wire-weak-through-stone, torch-inversion с задержкой ровно 2,
+  repeater-delay-2-4-8 с циклированием delay 2→4→6→8, button-pulse
+  20 тиков, plate-wood-player, plate-stone-mob,
+  plate-stone-player-rejected, lever-direct-power) и **extended
+  13 кейсов / 72 шага / 921 событие** (x-torch-burnout — 8-й
+  off-переход с fizz/smoke и лок на следующем turn-on; x-repeater-locked
+  — в Beta 1.7.3 лока нет; x-door-iron-power, x-door-wood-click,
+  x-piston-push, x-piston-sticky-pull, x-piston-limit13,
+  x-piston-obsidian, x-dispenser-empty, x-dispenser-arrow,
+  x-wire-slope, x-wire-support-lost, x-button-wall). Каждый кейс
+  показывает ненулевой эффект в `power/state` (проверяется чекером);
+  сцены с «отказом» (limit13/obsidian/player-rejected) сначала
+  выполняют успешную фазу. SHA-256: core `input.tsv`
+  `9f14213eb3f9bf277d5d212df4fbed7e3d6943255b8a8b2c6c25a791d03b4880`,
+  `native.tsv` `271ef0d2138161b928a19dfea4a7c24d4aa0d414e7f3beb0b7170802192faef7`;
+  extended `input.tsv`
+  `d6d29847acef1ef070094d364aef27fa68755fea558b892a93b4ec982813cab5`,
+  `native.tsv`
+  `a69a567c52c1aba06d46e65cbb39dd2b12c4b33e2404e993901ebe93e35a5e10`;
+  источник `RedstoneOracle.java`
+  `437042fcd57be973eb5becbb9b520bf54cd7785b8263dbd88da5ea959dcece34`.
+  Два независимых JVM-прогона (и два захвата внутри каждого) байтово
+  идентичны.
+- Точные команды и результаты:
+  - `python3 tools/oracle/redstone_corpus.py --live --write` (один раз)
+    → PASS: core 9/47/653 и extended 13/72/921;
+  - `python3 tools/oracle/redstone_corpus.py` → PASS (строгий checker
+    обеих сюит);
+  - `python3 -m unittest tests.python.test_redstone_corpus -v` →
+    **15 PASS** (пины JAR/классов/хешей, форма и лимиты, семантика
+    провода/факела/повторителя/кнопки/плит/дверей/поршней/диспенсера,
+    неверный JAR/class hash, отсутствующие/лишние/переставленные
+    строки, single-field мутации, drift входа, перечень
+    переопределений TrackedWorld и отсутствие save-доступа);
+  - `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS.
+    Полный `python3 tools/check.py` намеренно не запускался.
+- Что доказано: эталон — настоящий bytecode закреплённого клиента на
+  синтетических in-memory чанках, не формула; задержки факела (2),
+  повторителя (2/4/6/8) и кнопки (20), burnout-лок факела, отсутствие
+  лока повторителя, weak-through-stone в `power`, плиты через
+  `steppedOn`+скриптованный токен, лимит поршня 12 и отказ обсидиана,
+  пост-`blockEvent` транзиенты `36`+`uk`, пустой/заряженный диспенсер
+  получены вызовами реальных методов; два JVM-прогона совпадают;
+  любая мутация fixture/пинов отклоняется.
+- Ограничения: Rust A01–A03 не реализованы, строгого runner нет (C02) —
+  сравнение Rust↔native не выполнялось. `uk.n_()` tile-тик не
+  драйвится: поршневые снимки — транзиенты сразу после `blockEvent`
+  (клетка поршня при retract сама становится `36`+`uk`). Random-tick
+  путь вне границ (только scheduled + явный `tickblock`); у спавна
+  записываются класс+позиция (+предмет для `hl`), без моушна (у `sl`
+  он берётся из недетерминированного entity-Random). Плиты — только
+  скриптованный токен запросов. Локально JDK 17 с `--release 8`, не
+  отдельный Java 8 runtime. Серверного JAR нет.
+- Следующий шаг: координатору принять `4b1c0b5…`; A01 реализует
+  `crates/beta-core/src/redstone.rs` и `examples/redstone_probe.rs`
+  по замороженному TSV (см. `provenance.md`), A02 — поршень и
+  диспенсер; C02 создаёт строгий runner и регистрирует группу только
+  в C03.
 
 ## SURVIVAL-001-C02 — нативный oracle damage/death/drop/timers/respawn, корпус и strict-группа (эта сессия)
 
