@@ -5,8 +5,9 @@
 //! repeater (`wo`, 93/94), lever (`xr`, 69), button (`oi`, 77), pressure
 //! plates (`bv`, 70/72) and doors (`le`, 64/71). Scheduling goes through the
 //! accepted [`crate::tick_queue::TickQueue`] without changing its contract.
-//! Piston (`jq`/`h`/`ut`/`uk`) and dispenser (`xq`/`az`) behaviour is
-//! `REDSTONE-001-A02` and reports [`RedstoneError::Unsupported`] here.
+//! Piston (`jq`/`h`/`ut`/`uk`) and dispenser (`xq`/`az`) behaviour
+//! (`REDSTONE-001-A02`) lives in the [`redstone_piston`] and
+//! [`redstone_dispenser`] child modules, dispatched from here.
 //!
 //! The runtime records every native `TrackedWorld` event in call order into
 //! its own log ([`RedstoneRuntime::take_events`]); the [`RedstoneWorld`]
@@ -38,6 +39,14 @@ pub const DOOR_IRON_ID: u8 = 71;
 pub const DISPENSER_ID: u8 = 23;
 pub const PISTON_ID: u8 = 33;
 pub const STICKY_PISTON_ID: u8 = 29;
+pub const MOVING_PISTON_ID: u8 = 34;
+pub const PISTON_HEAD_ID: u8 = 36;
+pub const OBSIDIAN_ID: u8 = 49;
+
+#[path = "redstone_dispenser.rs"]
+pub mod redstone_dispenser;
+#[path = "redstone_piston.rs"]
+pub mod redstone_piston;
 
 /// Native `db.e()` torch delay.
 pub const TORCH_DELAY: i32 = 2;
@@ -197,7 +206,7 @@ impl<E: fmt::Display> fmt::Display for RedstoneError<E> {
         match self {
             Self::World(error) => write!(formatter, "world: {error}"),
             Self::Queue(error) => write!(formatter, "tick queue: {error}"),
-            Self::Unsupported(what) => write!(formatter, "unsupported in A01: {what}"),
+            Self::Unsupported(what) => write!(formatter, "unsupported: {what}"),
             Self::Invalid(what) => write!(formatter, "invalid: {what}"),
         }
     }
@@ -495,6 +504,11 @@ pub struct RedstoneRuntime<W: RedstoneWorld> {
     wire_notify: WireNotifySet,
     /// Tracked world random state (`fd.r`); every `next(bits)` is logged.
     rng_state: u64,
+    /// Cached spare from `Random.nextGaussian()` (dispenser item path).
+    gaussian_spare: Option<f64>,
+    /// Native `jq.b` busy flags, per piston instance (33 / 29).
+    piston_busy_normal: bool,
+    piston_busy_sticky: bool,
     /// Ordered native events since the last [`Self::take_events`].
     events: Vec<RedstoneEvent>,
 }
@@ -514,6 +528,9 @@ impl<W: RedstoneWorld> RedstoneRuntime<W> {
             wire_providing: true,
             wire_notify: WireNotifySet::new(),
             rng_state: 0,
+            gaussian_spare: None,
+            piston_busy_normal: false,
+            piston_busy_sticky: false,
             events: Vec::new(),
         }
     }
@@ -559,6 +576,7 @@ impl<W: RedstoneWorld> RedstoneRuntime<W> {
     /// Reseed the tracked world random (per frozen case seed).
     pub fn set_seed(&mut self, seed: i64) {
         self.rng_state = ((seed as u64) ^ RNG_MULTIPLIER) & RNG_MASK;
+        self.gaussian_spare = None;
     }
 
     fn next_bits(&mut self, bits: u32) -> i32 {
@@ -807,9 +825,10 @@ impl<W: RedstoneWorld> RedstoneRuntime<W> {
                 Ok(())
             }
             DOOR_WOOD_ID | DOOR_IRON_ID => self.door_neighbor(x, y, z, changed_id),
-            DISPENSER_ID | PISTON_ID | STICKY_PISTON_ID | 34 | 36 => {
-                Err(RedstoneError::Unsupported("A02 piston/dispenser"))
-            }
+            DISPENSER_ID => self.dispenser_neighbor(x, y, z, changed_id),
+            PISTON_ID | STICKY_PISTON_ID => self.piston_neighbor(x, y, z),
+            MOVING_PISTON_ID => self.moving_block_neighbor(x, y, z, changed_id),
+            // `ut.b(fd,IIII)` always returns without action.
             _ => Ok(()),
         }
     }
@@ -949,9 +968,7 @@ impl<W: RedstoneWorld> RedstoneRuntime<W> {
         self.events
             .push(RedstoneEvent::BlockEvent { x, y, z, a, b });
         match self.id_at(x, y, z)? {
-            DISPENSER_ID | PISTON_ID | STICKY_PISTON_ID | 34 | 36 => {
-                Err(RedstoneError::Unsupported("A02 piston/dispenser"))
-            }
+            PISTON_ID | STICKY_PISTON_ID => self.piston_block_event(x, y, z, a, b),
             _ => Ok(()),
         }
     }
@@ -964,7 +981,8 @@ impl<W: RedstoneWorld> RedstoneRuntime<W> {
             REPEATER_OFF_ID | REPEATER_ON_ID => self.repeater_activate(x, y, z),
             DOOR_WOOD_ID => self.door_activate(x, y, z),
             DOOR_IRON_ID => Ok(true),
-            DISPENSER_ID => Err(RedstoneError::Unsupported("A02 dispenser")),
+            DISPENSER_ID => self.dispenser_activate(x, y, z),
+            PISTON_HEAD_ID => self.piston_head_activate(x, y, z),
             _ => Ok(false),
         }
     }
@@ -1014,9 +1032,7 @@ impl<W: RedstoneWorld> RedstoneRuntime<W> {
                 }
                 self.plate_h(x, y, z)
             }
-            DISPENSER_ID | PISTON_ID | STICKY_PISTON_ID | 34 | 36 => {
-                Err(RedstoneError::Unsupported("A02 piston/dispenser"))
-            }
+            DISPENSER_ID => self.dispenser_update_tick(x, y, z),
             _ => Ok(()),
         }
     }
@@ -2002,9 +2018,8 @@ impl<W: RedstoneWorld> RedstoneRuntime<W> {
                 }
                 Ok(())
             }
-            DISPENSER_ID | PISTON_ID | STICKY_PISTON_ID | 34 | 36 => {
-                Err(RedstoneError::Unsupported("A02 piston/dispenser"))
-            }
+            DISPENSER_ID => self.dispenser_on_added(x, y, z),
+            PISTON_ID | STICKY_PISTON_ID => self.piston_on_added(x, y, z),
             _ => Ok(()),
         }
     }
@@ -2039,9 +2054,9 @@ impl<W: RedstoneWorld> RedstoneRuntime<W> {
                 }
                 Ok(())
             }
-            DISPENSER_ID | PISTON_ID | STICKY_PISTON_ID | 34 | 36 => {
-                Err(RedstoneError::Unsupported("A02 piston/dispenser"))
-            }
+            DISPENSER_ID => self.dispenser_on_removed(x, y, z),
+            MOVING_PISTON_ID => self.moving_block_on_removed(x, y, z),
+            PISTON_HEAD_ID => self.piston_head_on_removed(x, y, z),
             _ => Ok(()),
         }
     }
