@@ -66,10 +66,13 @@
 После исчерпания лимита бесплатного использования субагенты перезапущены координатором:
 POPULATE-001-C01 (исполнитель, `populate-c01/`), SURVIVAL-001-C01 (исполнитель,
 `survival-c01/`) и разведка SAVE-001, TICKS-001, ENTITIES-002, MENU-PARITY-001,
-LIGHT-UPDATE-002. Разведки SURVIVAL-001 (`27187b0`), ENTITIES-002 (`ad40170`),
-MENU-PARITY-001 (`1ec1c04`) и SAVE-001 (`f4e8a1e`) закрыты принятыми карточками;
-ENTITIES-002-C01 запущен в `entities-render-c01/`, MENU-PARITY-C01 (M1–M5) —
-в `menu-parity-close/`. SAVE-001-C01 ждёт освобождения слота. Все работают в фоне;
+LIGHT-UPDATE-002. Все шесть разведок закрыты принятыми карточками:
+SURVIVAL-001 (`27187b0`), ENTITIES-002 (`ad40170`), MENU-PARITY-001 (`1ec1c04`),
+SAVE-001 (`f4e8a1e`), LIGHT-UPDATE-002-C01-EXT и TICKS-001 (`500666b`).
+Запущены исполнители: POPULATE-C01 (`populate-c01/`), SURVIVAL-C01
+(`survival-c01/`), ENTITIES-RENDER-C01 (`entities-render-c01/`),
+MENU-PARITY-C01 M1–M5 (`menu-parity-close/`), SAVE-C01 (`save-c01/`),
+TICKS-C01 (`ticks-c01/`). Все работают в фоне;
 координатор ждёт отчётов и не дублирует их работу.
 
 ## Известная особенность свежих worktree
