@@ -1023,91 +1023,10 @@ impl InventoryScreen {
     }
 
     pub fn click(&mut self, inventory: &mut Inventory, slot: usize, right: bool) -> bool {
-        if !self.open || slot >= MAIN_SLOT_COUNT {
+        if !self.open {
             return false;
         }
-        let Ok(target) = inventory.stack_at(slot) else {
-            return false;
-        };
-        if right {
-            if self.cursor.is_none() {
-                let Some(stack) = target else {
-                    return false;
-                };
-                let amount = stack.count().div_ceil(2);
-                self.cursor = inventory.split_slot(slot, amount).ok();
-                return self.cursor.is_some();
-            }
-            let mut cursor = self.cursor.take().unwrap();
-            match target {
-                None => {
-                    let placed = cursor.split(1).ok();
-                    let _ = inventory.set_slot(slot, placed);
-                }
-                Some(target)
-                    if target.id() == cursor.id()
-                        && target.damage() == cursor.damage()
-                        && target.count() < target.max_stack() =>
-                {
-                    let _ = cursor.split(1);
-                    let _ = inventory.set_slot(
-                        slot,
-                        beta_core::items::ItemStack::new(
-                            target.id(),
-                            target.count() + 1,
-                            target.damage(),
-                        )
-                        .ok(),
-                    );
-                }
-                Some(target)
-                    if target.id() != cursor.id() || target.damage() != cursor.damage() =>
-                {
-                    let _ = inventory.set_slot(slot, Some(cursor));
-                    self.cursor = Some(target);
-                    return true;
-                }
-                Some(_) => {}
-            }
-            if cursor.count() > 0 {
-                self.cursor = Some(cursor);
-            }
-            return true;
-        }
-        let cursor = self.cursor.take();
-        match (cursor, target) {
-            (None, Some(_)) => self.cursor = inventory.set_slot(slot, None).ok().flatten(),
-            (Some(stack), None) => {
-                let _ = inventory.set_slot(slot, Some(stack));
-            }
-            (Some(mut held), Some(target))
-                if held.id() == target.id() && held.damage() == target.damage() =>
-            {
-                let free = target.max_stack().saturating_sub(target.count());
-                let moved = free.min(held.count());
-                if moved > 0 {
-                    let _ = held.split(moved);
-                    let _ = inventory.set_slot(
-                        slot,
-                        beta_core::items::ItemStack::new(
-                            target.id(),
-                            target.count() + moved,
-                            target.damage(),
-                        )
-                        .ok(),
-                    );
-                }
-                if held.count() > 0 {
-                    self.cursor = Some(held);
-                }
-            }
-            (Some(held), Some(target)) if held.count() <= target.max_stack() => {
-                let _ = inventory.set_slot(slot, Some(held));
-                self.cursor = Some(target);
-            }
-            (held, _) => self.cursor = held,
-        }
-        true
+        click_inventory_slot(&mut self.cursor, inventory, slot, right)
     }
 
     pub fn return_cursor(&mut self, inventory: &mut Inventory) -> bool {
@@ -1166,6 +1085,103 @@ impl InventoryScreen {
         self.return_cursor(inventory);
         was_open
     }
+}
+
+/// Native cursor pickup/place semantics for one player-inventory slot.
+///
+/// Shared by inventory-like screens (the player inventory and the furnace
+/// container) so their click behavior cannot drift apart. Returns false only
+/// when the slot is out of range or the inventory rejects it; an empty-to-empty
+/// click is a handled no-op like the native container.
+pub fn click_inventory_slot(
+    cursor: &mut Option<ItemStack>,
+    inventory: &mut Inventory,
+    slot: usize,
+    right: bool,
+) -> bool {
+    if slot >= MAIN_SLOT_COUNT {
+        return false;
+    }
+    let Ok(target) = inventory.stack_at(slot) else {
+        return false;
+    };
+    if right {
+        if cursor.is_none() {
+            let Some(stack) = target else {
+                return false;
+            };
+            let amount = stack.count().div_ceil(2);
+            *cursor = inventory.split_slot(slot, amount).ok();
+            return cursor.is_some();
+        }
+        let mut held = cursor.take().unwrap();
+        match target {
+            None => {
+                let placed = held.split(1).ok();
+                let _ = inventory.set_slot(slot, placed);
+            }
+            Some(target)
+                if target.id() == held.id()
+                    && target.damage() == held.damage()
+                    && target.count() < target.max_stack() =>
+            {
+                let _ = held.split(1);
+                let _ = inventory.set_slot(
+                    slot,
+                    beta_core::items::ItemStack::new(
+                        target.id(),
+                        target.count() + 1,
+                        target.damage(),
+                    )
+                    .ok(),
+                );
+            }
+            Some(target) if target.id() != held.id() || target.damage() != held.damage() => {
+                let _ = inventory.set_slot(slot, Some(held));
+                *cursor = Some(target);
+                return true;
+            }
+            Some(_) => {}
+        }
+        if held.count() > 0 {
+            *cursor = Some(held);
+        }
+        return true;
+    }
+    let held = cursor.take();
+    match (held, target) {
+        (None, Some(_)) => *cursor = inventory.set_slot(slot, None).ok().flatten(),
+        (Some(stack), None) => {
+            let _ = inventory.set_slot(slot, Some(stack));
+        }
+        (Some(mut held), Some(target))
+            if held.id() == target.id() && held.damage() == target.damage() =>
+        {
+            let free = target.max_stack().saturating_sub(target.count());
+            let moved = free.min(held.count());
+            if moved > 0 {
+                let _ = held.split(moved);
+                let _ = inventory.set_slot(
+                    slot,
+                    beta_core::items::ItemStack::new(
+                        target.id(),
+                        target.count() + moved,
+                        target.damage(),
+                    )
+                    .ok(),
+                );
+            }
+            if held.count() > 0 {
+                *cursor = Some(held);
+            }
+        }
+        (Some(held), Some(target)) if held.count() <= target.max_stack() => {
+            let _ = inventory.set_slot(slot, Some(held));
+            *cursor = Some(target);
+        }
+        (held, _) => *cursor = held,
+    }
+    true
 }
 
 fn same_kind(a: ItemStack, b: ItemStack) -> bool {

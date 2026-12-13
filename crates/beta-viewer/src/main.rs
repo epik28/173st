@@ -19,6 +19,7 @@ mod drowning_runtime;
 mod farmland_cover_runtime;
 mod fire_runtime;
 mod food_runtime;
+mod furnace_screen;
 mod grass_runtime;
 mod hoe_runtime;
 mod hotbar_input;
@@ -56,6 +57,7 @@ use beta_viewer::controller::{
     controls_for_health, controls_for_inventory,
 };
 use beta_viewer::fluid_runtime::{CapturedFluidSeedAction, FluidRuntime};
+use beta_viewer::furnace_runtime;
 use beta_viewer::water_runtime::CapturedSeedAction;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -114,6 +116,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (gui_atlas, icons_atlas) = hud::load_atlases(&client_jar)?;
     let (inventory_atlas, items_atlas) = hud::load_inventory_atlases(&client_jar)?;
     let crafting_atlas = hud::load_crafting_atlas(&client_jar)?;
+    let furnace_atlas = hud::load_furnace_atlas(&client_jar)?;
     let font_atlas = hud::load_font_atlas(&client_jar)?;
     let mob_textures = hud::load_mob_textures(&client_jar)?;
     let (mut scene, metadata, scene_chunks, mappings) =
@@ -261,6 +264,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         icons_atlas,
         inventory_atlas,
         crafting_atlas,
+        furnace_atlas,
         items_atlas,
         font_atlas,
         window: None,
@@ -308,6 +312,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         focused: true,
         inventory_screen: inventory_screen::InventoryScreen::default(),
         crafting_table: crafting_table_screen::CraftingTableScreen::default(),
+        furnace_screen: furnace_screen::FurnaceScreen::new(),
+        furnace_runtime: furnace_runtime::FurnaceRuntime::default(),
         inventory_resume_capture: false,
         cursor_position: None,
     };
@@ -1606,6 +1612,7 @@ struct App {
     icons_atlas: image::RgbaImage,
     inventory_atlas: image::RgbaImage,
     crafting_atlas: image::RgbaImage,
+    furnace_atlas: image::RgbaImage,
     items_atlas: image::RgbaImage,
     font_atlas: image::RgbaImage,
     window: Option<Arc<Window>>,
@@ -1638,6 +1645,8 @@ struct App {
     focused: bool,
     inventory_screen: inventory_screen::InventoryScreen,
     crafting_table: crafting_table_screen::CraftingTableScreen,
+    furnace_screen: furnace_screen::FurnaceScreen,
+    furnace_runtime: furnace_runtime::FurnaceRuntime,
     inventory_resume_capture: bool,
     cursor_position: Option<(f32, f32)>,
 }
@@ -1670,6 +1679,7 @@ struct Gpu {
     icons_bind: wgpu::BindGroup,
     inventory_bind: wgpu::BindGroup,
     crafting_bind: wgpu::BindGroup,
+    furnace_bind: wgpu::BindGroup,
     items_bind: wgpu::BindGroup,
     hud_gui_vertex: wgpu::Buffer,
     hud_icons_vertex: wgpu::Buffer,
@@ -4067,6 +4077,7 @@ impl App {
         let icons_view = create_hud_view("Beta gui/icons.png", &self.icons_atlas);
         let inventory_view = create_hud_view("Beta gui/inventory.png", &self.inventory_atlas);
         let crafting_view = create_hud_view("Beta gui/crafting.png", &self.crafting_atlas);
+        let furnace_view = create_hud_view("Beta gui/furnace.png", &self.furnace_atlas);
         let items_view = create_hud_view("Beta gui/items.png", &self.items_atlas);
         let font_view = create_hud_view("Beta font/default.png", &self.font_atlas);
         let make_hud_bind = |label, texture_view: &wgpu::TextureView| {
@@ -4093,6 +4104,7 @@ impl App {
         let icons_bind = make_hud_bind("native icons atlas bind", &icons_view);
         let inventory_bind = make_hud_bind("native inventory atlas bind", &inventory_view);
         let crafting_bind = make_hud_bind("native crafting atlas bind", &crafting_view);
+        let furnace_bind = make_hud_bind("native furnace atlas bind", &furnace_view);
         let items_bind = make_hud_bind("native items atlas bind", &items_view);
         let font_bind = make_hud_bind("native font atlas bind", &font_view);
         let mob_views: [wgpu::TextureView; 4] = std::array::from_fn(|index| {
@@ -4115,7 +4127,8 @@ impl App {
         });
         let inventory_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native inventory panel screen-space vertices"),
-            size: 6 * 16,
+            // Up to 18 vertices: panel plus furnace flame/progress indicators.
+            size: 18 * 16,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -4243,6 +4256,7 @@ impl App {
             icons_bind,
             inventory_bind,
             crafting_bind,
+            furnace_bind,
             items_bind,
             hud_gui_vertex,
             hud_icons_vertex,
@@ -4276,7 +4290,9 @@ impl App {
             let controls = controls_for_health(
                 controls_for_inventory(
                     self.controls,
-                    self.inventory_screen.is_open() || self.crafting_table.is_open(),
+                    self.inventory_screen.is_open()
+                        || self.crafting_table.is_open()
+                        || self.furnace_screen.is_open(),
                 ),
                 i32::from(self.saved_health),
             );
@@ -4292,6 +4308,20 @@ impl App {
                     break;
                 }
             }
+            let furnace_position = self.furnace_screen.position();
+            let player_position = self.controller.state.position;
+            let block_scene = &self.block_scene;
+            self.furnace_runtime.advance(dt, |position| {
+                furnace_should_tick(
+                    position,
+                    furnace_position,
+                    player_position,
+                    block_scene
+                        .block(position[0], position[1], position[2])
+                        .ok()
+                        .flatten(),
+                )
+            });
             while self.controller.ticks_due() > 0 {
                 self.entity_ticks = self.entity_ticks.wrapping_add(1);
                 self.tick_dropped_items();
@@ -4303,6 +4333,7 @@ impl App {
                     && self.captured
                     && !self.inventory_screen.is_open()
                     && !self.crafting_table.is_open()
+                    && !self.furnace_screen.is_open()
                 {
                     self.update_aimed_target();
                     if let Some(hit) = self.aimed_hit
@@ -4460,6 +4491,7 @@ impl App {
         let crack_vertices = if self.mining_held
             && !self.inventory_screen.is_open()
             && !self.crafting_table.is_open()
+            && !self.furnace_screen.is_open()
         {
             self.aimed_hit
                 .filter(|hit| hit.kind == beta_core::block::BlockHitKind::FullCube)
@@ -4566,7 +4598,9 @@ impl App {
                 bytemuck::cast_slice(&m.to_cols_array()),
             )
         }
-        let show_hud = !self.inventory_screen.is_open() && !self.crafting_table.is_open();
+        let furnace_open = self.furnace_screen.is_open();
+        let show_hud =
+            !self.inventory_screen.is_open() && !self.crafting_table.is_open() && !furnace_open;
         let heart_animation = self.fall_health.as_ref().map_or(
             hud::HeartAnimation {
                 tick: self.hud_tick,
@@ -4616,9 +4650,11 @@ impl App {
         g.queue
             .write_buffer(&g.hud_icons_vertex, 0, bytemuck::cast_slice(&hud_icons));
         let table_open = self.crafting_table.is_open();
-        let inventory_open = self.inventory_screen.is_open() || table_open;
+        let inventory_open = self.inventory_screen.is_open() || table_open || furnace_open;
         let cursor_stack = if table_open {
             self.crafting_table.cursor_stack()
+        } else if furnace_open {
+            self.furnace_screen.cursor_stack()
         } else {
             self.inventory_screen.cursor_stack()
         };
@@ -4638,7 +4674,7 @@ impl App {
                         .map(|stack| (layout.result, stack)),
                 );
             inventory_screen::stack_vertices(stacks, g.config.width, g.config.height, scale)
-        } else if inventory_open {
+        } else if self.inventory_screen.is_open() {
             inventory_screen::crafting_vertices(
                 &self.inventory_screen,
                 g.config.width,
@@ -4656,6 +4692,40 @@ impl App {
                 },
             )
         };
+        let furnace_state = self
+            .furnace_screen
+            .position()
+            .and_then(|position| self.furnace_runtime.state(position));
+        let (furnace_cubes, furnace_terrain, furnace_items, furnace_counts) =
+            if furnace_open && let Some(state) = furnace_state {
+                let scale = hud::gui_scale(g.config.width, g.config.height);
+                let items = furnace_screen::item_vertices(
+                    state,
+                    &self.inventory,
+                    g.config.width,
+                    g.config.height,
+                    scale,
+                );
+                if items.unsupported_furnace > 0 {
+                    log_warn!(
+                        "viewer.furnace",
+                        "{} native-only furnace stack(s) stay undrawn",
+                        items.unsupported_furnace
+                    );
+                }
+                (items.cubes, items.terrain, items.items, items.counts)
+            } else {
+                (
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    inventory_screen::CountVertices {
+                        shadow: Vec::new(),
+                        foreground: Vec::new(),
+                    },
+                )
+            };
+        let mut inventory_panel_count = 0_u32;
         let (inventory_cube_count, inventory_terrain_count, inventory_icon_count) =
             if inventory_open {
                 match inventory_screen::native_vertices(
@@ -4668,7 +4738,24 @@ impl App {
                         vertices.terrain_cubes.extend(craft_cubes);
                         vertices.terrain_items.extend(craft_terrain);
                         vertices.items.extend(craft_items);
-                        if !table_open && let Some(armor) = self.fall_health.as_ref() {
+                        vertices.terrain_cubes.extend(furnace_cubes);
+                        vertices.terrain_items.extend(furnace_terrain);
+                        vertices.items.extend(furnace_items);
+                        if furnace_open && let Some(state) = furnace_state {
+                            let gui = furnace_screen::gui_vertices(
+                                state,
+                                g.config.width,
+                                g.config.height,
+                                hud::gui_scale(g.config.width, g.config.height),
+                            );
+                            vertices.panel = gui.panel;
+                            vertices.panel.extend(gui.indicators);
+                        }
+                        inventory_panel_count = vertices.panel.len() as u32;
+                        if !table_open
+                            && !furnace_open
+                            && let Some(armor) = self.fall_health.as_ref()
+                        {
                             let scale = hud::gui_scale(g.config.width, g.config.height);
                             let layout = inventory_screen::armor_layout(
                                 g.config.width,
@@ -4870,6 +4957,22 @@ impl App {
                 }
             }
         }
+        if furnace_open && let Some(state) = furnace_state {
+            let scale = hud::gui_scale(g.config.width, g.config.height);
+            let layout = furnace_screen::native_layout(g.config.width, g.config.height, scale);
+            for slot in 0..furnace_screen::FURNACE_CONTAINER_SLOTS {
+                if let Some(stack) = state.slot(slot).and_then(|stack| stack.to_item_stack()) {
+                    inventory_screen::append_durability_vertices(
+                        &mut durability,
+                        stack,
+                        layout.furnace[slot].x,
+                        layout.furnace[slot].y,
+                        scale,
+                        (g.config.width, g.config.height),
+                    );
+                }
+            }
+        }
         let inventory_durability_count = durability.len() as u32;
         if inventory_open && let (Some(stack), Some(mouse)) = (cursor_stack, self.cursor_position) {
             let scale = hud::gui_scale(g.config.width, g.config.height);
@@ -4914,6 +5017,8 @@ impl App {
             let mut counts = counts;
             counts.shadow.extend(craft_counts.shadow);
             counts.foreground.extend(craft_counts.foreground);
+            counts.shadow.extend(furnace_counts.shadow);
+            counts.foreground.extend(furnace_counts.foreground);
             counts.shadow.extend(cursor_counts.shadow);
             counts.foreground.extend(cursor_counts.foreground);
             if !counts.shadow.is_empty() {
@@ -5016,13 +5121,15 @@ impl App {
                             0,
                             if table_open {
                                 &g.crafting_bind
+                            } else if furnace_open {
+                                &g.furnace_bind
                             } else {
                                 &g.inventory_bind
                             },
                             &[],
                         );
                         p.set_vertex_buffer(0, g.inventory_vertex.slice(..));
-                        p.draw(0..6, 0..1);
+                        p.draw(0..inventory_panel_count, 0..1);
                         if inventory_cube_count > 0 {
                             p.set_pipeline(&g.hud_cube_pipeline);
                             p.set_bind_group(0, &g.bind, &[]);
@@ -5167,6 +5274,26 @@ fn dropped_sprite_tile(id: u16, damage: u16) -> Option<u8> {
     let rect = inventory_screen::item_icon_uv(id, damage).ok()?;
     Some((rect.y as u8 / 16) * 16 + (rect.x as u8 / 16))
 }
+
+/// Unlit (61) and lit (62) furnace blocks share the same container.
+fn is_furnace_block(id: u8) -> bool {
+    matches!(id, 61 | 62)
+}
+
+/// Furnace tick gate: the open furnace always ticks; other furnaces tick only
+/// while they are near the player and still exist as a furnace block.
+fn furnace_should_tick(
+    position: [i32; 3],
+    open: Option<[i32; 3]>,
+    player: [f64; 3],
+    block: Option<BlockData>,
+) -> bool {
+    if open == Some(position) {
+        return true;
+    }
+    furnace_runtime::is_near(player, position, furnace_runtime::NEARBY_RADIUS)
+        && block.is_some_and(|block| is_furnace_block(block.id))
+}
 impl ApplicationHandler for App {
     fn resumed(&mut self, e: &ActiveEventLoop) {
         if self.window.is_none()
@@ -5188,6 +5315,7 @@ impl ApplicationHandler for App {
                     self.mining.reset();
                     let _ = self.inventory_screen.focus_lost(&mut self.inventory);
                     let _ = self.crafting_table.close(&mut self.inventory);
+                    let _ = self.furnace_screen.focus_lost(&mut self.inventory);
                     self.controls = Controls::default();
                     self.wheel_input.clear();
                     self.controller.clear_clock();
@@ -5228,7 +5356,9 @@ impl ApplicationHandler for App {
                 button,
                 ..
             } if self.focused
-                && (self.inventory_screen.is_open() || self.crafting_table.is_open()) =>
+                && (self.inventory_screen.is_open()
+                    || self.crafting_table.is_open()
+                    || self.furnace_screen.is_open()) =>
             {
                 let Some((x, y)) = self.cursor_position else {
                     return;
@@ -5242,6 +5372,26 @@ impl ApplicationHandler for App {
                     _ => return,
                 };
                 let scale = hud::gui_scale(g.config.width, g.config.height);
+                if self.furnace_screen.is_open() {
+                    match self
+                        .furnace_screen
+                        .hit_at(g.config.width, g.config.height, scale, x, y)
+                    {
+                        Some(furnace_screen::FurnaceHit::Furnace(slot)) => {
+                            if let Some(position) = self.furnace_screen.position()
+                                && let Some(state) = self.furnace_runtime.state_mut(position)
+                            {
+                                self.furnace_screen.click_furnace(state, slot, right);
+                            }
+                        }
+                        Some(furnace_screen::FurnaceHit::Player(slot)) => {
+                            self.furnace_screen
+                                .click_player(&mut self.inventory, slot, right);
+                        }
+                        None => {}
+                    }
+                    return;
+                }
                 if self.crafting_table.is_open() {
                     if let Some(hit) =
                         self.crafting_table
@@ -5299,7 +5449,8 @@ impl ApplicationHandler for App {
                     && self.focused
                     && self.captured
                     && !self.inventory_screen.is_open()
-                    && !self.crafting_table.is_open() =>
+                    && !self.crafting_table.is_open()
+                    && !self.furnace_screen.is_open() =>
             {
                 let breaking = match button {
                     MouseButton::Left => true,
@@ -5308,6 +5459,23 @@ impl ApplicationHandler for App {
                 };
                 if !breaking {
                     self.update_aimed_target();
+                    if let Some(hit) = self.aimed_hit.filter(|hit| is_furnace_block(hit.id)) {
+                        let position = [hit.x, hit.y, hit.z];
+                        if let Err(error) = self.furnace_runtime.ensure(position) {
+                            self.target_status = format!("furnace rejected: {error}");
+                            return;
+                        }
+                        self.furnace_screen.open_at(position);
+                        self.inventory_resume_capture = self.captured;
+                        self.captured = false;
+                        self.controls = Controls::default();
+                        self.mouse_delta.clear();
+                        if let Some(window) = &self.window {
+                            window.set_cursor_visible(true);
+                            let _ = window.set_cursor_grab(CursorGrabMode::None);
+                        }
+                        return;
+                    }
                     if self.aimed_hit.is_some_and(|hit| hit.id == 58) {
                         self.crafting_table.open();
                         self.inventory_resume_capture = self.captured;
@@ -5396,7 +5564,8 @@ impl ApplicationHandler for App {
             WindowEvent::MouseWheel { delta, .. }
                 if self.focused
                     && !self.inventory_screen.is_open()
-                    && !self.crafting_table.is_open() =>
+                    && !self.crafting_table.is_open()
+                    && !self.furnace_screen.is_open() =>
             {
                 let step = match delta {
                     winit::event::MouseScrollDelta::LineDelta(_, y) => {
@@ -5416,6 +5585,27 @@ impl ApplicationHandler for App {
                 }
                 if let PhysicalKey::Code(code) = event.physical_key {
                     let pressed = event.state == ElementState::Pressed;
+                    if self.furnace_screen.is_open() {
+                        let transition = self.furnace_screen.escape(
+                            &mut self.inventory,
+                            pressed && code == KeyCode::Escape,
+                            event.repeat,
+                            self.focused,
+                        );
+                        if matches!(transition, furnace_screen::Transition::Closed) {
+                            self.controls = Controls::default();
+                            self.mouse_delta.clear();
+                            if self.inventory_resume_capture
+                                && let Some(window) = &self.window
+                                && window.set_cursor_grab(CursorGrabMode::Locked).is_ok()
+                            {
+                                window.set_cursor_visible(false);
+                                self.captured = true;
+                            }
+                            self.inventory_resume_capture = false;
+                        }
+                        return;
+                    }
                     if self.crafting_table.is_open() {
                         if code == KeyCode::Escape && pressed && !event.repeat {
                             let returned = self.crafting_table.close(&mut self.inventory);
@@ -5592,6 +5782,78 @@ mod tests {
         let sprite = super::dropped_item_mesh::sprite(6, [0.0; 3], 0.0, 0, 0.0, 0.0, 1.0)
             .expect("production flint sprite tile");
         assert_eq!(sprite.len(), 6);
+    }
+
+    #[test]
+    fn furnace_interaction_gate_accepts_unlit_and_lit_blocks_only() {
+        assert!(super::is_furnace_block(61));
+        assert!(super::is_furnace_block(62));
+        for id in [0, 4, 58, 60, 63, 255] {
+            assert!(!super::is_furnace_block(id), "block {id}");
+        }
+    }
+
+    #[test]
+    fn furnace_tick_gate_uses_open_screen_and_nearby_furnace_block() {
+        let player = [10.0, 64.0, 10.0];
+        let furnace = beta_core::chunk::BlockData {
+            id: 61,
+            ..Default::default()
+        };
+        let lit = beta_core::chunk::BlockData {
+            id: 62,
+            ..Default::default()
+        };
+        let stone = beta_core::chunk::BlockData {
+            id: 1,
+            ..Default::default()
+        };
+        // The open furnace ticks regardless of distance or block state.
+        assert!(super::furnace_should_tick(
+            [0, 64, 0],
+            Some([0, 64, 0]),
+            player,
+            None
+        ));
+        // Nearby furnace blocks tick, lit or unlit.
+        assert!(super::furnace_should_tick(
+            [10, 64, 12],
+            None,
+            player,
+            Some(furnace)
+        ));
+        assert!(super::furnace_should_tick(
+            [10, 64, 12],
+            None,
+            player,
+            Some(lit)
+        ));
+        // Too far, absent or non-furnace blocks do not.
+        assert!(!super::furnace_should_tick(
+            [10, 64, 19],
+            None,
+            player,
+            Some(furnace)
+        ));
+        assert!(!super::furnace_should_tick(
+            [10, 64, 12],
+            None,
+            player,
+            None
+        ));
+        assert!(!super::furnace_should_tick(
+            [10, 64, 12],
+            None,
+            player,
+            Some(stone)
+        ));
+        // A different open furnace does not activate this one.
+        assert!(!super::furnace_should_tick(
+            [10, 64, 12],
+            Some([1, 2, 3]),
+            player,
+            None
+        ));
     }
 
     #[test]
