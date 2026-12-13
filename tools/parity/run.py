@@ -918,7 +918,7 @@ def run_region(root=ROOT, timeout=60):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("group", choices=("list", "rng", "rng-extended", "chunk", "nbt", "region", "world", "view", "math", "java", "geometry", "movement", "color", "light", "fluid", "block", "items", "worldgen", "entities", "entities-render", "water-tick", "water-schedule", "fluids-tick", "crafting", "populate", "furnace", "durability", "save"))
+    parser.add_argument("group", choices=("list", "rng", "rng-extended", "chunk", "nbt", "region", "world", "view", "math", "java", "geometry", "movement", "color", "light", "fluid", "block", "items", "worldgen", "entities", "entities-render", "water-tick", "water-schedule", "fluids-tick", "crafting", "populate", "furnace", "durability", "save", "ticks-queue", "ticks-random"))
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--timeout", type=float, default=60, help="per-process timeout in seconds")
     args = parser.parse_args(argv)
@@ -952,6 +952,8 @@ def main(argv=None):
         print("furnace: SURVIVAL-001 native furnace recipes/fuel/tick on a synthetic world; requires furnace_probe")
         print("durability: SURVIVAL-001 native iz.a(int,sn) damage/break and player stat; requires durability_probe")
         print("save: SAVE-001 native bounded chunk+player save/reload; requires configured Prism world/client JAR, source manifest and save_probe")
+        print("ticks-queue: TICKS-001-C01 native fd.c/fd.a(Z)/qy scheduled ticks; requires ticks_queue_probe")
+        print("ticks-random: TICKS-001-C01 native fd.n() random block ticks; requires ticks_random_probe")
         return 0
     try:
         if args.group == "region":
@@ -1022,6 +1024,12 @@ def main(argv=None):
         elif args.group == "save":
             from save_run import run_save
             report, path = run_save(timeout=args.timeout)
+        elif args.group == "ticks-queue":
+            from ticks_queue_run import run_ticks_queue
+            report, path = run_ticks_queue(timeout=args.timeout)
+        elif args.group == "ticks-random":
+            from ticks_random_run import run_ticks_random
+            report, path = run_ticks_random(timeout=args.timeout)
         else:
             report, path = run_rng(timeout=args.timeout, suite=args.group)
     except (OSError, ValueError) as error:

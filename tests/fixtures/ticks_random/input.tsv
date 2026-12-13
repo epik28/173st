@@ -1,0 +1,33 @@
+case	air-only	chunk=0,0	g0=0	seed=0	q=2	time=0	players=	height=64	rain=0	thunder=0	lightning=0	biome_snow=0	cave_light=15
+pattern	0
+case	all-tickable	chunk=0,0	g0=1	seed=1	q=2	time=0	players=	height=64	rain=0	thunder=0	lightning=0	biome_snow=0	cave_light=15
+pattern	200
+case	mixed-gate	chunk=0,0	g0=12345	seed=2	q=2	time=0	players=	height=64	rain=0	thunder=0	lightning=0	biome_snow=0	cave_light=15
+pattern	200,201,0
+case	shared-rng	chunk=0,0	g0=7	seed=12	q=2	time=0	players=	height=64	rain=0	thunder=0	lightning=0	biome_snow=0	cave_light=15
+pattern	200
+case	callback-mutates-later	chunk=0,0	g0=99	seed=3	q=2	time=0	players=	height=64	rain=0	thunder=0	lightning=0	biome_snow=0	cave_light=15
+pattern	200
+block	0	0	0	0
+case	negative-chunk	chunk=-2,3	g0=-987654321	seed=4	q=2	time=0	players=	height=64	rain=0	thunder=0	lightning=0	biome_snow=0	cave_light=15
+pattern	200,201,0
+case	lcg-extremes-min	chunk=0,0	g0=-2147483648	seed=5	q=2	time=0	players=	height=64	rain=0	thunder=0	lightning=0	biome_snow=0	cave_light=15
+pattern	200,201,0
+case	lcg-extremes-max	chunk=0,0	g0=2147483647	seed=6	q=2	time=0	players=	height=64	rain=0	thunder=0	lightning=0	biome_snow=0	cave_light=15
+pattern	200,201,0
+case	lcg-extremes-zero	chunk=0,0	g0=0	seed=7	q=2	time=0	players=	height=64	rain=0	thunder=0	lightning=0	biome_snow=0	cave_light=15
+pattern	200,201,0
+case	lcg-extremes-neg1	chunk=0,0	g0=-1	seed=8	q=2	time=0	players=	height=64	rain=0	thunder=0	lightning=0	biome_snow=0	cave_light=15
+pattern	200,201,0
+case	cave-sound-trigger	chunk=0,0	g0=424242	seed=6	q=0	time=0	players=19,32,7	height=64	rain=0	thunder=0	lightning=0	biome_snow=0	cave_light=0
+pattern	0
+case	cave-sound-miss	chunk=0,0	g0=424243	seed=7	q=0	time=0	players=100,64,0	height=64	rain=0	thunder=0	lightning=0	biome_snow=0	cave_light=0
+pattern	0
+case	weather-no-trigger	chunk=0,0	g0=555	seed=0	q=2	time=0	players=	height=64	rain=0	thunder=0	lightning=0	biome_snow=0	cave_light=15
+pattern	0
+case	rain-branch	chunk=0,0	g0=777	seed=12	q=2	time=0	players=	height=64	rain=1	thunder=0	lightning=0	biome_snow=1	cave_light=15
+pattern	0
+layer	63	201
+block	0	0	0	78
+case	lightning-branch	chunk=0,0	g0=888	seed=49501	q=2	time=0	players=	height=64	rain=1	thunder=1	lightning=1	biome_snow=0	cave_light=15
+pattern	0

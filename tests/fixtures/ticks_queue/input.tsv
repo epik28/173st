@@ -1,0 +1,152 @@
+case	dedup-due-preserved	seed=11	gk_fall_instantly=0	remote=0	loaded=-2,-2;-2,-1;-2,0;-2,1;-2,2;-1,-2;-1,-1;-1,0;-1,1;-1,2;0,-2;0,-1;0,0;0,1;0,2;1,-2;1,-1;1,0;1,1;1,2;2,-2;2,-1;2,0;2,1;2,2
+step	schedule-twice	time=0
+place	0	64	0	201
+schedule	0	64	0	201	5
+schedule	0	64	0	201	9
+step	pump-at-due	time=5
+pump	0
+case	dedup-sequence-consumed	seed=12	gk_fall_instantly=0	remote=0	loaded=-2,-2;-2,-1;-2,0;-2,1;-2,2;-1,-2;-1,-1;-1,0;-1,1;-1,2;0,-2;0,-1;0,0;0,1;0,2;1,-2;1,-1;1,0;1,1;1,2;2,-2;2,-1;2,0;2,1;2,2
+step	schedule	time=0
+place	0	64	0	201
+place	1	64	0	201
+place	2	64	0	201
+schedule	0	64	0	201	5
+schedule	1	64	0	201	5
+schedule	0	64	0	201	1
+schedule	2	64	0	201	5
+step	pump	time=5
+pump	0
+case	same-pos-different-id	seed=13	gk_fall_instantly=0	remote=0	loaded=-2,-2;-2,-1;-2,0;-2,1;-2,2;-1,-2;-1,-1;-1,0;-1,1;-1,2;0,-2;0,-1;0,0;0,1;0,2;1,-2;1,-1;1,0;1,1;1,2;2,-2;2,-1;2,0;2,1;2,2
+step	schedule	time=0
+place	0	64	0	201
+place	0	64	0	202
+schedule	0	64	0	201	3
+schedule	0	64	0	202	3
+step	pump	time=3
+pump	0
+case	due-then-sequence-order	seed=14	gk_fall_instantly=0	remote=0	loaded=-2,-2;-2,-1;-2,0;-2,1;-2,2;-1,-2;-1,-1;-1,0;-1,1;-1,2;0,-2;0,-1;0,0;0,1;0,2;1,-2;1,-1;1,0;1,1;1,2;2,-2;2,-1;2,0;2,1;2,2
+step	schedule	time=0
+place	0	64	0	201
+place	1	64	0	201
+place	2	64	0	201
+schedule	0	64	0	201	5
+schedule	1	64	0	201	1
+schedule	2	64	0	201	3
+step	pump	time=10
+pump	0
+case	pump-limit-1000	seed=15	gk_fall_instantly=0	remote=0	loaded=-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1	queue_summary=1
+step	bulk-1001	time=0
+bulk	1001	0	64	0	203	0
+step	pump-1000	time=0
+pump	0
+step	pump-1	time=0
+pump	0
+case	time-gate	seed=16	gk_fall_instantly=0	remote=0	loaded=-2,-2;-2,-1;-2,0;-2,1;-2,2;-1,-2;-1,-1;-1,0;-1,1;-1,2;0,-2;0,-1;0,0;0,1;0,2;1,-2;1,-1;1,0;1,1;1,2;2,-2;2,-1;2,0;2,1;2,2
+step	schedule	time=0
+place	0	64	0	201
+place	1	64	0	201
+schedule	0	64	0	201	3
+schedule	1	64	0	201	5
+step	pump-t4	time=4
+pump	0
+step	pump-t5	time=5
+pump	0
+case	pump-forced	seed=17	gk_fall_instantly=0	remote=0	loaded=-2,-2;-2,-1;-2,0;-2,1;-2,2;-1,-2;-1,-1;-1,0;-1,1;-1,2;0,-2;0,-1;0,0;0,1;0,2;1,-2;1,-1;1,0;1,1;1,2;2,-2;2,-1;2,0;2,1;2,2
+step	schedule	time=0
+place	0	64	0	201
+schedule	0	64	0	201	10
+step	pump-gated	time=0
+pump	0
+step	pump-forced	time=0
+pump	1
+case	stale-block-id	seed=18	gk_fall_instantly=0	remote=0	loaded=-2,-2;-2,-1;-2,0;-2,1;-2,2;-1,-2;-1,-1;-1,0;-1,1;-1,2;0,-2;0,-1;0,0;0,1;0,2;1,-2;1,-1;1,0;1,1;1,2;2,-2;2,-1;2,0;2,1;2,2
+step	schedule	time=0
+place	0	64	0	201
+place	0	64	0	202
+schedule	0	64	0	201	2
+step	pump	time=2
+pump	0
+case	unloaded-at-schedule	seed=19	gk_fall_instantly=0	remote=0	loaded=-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+step	schedule	time=0
+place	0	64	0	201
+schedule	100	64	0	201	0
+schedule	0	64	0	201	0
+step	pump	time=0
+pump	0
+case	unloaded-at-pump	seed=20	gk_fall_instantly=0	remote=0	loaded=-2,-2;-2,-1;-2,0;-2,1;-2,2;-1,-2;-1,-1;-1,0;-1,1;-1,2;0,-2;0,-1;0,0;0,1;0,2;1,-2;1,-1;1,0;1,1;1,2;2,-2;2,-1;2,0;2,1;2,2
+step	schedule	time=0
+place	0	64	0	201
+schedule	0	64	0	201	0
+unload	0	0
+step	pump	time=0
+pump	0
+case	y-boundary	seed=21	gk_fall_instantly=0	remote=0	loaded=-2,-2;-2,-1;-2,0;-2,1;-2,2;-1,-2;-1,-1;-1,0;-1,1;-1,2;0,-2;0,-1;0,0;0,1;0,2;1,-2;1,-1;1,0;1,1;1,2;2,-2;2,-1;2,0;2,1;2,2
+step	schedule	time=0
+place	0	0	0	201
+place	0	127	0	201
+schedule	0	-9	0	201	0
+schedule	0	-8	0	201	0
+schedule	0	0	0	201	0
+schedule	0	127	0	201	0
+schedule	0	135	0	201	0
+schedule	0	136	0	201	0
+step	pump	time=0
+pump	0
+case	delay-zero-negative	seed=22	gk_fall_instantly=0	remote=0	loaded=-2,-2;-2,-1;-2,0;-2,1;-2,2;-1,-2;-1,-1;-1,0;-1,1;-1,2;0,-2;0,-1;0,0;0,1;0,2;1,-2;1,-1;1,0;1,1;1,2;2,-2;2,-1;2,0;2,1;2,2
+step	schedule	time=0
+place	0	64	0	201
+place	1	64	0	201
+schedule	0	64	0	201	0
+schedule	1	64	0	201	-5
+step	pump	time=0
+pump	0
+case	remote-immediate	seed=23	gk_fall_instantly=0	remote=1	loaded=-2,-2;-2,-1;-2,0;-2,1;-2,2;-1,-2;-1,-1;-1,0;-1,1;-1,2;0,-2;0,-1;0,0;0,1;0,2;1,-2;1,-1;1,0;1,1;1,2;2,-2;2,-1;2,0;2,1;2,2
+step	remote-match	time=0
+place	0	64	0	201
+schedule	0	64	0	201	5
+step	remote-mismatch	time=0
+place	1	64	0	202
+schedule	1	64	0	201	5
+step	pump-empty	time=0
+pump	0
+case	block-id-zero	seed=24	gk_fall_instantly=0	remote=0	loaded=-2,-2;-2,-1;-2,0;-2,1;-2,2;-1,-2;-1,-1;-1,0;-1,1;-1,2;0,-2;0,-1;0,0;0,1;0,2;1,-2;1,-1;1,0;1,1;1,2;2,-2;2,-1;2,0;2,1;2,2
+step	schedule-air	time=0
+schedule	0	64	0	0	0
+step	pump	time=0
+pump	0
+case	reschedule-after-commit	seed=25	gk_fall_instantly=0	remote=0	loaded=-2,-2;-2,-1;-2,0;-2,1;-2,2;-1,-2;-1,-1;-1,0;-1,1;-1,2;0,-2;0,-1;0,0;0,1;0,2;1,-2;1,-1;1,0;1,1;1,2;2,-2;2,-1;2,0;2,1;2,2
+step	schedule	time=0
+place	0	64	0	201
+schedule	0	64	0	201	2
+step	pump-first	time=2
+pump	0
+step	reschedule	time=2
+schedule	0	64	0	201	7
+step	pump-second	time=9
+pump	0
+case	nested-schedule-on-instant-fall	seed=26	gk_fall_instantly=1	remote=0	loaded=-2,-2;-2,-1;-2,0;-2,1;-2,2;-1,-2;-1,-1;-1,0;-1,1;-1,2;0,-2;0,-1;0,0;0,1;0,2;1,-2;1,-1;1,0;1,1;1,2;2,-2;2,-1;2,0;2,1;2,2
+step	schedule-lower-sand	time=0
+place	0	62	0	1
+place	0	64	0	12
+place	0	65	0	12
+schedule	0	64	0	12	0
+step	pump-lower	time=0
+pump	0
+step	pump-upper	time=3
+pump	0
+case	rng-shared-across-callbacks	seed=27	gk_fall_instantly=0	remote=0	loaded=-2,-2;-2,-1;-2,0;-2,1;-2,2;-1,-2;-1,-1;-1,0;-1,1;-1,2;0,-2;0,-1;0,0;0,1;0,2;1,-2;1,-1;1,0;1,1;1,2;2,-2;2,-1;2,0;2,1;2,2
+step	schedule	time=0
+place	0	64	0	202
+place	1	64	0	202
+place	2	64	0	202
+schedule	0	64	0	202	0
+schedule	1	64	0	202	0
+schedule	2	64	0	202	0
+step	pump	time=0
+pump	0
+case	due-overflow-wrap	seed=28	gk_fall_instantly=0	remote=0	loaded=-2,-2;-2,-1;-2,0;-2,1;-2,2;-1,-2;-1,-1;-1,0;-1,1;-1,2;0,-2;0,-1;0,0;0,1;0,2;1,-2;1,-1;1,0;1,1;1,2;2,-2;2,-1;2,0;2,1;2,2
+step	schedule	time=9223372036854775806
+place	0	64	0	201
+schedule	0	64	0	201	3
+step	pump	time=9223372036854775806
+pump	0
