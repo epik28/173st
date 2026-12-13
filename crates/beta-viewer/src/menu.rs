@@ -759,7 +759,16 @@ fn draw_world_list(
     let half = width / 2;
     let top = 32;
     let bottom = height - 64;
-    let scroll = layout.clamp_scroll(scroll, entries.len());
+    // Native `hi.b` discards directories whose metadata does not parse.
+    // The Rust safety catalog retains them, but they must not become a
+    // visible row or shift centering/scroll/scrollbar for the listed rows.
+    // `selected` indexes this visible list (the chooser is fed the same
+    // filtered catalog).
+    let visible: Vec<&beta_viewer::world_select::WorldEntry> = entries
+        .iter()
+        .filter(|entry| entry.native_visible)
+        .collect();
+    let scroll = layout.clamp_scroll(scroll, visible.len());
     // Native `lg` keeps the scroll as a float and truncates it with `f2i`
     // for every draw and hit-test.
     let scroll_int = scroll as i32;
@@ -767,7 +776,7 @@ fn draw_world_list(
     draw_list_overlay(out, size, scale, width, top, bottom, scroll_int);
 
     let row_top = top + 4 - scroll_int;
-    for (index, entry) in entries.iter().enumerate() {
+    for (index, entry) in visible.iter().enumerate() {
         let row_y = row_top + index as i32 * 36;
         if row_y > bottom {
             break;
@@ -793,12 +802,12 @@ fn draw_world_list(
                 [0.0, 0.0, 0.0, 1.0],
             );
         }
-        let disabled = entry.launch_reason.is_some();
-        let primary = if disabled {
-            [128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 1.0]
-        } else {
-            [1.0; 4]
-        };
+        // Native `mg` has no unavailable-save state: every listed row is
+        // drawn white with the native summary, including worlds that only
+        // the internal Rust launch gate refuses to load (e.g. metadata from
+        // `level.dat_old`). The gate lives in `activate`/`snapshot`, not in
+        // the row presentation.
+        let primary = [1.0; 4];
         // Native `mg`: text left-aligned at width/2 - 106, shadowed.
         let text_x = (half - 106) as f32;
         let name = if entry.display_name.is_empty() {
@@ -816,13 +825,7 @@ fn draw_world_list(
             &name,
             primary,
         );
-        let secondary = if let Some(reason) = &entry.launch_reason {
-            // Rust safety extension: native has no unavailable-save state, so
-            // keep the reason visible instead of native metadata text.
-            format!("{} — {}", entry.folder, reason)
-        } else {
-            world_summary(entry)
-        };
+        let secondary = world_summary(entry);
         let gray = [128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 1.0];
         draw_shadowed_text_at(
             out,
@@ -858,7 +861,7 @@ fn draw_world_list(
         width,
         top,
         bottom,
-        entries.len() as i32 * 36,
+        visible.len() as i32 * 36,
         scroll,
     );
 
@@ -874,14 +877,13 @@ fn draw_world_list(
         [1.0; 4],
         true,
     );
-    let selected_valid = selected.is_some_and(|index| index < entries.len());
-    let enable_select = selected.is_some_and(|index| {
-        entries
-            .get(index)
-            .is_some_and(|entry| entry.launch_reason.is_none())
-    });
-    // Native `mg.a` only toggles select/rename/delete from the selected row;
-    // Create is never disabled. Actions are separate tasks, not faked here.
+    let selected_valid = selected.is_some_and(|index| index < visible.len());
+    // Native `mg.a` toggles select/rename/delete purely from the selected
+    // row; Create is never disabled. Rust still refuses to *load* a gated
+    // world inside `ChooserState::activate`/`snapshot`, so an enabled Play
+    // button for such a row can never start an unsafe load. Actions are
+    // separate tasks, not faked here.
+    let enable_select = selected_valid;
     for (rect, key, enabled) in [
         (
             [half - 154, height - 52, 150, 20],
@@ -1045,8 +1047,10 @@ fn draw_list_scrollbar(
     scroll: f32,
 ) {
     let viewport = bottom - top;
+    // Native `lg.a` draws track/thumb only when the content overflows the
+    // usable viewport (`viewport - 4`); when it fits there is no thumb.
     let max = content - (viewport - 4);
-    if max <= 0 {
+    if content <= viewport - 4 {
         return;
     }
     let x = (width / 2 + 124) as f32;
@@ -1286,10 +1290,16 @@ fn quad_gradient(
     if width <= 0.0 || height <= 0.0 || size.0 == 0 || size.1 == 0 {
         return;
     }
-    let x0 = (2.0 * x * scale / size.0 as f32 - 1.0).clamp(-1.0, 1.0);
-    let x1 = (2.0 * (x + width) * scale / size.0 as f32 - 1.0).clamp(-1.0, 1.0);
-    let y0 = (1.0 - 2.0 * y * scale / size.1 as f32).clamp(-1.0, 1.0);
-    let y1 = (1.0 - 2.0 * (y + height) * scale / size.1 as f32).clamp(-1.0, 1.0);
+    // Do not clamp positions to NDC [-1, 1]: the GPU clips exactly like
+    // native GL, while clamping a vertex that lies past the edge (the last
+    // partial dirt tile at 427x240/GUI3, whose right edge is logical 427*3
+    // on a 1280-wide surface, or the copyright's final '.' glyph quad,
+    // which extends past the text end) compresses the UV gradient across
+    // the whole quad and shifts/skips texels at the right edge.
+    let x0 = 2.0 * x * scale / size.0 as f32 - 1.0;
+    let x1 = 2.0 * (x + width) * scale / size.0 as f32 - 1.0;
+    let y0 = 1.0 - 2.0 * y * scale / size.1 as f32;
+    let y1 = 1.0 - 2.0 * (y + height) * scale / size.1 as f32;
     let [u, v, uw, vh] = uv;
     let uv0 = [u / SHEET_SIZE as f32, v / SHEET_SIZE as f32];
     let uv1 = [(u + uw) / SHEET_SIZE as f32, (v + vh) / SHEET_SIZE as f32];
@@ -1482,11 +1492,14 @@ mod tests {
             (layout.width as f32 / 2.0, 110.0),
         );
         assert!(vertices.len() > 1000);
-        assert!(vertices.iter().all(|v| {
-            v.position
+        // Positions may lie past NDC [-1, 1] (right-edge dirt tile, final
+        // copyright glyph); the GPU clips them like native GL instead of
+        // the vertices being clamped, which would rescale UVs.
+        assert!(
+            vertices
                 .iter()
-                .all(|p| p.is_finite() && (-1.0..=1.0).contains(p))
-        }));
+                .all(|v| v.position.iter().all(|p| p.is_finite()))
+        );
         // The native GUI button texture is sampled in its atlas region.
         assert!(
             vertices
@@ -1690,6 +1703,7 @@ mod tests {
             spawn: [0, 64, 0],
             regions: vec![],
             launch_reason: None,
+            native_visible: true,
             pins: vec![],
         }
     }
@@ -1992,5 +2006,142 @@ mod tests {
         ] {
             assert_eq!(state_of(Some(0), x, y), 1);
         }
+    }
+
+    #[test]
+    fn right_edge_quads_keep_unclamped_uv_gradient_for_dirt_and_final_period() {
+        // GUI3 last partial dirt tile: logical x 416, width 11 on a
+        // 427x240 scaled surface shown at 1280x720 (427*3 = 1281 > 1280).
+        // Clamping the right vertex to NDC 1.0 compressed its 5.5-texel UV
+        // span and flipped texels at physical x=1265/1271/1277.
+        let mut tile = Vec::new();
+        quad(
+            &mut tile,
+            (1280, 720),
+            3.0,
+            [416.0, 0.0, 11.0, 32.0],
+            [0.0, 0.0, 5.5, 16.0],
+            [1.0; 4],
+        );
+        let expected_right = 2.0 * 427.0 * 3.0 / 1280.0 - 1.0;
+        assert!(expected_right > 1.0);
+        assert!((tile[1].position[0] - expected_right).abs() < 1e-6);
+        assert_eq!(tile[1].uv[0] - tile[0].uv[0], 5.5 / 512.0);
+
+        // Copyright final '.' (glyph width 2 from the pinned font): its
+        // 7.99-wide quad starts 2 logical px before the right edge and
+        // extends past it at GUI2/GUI3. Unclamped, screen-space
+        // interpolation still lands physical pixels 1270/1271 (GUI3) and
+        // 1016/1017 (GUI2) inside ink texel 0.
+        let assets = MenuAssets::synthetic();
+        for (size, scale, glyph_x, ink_pixels) in [
+            ((1280_u32, 720_u32), 3.0_f32, 423.0_f32, [1270.0, 1271.0]),
+            ((1024_u32, 768_u32), 2.0_f32, 508.0_f32, [1016.0, 1017.0]),
+        ] {
+            let layout = Layout {
+                width: (size.0 as f32 / scale) as u32,
+                height: (size.1 as f32 / scale) as u32,
+                scale: scale as u32,
+                display_width: size.0,
+                display_height: size.1,
+            };
+            let mut glyph = Vec::new();
+            draw_text(
+                &mut glyph, size, layout, &assets, glyph_x, 0.0, ".", [1.0; 4],
+            );
+            let expected = 2.0 * (glyph_x + FONT_GLYPH_DRAW_WIDTH) * scale / size.0 as f32 - 1.0;
+            assert!(expected > 1.0, "period quad extends past the edge");
+            assert!((glyph[1].position[0] - expected).abs() < 1e-6);
+            assert!((glyph[1].uv[0] - glyph[0].uv[0] - FONT_GLYPH_DRAW_WIDTH / 512.0).abs() < 1e-7);
+            for pixel in ink_pixels {
+                let fraction = (pixel + 0.5 - glyph_x * scale) / (FONT_GLYPH_DRAW_WIDTH * scale);
+                assert!(
+                    fraction * FONT_GLYPH_DRAW_WIDTH < 1.0,
+                    "pixel {pixel} must sample ink texel 0"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn world_list_hides_native_discarded_rows_and_draws_backup_summary_natively() {
+        let assets = MenuAssets::synthetic();
+        let layout = Layout::with_gui_scale(1280, 720, 3);
+
+        let mut backup = entry("MenuFallback", 1_700_000_200_000, 345_678, 19132);
+        backup.display_name = "Native Backup".into();
+        // Internal launch gate only (metadata from level.dat_old).
+        backup.launch_reason = Some("level.dat unavailable; metadata from level.dat_old".into());
+        let current = entry("MenuCurrent", 1_700_000_300_000, 123_456, 19132);
+        let mut invalid = entry("MenuInvalid", 0, 0, 19132);
+        invalid.display_name = "Malformed world".into();
+        invalid.native_visible = false;
+        invalid.launch_reason = Some("neither level.dat nor level.dat_old parses".into());
+
+        assert_eq!(
+            world_summary(&backup),
+            "MenuFallback (11/14/23 10:16 PM, 0.32 MB)"
+        );
+
+        let with_invalid = vertices(
+            (1280, 720),
+            layout,
+            &assets,
+            &[current.clone(), backup.clone(), invalid],
+            None,
+            0.0,
+            Page::WorldList,
+            (0.0, 0.0),
+        );
+        let visible_only = vertices(
+            (1280, 720),
+            layout,
+            &assets,
+            &[current.clone(), backup.clone()],
+            None,
+            0.0,
+            Page::WorldList,
+            (0.0, 0.0),
+        );
+        // The discarded directory adds no row and does not recenter the
+        // listed rows, their overlay phase, or the scrollbar.
+        assert_eq!(with_invalid.len(), visible_only.len());
+        assert!(
+            with_invalid
+                .iter()
+                .zip(&visible_only)
+                .all(|(a, b)| a.position == b.position && a.uv == b.uv && a.color == b.color)
+        );
+
+        // A gated backup row draws exactly like a launchable row with the
+        // same metadata: native white name + summary, no safety reason text.
+        let mut launchable_backup = backup.clone();
+        launchable_backup.launch_reason = None;
+        let launchable = vertices(
+            (1280, 720),
+            layout,
+            &assets,
+            &[current, launchable_backup],
+            None,
+            0.0,
+            Page::WorldList,
+            (0.0, 0.0),
+        );
+        assert_eq!(visible_only.len(), launchable.len());
+        assert!(
+            visible_only
+                .iter()
+                .zip(&launchable)
+                .all(|(a, b)| a.position == b.position && a.color == b.color)
+        );
+
+        // Two rows fit the GUI3 viewport, so there is no scrollbar track
+        // at x = width/2 + 124 (logical 337).
+        let scrollbar_x = 2.0 * 337.0 * 3.0 / 1280.0 - 1.0;
+        assert!(
+            !visible_only
+                .iter()
+                .any(|v| v.color == [0.0, 0.0, 0.0, 1.0] && v.position[0] == scrollbar_x)
+        );
     }
 }

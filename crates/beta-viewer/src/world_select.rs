@@ -32,7 +32,15 @@ pub struct WorldEntry {
     pub version: i32,
     pub spawn: [i32; 3],
     pub regions: Vec<String>,
+    /// Rust-internal loading gate only. `Some` keeps `activate`/`snapshot`
+    /// from ever loading the save, but it is not native UI state: a listed
+    /// world is still drawn with the native white name and summary.
     pub launch_reason: Option<String>,
+    /// Native `hi.b` lists a directory only when `level.dat` (or the
+    /// `level.dat_old` fallback) parses. `discover` retains unlisted entries
+    /// in the catalog for safety/snapshot checks, but the chooser presentation
+    /// must show only entries with this flag set.
+    pub native_visible: bool,
     pub pins: Vec<SourcePin>,
 }
 
@@ -241,6 +249,9 @@ fn invalid_entry(
         spawn: [0; 3],
         regions: vec![],
         launch_reason: Some(reason),
+        // Neither metadata file parsed, so native `hi.b` discards this
+        // directory entirely; it stays only in the safety catalog.
+        native_visible: false,
         pins,
     }
 }
@@ -366,8 +377,9 @@ pub fn discover(root: &Path) -> Result<Vec<WorldEntry>, SelectError> {
             }
         }
         // The preview loader requires level.dat, so a world whose metadata
-        // came from level.dat_old stays visible with native text but cannot be
-        // launched yet (documented safety state, not native parity).
+        // came from level.dat_old keeps this internal launch gate. It is a
+        // valid native-listed world (native `hi.b` applies the same fallback
+        // and shows its normal summary); only launching stays refused.
         let reason = reason.or_else(|| {
             metadata_from_backup
                 .then(|| "level.dat unavailable; metadata from level.dat_old".to_owned())
@@ -388,6 +400,8 @@ pub fn discover(root: &Path) -> Result<Vec<WorldEntry>, SelectError> {
             spawn: metadata.spawn,
             regions,
             launch_reason: reason,
+            // Metadata parsed (primary or backup), so native `hi.b` lists it.
+            native_visible: true,
             pins,
         });
     }
@@ -623,7 +637,56 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["level.dat_old"]
         );
+        // Native-visible with its backup summary, but the internal launch
+        // gate stays: snapshot/activate must never load it (loader needs
+        // a pinned level.dat).
+        assert!(entries[0].native_visible);
         assert!(entries[0].launch_reason.is_some());
+        assert!(snapshot(&entries[0], &root, &root.join("snapshot-out"),).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn discovery_marks_only_parseable_metadata_native_visible() {
+        // Mirrors the C02 parity fixture: MenuCurrent (level.dat),
+        // MenuFallback (level.dat_old only) are listed by native `hi.b`;
+        // MenuInvalid (neither parses) is discarded by native but retained
+        // in the Rust safety catalog with the loading gate set.
+        let root = temp_dir("native-visible");
+        for folder in ["MenuCurrent", "MenuFallback", "MenuInvalid"] {
+            fs::create_dir(root.join(folder)).unwrap();
+        }
+        write_level_details(
+            &root.join("MenuCurrent/level.dat"),
+            "Native Current",
+            30,
+            123_456,
+            19132,
+        );
+        fs::write(root.join("MenuFallback/level.dat"), b"not gzip").unwrap();
+        write_level_details(
+            &root.join("MenuFallback/level.dat_old"),
+            "Native Backup",
+            20,
+            345_678,
+            19132,
+        );
+        fs::write(root.join("MenuInvalid/level.dat"), b"not gzip").unwrap();
+
+        let entries = discover(&root).unwrap();
+        let visible: Vec<&str> = entries
+            .iter()
+            .filter(|entry| entry.native_visible)
+            .map(|entry| entry.folder.as_str())
+            .collect();
+        assert_eq!(visible, ["MenuCurrent", "MenuFallback"]);
+        let invalid = entries
+            .iter()
+            .find(|entry| entry.folder == "MenuInvalid")
+            .expect("invalid save stays in the safety catalog");
+        assert!(!invalid.native_visible);
+        assert!(invalid.launch_reason.is_some());
+        assert!(snapshot(invalid, &root, &root.join("out")).is_err());
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -668,6 +731,7 @@ mod tests {
             spawn: [0; 3],
             regions: vec![],
             launch_reason: None,
+            native_visible: true,
             pins: vec![test_pin("level.dat_old", backup)],
         };
         let snapshot = snapshot(&entry, &saves, &destination).unwrap();
@@ -710,6 +774,7 @@ mod tests {
                 spawn: [0; 3],
                 regions: vec![],
                 launch_reason: Some("missing chunk".into()),
+                native_visible: true,
                 pins: vec![],
             },
             WorldEntry {
@@ -721,6 +786,7 @@ mod tests {
                 spawn: [0; 3],
                 regions: vec![],
                 launch_reason: None,
+                native_visible: true,
                 pins: vec![],
             },
         ];
@@ -771,6 +837,9 @@ mod tests {
             ["alpha", "middle", "zeta"]
         );
         assert!(entries.iter().all(|entry| entry.launch_reason.is_some()));
+        // Retained in the safety catalog, but native `hi.b` discards these
+        // directories, so the presentation must never show a row for them.
+        assert!(entries.iter().all(|entry| !entry.native_visible));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -846,6 +915,7 @@ mod tests {
             spawn: [0; 3],
             regions: vec![],
             launch_reason: None,
+            native_visible: true,
             pins: vec![test_pin("level.dat", original)],
         };
         fs::write(world.join("level.dat"), b"changed level bytes").unwrap();
@@ -877,6 +947,7 @@ mod tests {
             spawn: [0; 3],
             regions: vec![],
             launch_reason: None,
+            native_visible: true,
             pins: vec![test_pin("level.dat", original)],
         };
 
@@ -904,6 +975,7 @@ mod tests {
             spawn: [0; 3],
             regions: vec![],
             launch_reason: None,
+            native_visible: true,
             pins: vec![],
         };
         assert!(
@@ -928,6 +1000,7 @@ mod tests {
                 spawn: [0; 3],
                 regions: vec![],
                 launch_reason: None,
+                native_visible: true,
                 pins: vec![],
             };
             assert!(
@@ -961,6 +1034,7 @@ mod tests {
                 spawn: [0; 3],
                 regions: vec![],
                 launch_reason: None,
+                native_visible: true,
                 pins: vec![test_pin("level.dat", level), test_pin(unsafe_name, b"x")],
             };
             assert!(
@@ -979,6 +1053,7 @@ mod tests {
             spawn: [0; 3],
             regions: vec![],
             launch_reason: None,
+            native_visible: true,
             pins: vec![test_pin("level.dat", level), test_pin("level.dat", level)],
         };
         assert!(

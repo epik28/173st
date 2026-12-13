@@ -843,7 +843,15 @@ fn copy_local_world(
     // created. Discovery is deterministic; only a validated disposable copy
     // reaches the existing bounded scene loader.
     let saves_root = std::path::PathBuf::from(&prism).join("minecraft/saves");
-    let catalog = beta_viewer::world_select::discover(&saves_root)?;
+    // Native `hi.b` discards directories whose metadata does not parse.
+    // Keep them in the safety catalog, but the chooser (drawing, scroll
+    // centering and hit-testing all index this list) only ever sees the
+    // rows native would show. Loading stays gated per-entry inside
+    // `activate`/`snapshot`, so filtering here cannot load an unsafe save.
+    let catalog: Vec<_> = beta_viewer::world_select::discover(&saves_root)?
+        .into_iter()
+        .filter(|entry| entry.native_visible)
+        .collect();
     let Some(selected_index) = choose_world(
         &catalog,
         event_loop,
