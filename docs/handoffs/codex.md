@@ -408,6 +408,110 @@
   передать формат `save_corpus.py`/`save_run.py` исполнителю A01/A02; после
   появления `crates/beta-viewer/examples/save_probe.rs` повторить
   `python3 tools/parity/run.py save --strict` и C02-приёмку.
+## TICKS-001-C01 — нативные oracle очереди и random-tick выборок, corpus и строгие runner (эта сессия)
+
+- Задача: `TICKS-001-C01`; ветка `agents/ticks-c01`, worktree
+  `/home/andrew/173st/ticks-c01`. Модель SubQ Savant 1.4 Free (opencode), без
+  делегирования; чужие worktree, refs и status-JSON не трогались.
+  Родительская ревизия `500666bfe1306c405b3d6d208ab2192d82a073e9`.
+  **SHA коммита C01: `c7c32ea486395a9edb5d626a1bf0995ee263d35a`**
+  (`TICKS-001-C01: native scheduled/random tick oracles, corpus and strict runners`).
+  Этот раздел handoff добавлен следующим коммитом поверх него.
+- Прочитаны полностью `docs/tasks/TICKS-001.md`, `AGENTS.md`, `docs/workflow.md`,
+  `docs/parity-testing.md`, `docs/handoffs/codex.md`; сигнатуры и байткод
+  `fd, qy, yy, uu, gk, ne, lm, ei, wt, bf, cl, xv, kd, gs, c, sn` перепроверены
+  `javap -p -c` по закреплённому JAR.
+- Файлы: `tools/oracle/src/TicksQueueOracle.java`,
+  `tools/oracle/src/TicksRandomOracle.java`,
+  `tools/oracle/ticks_queue_corpus.py`, `tools/oracle/ticks_random_corpus.py`,
+  `tests/fixtures/ticks_queue/{input.tsv,native.tsv,audit.json}`,
+  `tests/fixtures/ticks_random/{input.tsv,native.tsv,audit.json}`,
+  `tests/python/test_ticks_queue_corpus.py`,
+  `tests/python/test_ticks_random_corpus.py`,
+  `tools/parity/ticks_queue_{run,review}.py`,
+  `tools/parity/ticks_random_{run,review}.py`, аддитивные группы
+  `ticks-queue`/`ticks-random` в `tools/parity/run.py`, этот handoff.
+  `crates/*`, A01/A02/A03, C02/C03 и замороженные fixtures не изменялись.
+- JAR SHA до и после каждого нативного захвата:
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`.
+  Class SHA в заголовках: `fd,qy,yy,uu,gk,ne,lm,ei` (queue) и дополнительно
+  `wp,he,ni,vl,or,ri,tl,yq,bk` (random); CodeSource каждого класса проверен
+  через `getProtectionDomain().getCodeSource()`. Bootstrap stdout подавлен.
+- Нативные факты, перепроверенные по байткоду и зафиксированные oracle:
+  `fd.c(IIIII)` всегда создаёт `new qy` (расходует `qy.f` даже при отказе);
+  **важная поправка к тексту карточки**: ветка установки due проверяет не
+  `delay > 0`, а `id > 0` (`iload 4 ifle`), поэтому при `id>0` и
+  `delay=-5`/`worldTime=0` due = -5, а не 0; `delay=0` даёт due=worldTime.
+  Fixture честно хранит `-5` и не ослаблен. Далее: дедупликация по
+  `(x,y,z,id)` в `F`, порядок `E` по `(due,sequence)`, лимит 1000,
+  удаление до callback, y-границы `-8..=135` при постановке и удаление без
+  callback вне `0..127`, remote-путь, переполнение long.
+- C01-Q: **18 сценариев / 43 шага / 23 pump / 38 событий** (26 callback,
+  4 set, 4 вложенных schedule, 4 draw), `qy_f` и `E/F` фиксируются на каждом шаге;
+  `pump-limit-1000` хранит count/first/last, а не 1001 строку.
+  SHA-256: `input.tsv`
+  `b7f31ce0db55f0909beb9129388243f80e013d50b9415b6a796ec4a5926efa7c`,
+  `native.tsv`
+  `7ef3553fce7d8deca881b2bb0e318aec0fe831032f4c5b1107b61307b7273090`,
+  `audit.json`
+  `065affe68ce5c8b14c46ea317d89ad4dc96b3091489b1a72deccf64e02a8092a`.
+- C01-R: **15 кейсов = 12 семейств** (lcg-extremes развёрнут в четыре значения
+  `MIN/MAX/0/-1`), по 80 выборок на кейс = **1200 selection**, **422 draw**,
+  **388 callback**, 2 edit, 13 query, 1 spawn. Один активный `yy` через
+  `AbstractSet` (clear/add no-op), реальный `fd.n()`; `r` — записывающий
+  `Random`; `200` tickable и `201` inert зарегистрированы до создания мира.
+  SHA-256: `input.tsv`
+  `373daa02582b89f6724d816e5bf334abe92b43ded654cf5092bd8a643f39a68a`,
+  `native.tsv`
+  `e89c58193ed8d1be61faddffe6c04f642b21c71171fdd89c17e0dd9eb6cd1f9e`,
+  `audit.json`
+  `02919d659251eb99a95e02d1c90da2f038b7b2cebcb92dec2df7e84c403ae585`.
+- Точные команды и результаты в этой worktree:
+  - `python3 tools/oracle/ticks_queue_corpus.py --live --write` → PASS (один раз;
+    два независимых JVM-захвата байтово совпали), затем
+    `python3 tools/oracle/ticks_queue_corpus.py` и `--live` → PASS;
+  - `python3 tools/oracle/ticks_random_corpus.py --live --write` → PASS (один раз),
+    затем `python3 tools/oracle/ticks_random_corpus.py` и `--live` → PASS;
+  - `python3 -m unittest tests.python.test_ticks_queue_corpus -v` → **10 PASS**;
+  - `python3 -m unittest tests.python.test_ticks_random_corpus -v` → **10 PASS**
+    (пины, формы, JAR/class hash, отсутствующие/лишние/переставленные строки,
+    одиночные мутации, drift входа, not_implemented, отсутствие save-доступа);
+  - `python3 tools/parity/run.py ticks-queue --strict` → `not_implemented`,
+    exit 1; `python3 tools/parity/run.py ticks-random --strict` →
+    `not_implemented`, exit 1 (Rust-зондов A01 ещё нет, `pass` невозможен);
+  - `python3 tools/parity/ticks_queue_review.py <report>` → PASS
+    (`status=not_implemented; cases=18`);
+    `python3 tools/parity/ticks_random_review.py <report>` → PASS
+    (`status=not_implemented; cases=15`);
+  - регрессии замороженных контрактов: `python3 tools/oracle/fluids_tick_corpus.py`
+    → PASS, `python3 tools/oracle/water_tick_corpus.py` → PASS,
+    `python3 -m unittest tests.python.test_fluids_tick_corpus
+    tests.python.test_water_tick_corpus tests.python.test_water_schedule_corpus`
+    → 26 PASS;
+  - `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS.
+    Полный `python3 tools/check.py` намеренно не запускался (его выполняет
+    координатор при приёмке).
+- Что доказано: эталон получен вызовом настоящих `fd.c/fd.a(Z)/fd.n/qy/gk/uu`
+  закреплённого клиента на синтетических in-memory byte-array чанках, а не
+  переписанной формулой; два независимых JVM-прогона идентичны; JAR и каждый
+  class проверены до вызова; Python-checker отвергает неверный JAR/class hash,
+  пропуск/лишнюю/переставленную строку, одиночные мутации полей и drift входа;
+  strict-группы без Rust-зондов честно `not_implemented` с ненулевым кодом.
+- Ограничения: Rust `ticks_queue_probe`/`ticks_random_probe` и A01 не
+  реализованы, поэтому сравнение Rust↔native не выполнялось. Порядок обхода
+  `HashSet` активных чанков не объявлен контрактом: C01-R использует ровно один
+  чанк. Синтетические `uu` 200/201 и временная маршрутизация выборок через
+  recorder проверяют только `fd.n`, не поведение реальных блоков; исходный
+  реестр восстанавливается после каждого кейса. Снимок очереди/RNG для
+  сохранения и NBT принадлежит SAVE-001 и здесь не определялся. Серверный JAR
+  отсутствует; всё снято с клиентского JAR. C02 (огонь/грибы) и C03
+  (интеграция/приёмка) не входят в эту карточку. Мульти-чанковый порядок,
+  потоковая загрузка и полная симуляция мира не покрыты.
+- Следующий шаг: A01 реализует `tick_queue.rs`, `random_tick.rs`,
+  `random_block_runtime.rs` и зонды `ticks_queue_probe`/`ticks_random_probe` по
+  зафиксированному протоколу; затем C03/координатор выполняет
+  `python3 tools/parity/run.py ticks-queue --strict`,
+  `python3 tools/parity/run.py ticks-random --strict` на общей ревизии.
 
 ## ENTITIES-001-C01 — нативный oracle мобов/сущностей и строгий corpus (эта сессия)
 
