@@ -1,5 +1,77 @@
 # Отчёт Gemini / agy
 
+## ENTITIES-002-A01 — Rust-геометрия моделей мобов и strict probe (эта сессия)
+
+- Задача: `ENTITIES-002-A01`; ветка `agents/entities-render-a01`, worktree
+  `/home/andrew/173st/entities-render-a01`; модель SubQ Savant 1.4 Free (opencode),
+  без делегирования; чужие worktree, refs, фикстуры и статусы не трогались.
+- **SHA коммита с кодом: `29e566ee561fbcdcf8ed79c8c99ca3d495e075ed`**
+  (`ENTITIES-002-A01: hardcoded native mob model geometry and strict probe`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью `docs/tasks/ENTITIES-002.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/handoffs/codex.md` (раздел ENTITIES-002-C01),
+  `docs/handoffs/agy.md`, `tests/fixtures/entities_render/provenance.md`,
+  `tools/parity/entities_render_run.py`, а также замороженный
+  `tests/fixtures/entities_render/native.tsv`.
+- Файлы: новый `crates/beta-view/src/mob.rs`, аддитивная строка `pub mod mob;`
+  в `crates/beta-view/src/lib.rs`, новый
+  `crates/beta-view/examples/mob_model_probe.rs`, этот handoff. `beta-viewer`,
+  `beta-core`, `tools/*`, Cargo/lockfile, фикстуры и чужие статусы не менялись.
+  Фикстуры после всех прогонов имеют прежние SHA: `native.tsv 2aa5bfc4…8c9e`,
+  `audit.json 867d2778…998d`, `provenance.md fe9c758a…806e`.
+- Что сделано:
+  - `MobKind` берётся из `beta_core::entities::registry`; собственного списка
+    имён мобов нет. Публичные типы `MobVertex`, `MobQuad`, `MobPart`, `MobModel`,
+    `MobError` и `model(kind) -> &'static MobModel` соответствуют карточке.
+  - Таблица 28 частей / 168 квадов / 672 вершин жёстко закодирована в Rust
+    (static-массивы; decimal-литералы с точным round-trip до исходных f32-битов,
+    включая восемь `-0.0`); в runtime фикстура не читается.
+  - `append_posed_vertices` рисует только `rendered`-части в фиксированном
+    порядке, проверяет конечность position/yaw, атомарен и ограничен 600
+    вершинами. Поза: `p = position + Ry(yaw)*(rp*0.0625 + Rz*Ry*Rx*(v*0.0625))`;
+    нулевые повороты/переносы — точные тождества, сохраняющие биты.
+  - `mob_model_probe` читает ровно 4 строки `<Mob>\t<native_model_class>`,
+    проверяет порядок Creeper,Pig,Sheep,Zombie и класс каждой модели, затем
+    выдаёт полный native.tsv-совместимый TSV (header constants из C01: 4 case +
+    28 part + 672 vertex). Любая ошибка — пустой stdout, диагностика в stderr,
+    exit 2; вывод накапливается до успеха.
+- Точные команды и результаты в этой worktree на `29e566e`:
+  - `cargo test --locked --offline -p beta-view mob` → PASS: 9 тестов
+    (`raw_table_matches_native_fixture_bit_for_bit`, `negative_zero_is_preserved`,
+    `rendered_mask_matches_native_counts`, `posed_vertex_count_is_600`,
+    `zero_angles_match_scale_formula_exactly`, `quarter_turn_z_maps_x_to_y`,
+    `rotation_point_is_translated_after_rotation`,
+    `yaw_rotates_the_whole_part_around_the_entity_origin`,
+    `posed_vertices_are_finite_and_bounded`), 0 failed.
+  - `cargo test --locked --offline -p beta-view --all-targets` → PASS: 70 lib
+    (9 новых) + 3 теста probe-примерa, 0 failed.
+  - `printf 'Creeper\til\nPig\teh\nSheep\tmw\nZombie\tej\n' | cargo run --locked --offline -q -p beta-view --example mob_model_probe > /tmp/opencode/mob-probe-final.tsv`
+    → exit 0; `cmp /tmp/opencode/mob-probe-final.tsv tests/fixtures/entities_render/native.tsv`
+    → **PASS: байтово идентично**, 49 921 байт, 722 строки; SHA-256 обеих сторон
+    `2aa5bfc45b52c1cd0ceb3931499fa526df107afef385558ca202215437ae8c9e`.
+  - `cargo clippy --locked --offline -p beta-view --all-targets -- -D warnings`
+    → PASS; `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS.
+  - Полный `python3 tools/check.py` намеренно не запускался (запрещён задачей;
+    его выполняет координатор). `tools/parity/run.py entities-render --strict`
+    не запускался: это приёмка C02.
+- Что доказано: Rust-таблица побитово равна замороженному native-корпусу
+  (включая `-0.0` и маску rendered 6/6/6/7), probe на закреплённом входе
+  выдаёт байтово идентичный native.tsv, posed-вершины всех четырёх моделей
+  дают ровно 600 вершин и конечные ограниченные координаты. Это model-space
+  CPU-геометрия, а не отрисовка и не пиксельный паритет.
+- Ограничения: нет viewer-runtime, текстур, opaque-пасса и A02; нет анимации
+  конечностей, saddle/fur/armor passes, сущностей/мира в probe. UV не
+  переворачиваются. `p` не заявлен native-пикселем: C01 фиксирует только
+  raw-геометрию; преобразование реализовано по формуле карточки.
+  В `docs/tasks/status/agy.json` записи `ENTITIES-002` нет, поэтому она не
+  выдумывалась. Отметка `agent_session.py start agy` не ставилась: ветка
+  `agents/entities-render-a01` не совпадает с ожидаемой `agy/development`.
+- Следующий шаг: координатору принять `29e566e…`; A02 подключает
+  `append_posed_vertices` к viewer runtime/рендеру, затем C02 выполнит
+  `python3 tools/parity/run.py entities-render --strict`,
+  `python3 tools/parity/verify_report.py artifacts/parity/entities-render/run-*/report.json --protocol`
+  и общую приёмку.
+
 ## ENTITIES-001-A01 — нативные decision-модели сущностей и strict-зонд (эта сессия)
 
 - Задача: `ENTITIES-001-A01`; worktree `/home/andrew/173st/entities-a01`, ветка
