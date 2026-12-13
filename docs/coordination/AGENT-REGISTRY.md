@@ -69,10 +69,13 @@ POPULATE-001-C01 (исполнитель, `populate-c01/`), SURVIVAL-001-C01 (и
 LIGHT-UPDATE-002. Все шесть разведок закрыты принятыми карточками:
 SURVIVAL-001 (`27187b0`), ENTITIES-002 (`ad40170`), MENU-PARITY-001 (`1ec1c04`),
 SAVE-001 (`f4e8a1e`), LIGHT-UPDATE-002-C01-EXT и TICKS-001 (`500666b`).
-POPULATE-C01 принят (`b15b962`, 35 кейсов). Сейчас работают исполнители:
-POPULATE-A01 (`populate-a01/`), SURVIVAL-C01 (`survival-c01/`),
-ENTITIES-RENDER-C01 (`entities-render-c01/`), MENU-PARITY-C01 M1–M5
-(`menu-parity-close/`), SAVE-C01 (`save-c01/`), TICKS-C01 (`ticks-c01/`). Все работают в фоне;
+Приняты C01-пакеты: POPULATE-C01 (`b15b962`, 35 кейсов), ENTITIES-002-C01
+(`c9062f7`, 704 строки) и SURVIVAL-C01 (`4449d28`, печь 17 кейсов и прочность
+2591 строка); основная ветка проходит 401 тест.
+Сейчас работают исполнители: POPULATE-A01 (`populate-a01/`),
+ENTITIES-RENDER-A01 (`entities-render-a01/`), SURVIVAL-A01 (`survival-a01/`),
+SURVIVAL-A02 (`survival-a02/`), MENU-PARITY-C01 M1–M5 (`menu-parity-close/`),
+SAVE-C01 (`save-c01/`), TICKS-C01 (`ticks-c01/`). Все работают в фоне;
 координатор ждёт отчётов и не дублирует их работу.
 
 ## Известная особенность свежих worktree
