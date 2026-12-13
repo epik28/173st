@@ -309,6 +309,105 @@
   (`apply_damage` + `durability_probe.rs`); после их коммитов выполнить
   `python3 tools/parity/run.py furnace --strict` и
   `python3 tools/parity/run.py durability --strict`.
+## SAVE-001-C01 — нативный oracle сохранения/перезагрузки, corpus и строгий runner (эта сессия)
+
+- Задача: `SAVE-001-C01`; ветка `agents/save-c01`, worktree
+  `/home/andrew/173st/save-c01`. Модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Родительская ревизия `500666b`. **SHA коммита C01:
+  `56e7f5dd9cd6ad94205d56b71248adbf037cf339`** (`SAVE-001-C01: native
+  save/reload oracle, pinned corpus and strict runner`); этот handoff добавлен
+  следующим коммитом.
+- Прочитаны полностью `docs/tasks/SAVE-001.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/parity-testing.md`, `docs/handoffs/codex.md`;
+  сигнатуры и bytecode ключевых методов проверены `javap -p -c` по закреплённому
+  клиентскому JAR.
+- Файлы: `tools/oracle/src/SaveOracle.java`,
+  `tools/oracle/src/SaveVerify.java`, `tools/oracle/save_corpus.py`,
+  `tools/parity/save_run.py`, `tools/parity/save_review.py`, аддитивные группы
+  `save` в `tools/parity/run.py` и dispatch в `tools/parity/verify_report.py`,
+  `tests/fixtures/save/{live.tsv,native.tsv,audit.json,provenance.md}`,
+  `tests/python/test_save_runner.py`, раздел в `tools/oracle/README.md`, этот
+  handoff. Rust-код, `crates/*`, чужие worktree/refs/status-JSON не трогались.
+- Read-only boundary: пользовательский мир только `stat/read/hash/copy`.
+  `artifacts/user-world-postplay.sha256` (локальный ignored baseline)
+  сверяется до и после каждого захвата и в конце runner'а: `level.dat`
+  `8c243f2e…`, `level.dat_old` `082f3cb1…`, регионы `8671b7d8…`, `ffbf3720…`,
+  `95300792…`, `f48c1f90…`. Ни один native save class не получает source path
+  (`fm/mx` пишут `session.lock`, `qj` открывает `"rw"`); все прогоны идут на
+  копиях под `artifacts/` с маркерами `.save-input-copy`/`.save-case-copy`.
+- JAR SHA: `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`.
+  `SaveOracle` пиннит 18 классов (`mx,fm,ld,to,qj,hz,rj,as,ij,nu,ei,sn,ls,gs,lm,fd,xa,uu`),
+  SHA каждого `.class` и `CodeSource`; при неверном JAR/классе отказывает.
+  Синтетический `W extends fd` создан через `Unsafe` (reflection, чтобы
+  компилировалось с `--release 8`): `fd.w=mx`, `fd.x=ei`,
+  `fd.t=xa.a(0)` после `xa.a(0).e()`, `fd.v=fake cl`, списки `C/d`;
+  `Class.forName("uu")` до создания `gs`. Настоящие вызовы:
+  `mx(File,String,boolean)`, `mx.a(ei,List)`, `fm.c()`, `ld(File)`,
+  `ld.a(fd,int,int)`, `ld.a(fd,lm)`, `to.a(lm,fd,nu)`, `qj.a(int,int)`,
+  `qj.b(int,int)`, `rj.*`, `as/ij/nu`, `ei(nu)`, `gs(fd)`, `sn.e(nu)`,
+  `gs.a/b(nu)`, `lm.a/b(...)`, `fd.r/x()`, `xa.a/e()`. GUI/LWJGL, source world и
+  server JAR не используются.
+- Corpus `tests/fixtures/save/live.tsv`: ровно строки карточки
+  (`save-block-01` edit (0,0,3,10,4) 1→3; `save-player-01` Pos
+  `-9.0,66.62000000476837,-5.0`, Health 17, Air 321, Fire -80, inventory
+  `0:1:5:0;35:17:2:3`; `save-both-01` обе строки). `66.62000000476837` пишется
+  в NBT точными битами (`0x4050a7ae14800000`); колонка spawn `(-9,-5)` в чанке
+  `(-1,-1)` проверена как air на y=65..67 (песок до y=64) и это записано в audit.
+  Target chunk (0,0) имеет пустые `Entities`/`TileEntities`, блок (3,10,4)=1.
+- Протокол: `SaveOracle` делает первый bounded save (chunk через
+  `ld.a(w,lm)`, player/metadata через `mx.a(ei,List)`), перечитывает нативным
+  read-path, проверяет player и chunk, делает вторую ограниченную правку
+  (block (4,10,4) 1→3 и Health 17→18), сохраняет и перечитывает снова
+  (`reload_native=ok`). Строка канонического сравнения (10 полей): case_id,
+  canonical typed `level.dat` projection без Player/LastPlayed/SizeOnDisk,
+  player projection (Pos raw f64 bits, Health/Air/Fire, main slots 0–35 по
+  Slot/id/Count/Damage; armor opaque), точный SHA Level NBT, SHA decompressed
+  target region record, logical прочих слотов, last_played_status,
+  size_on_disk_status, reload_native, reload_rust. Сжатые байты, timestamps,
+  числовые LastPlayed/SizeOnDisk не сравниваются.
+- Точные команды и результаты:
+  - `python3 tools/oracle/save_corpus.py --live --write` (один раз; два
+    независимых JVM-прогона сравниваются) → PASS, cases=3;
+  - `python3 tools/oracle/save_corpus.py` → PASS (static pins);
+  - `python3 tools/parity/run.py save --strict` → **not_implemented**, exit 1
+    (Rust `save_probe` отсутствует; native oracle выполнен и совпал с пином);
+  - `python3 tools/parity/verify_report.py artifacts/parity/save/run-osy91oro/report.json --protocol`
+    → PASS: mutations rejected=9, ignored=1 (timestamp);
+  - `python3 -m unittest tests.python.test_save_runner -v` → **13 PASS**
+    (пины/классы, corpus-форма и отказ missing/extra/reordered/duplicate,
+    NBT-парсер, Level/player projections, region timestamp-vs-payload,
+    comparator masking reload_rust и мутации полей, неверный JAR, неверный
+    class pin, timeout, strict not_implemented);
+  - `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS.
+    Полный `python3 tools/check.py` намеренно не запускался.
+- Хеши фикстур: `live.tsv` (corpus)
+  `f412509128357001c5411b96494533e81d11a12f4a5d75e0379f8c28a3ef5b78`,
+  `native.tsv` (canonical rows)
+  `6fcbfca9b4b46ed8ad6516031795f797a1cb46197d7656c4a5e591e140196f84`,
+  `SaveOracle.java`
+  `92ade11c4c43bc3594975cec253026c9142e91ec825716fac31be7a117a6d2d2`,
+  `SaveVerify.java`
+  `121b8e57d642c10edb032f61e00338283f4a891e70db3374a8dcb4aee1701201`.
+  Два независимых native прогона дали побайтово одинаковые canonical rows.
+- Что доказано: настоящий закреплённый save handler пишет и перечитывает
+  bounded chunk+player сессию на одноразовых копиях; `mx.a(ei,List)` обновляет
+  version/LastPlayed/SizeOnDisk и делает rotation `level.dat`; `ld.a(fd,lm)`
+  пишет target chunk через `to/qj/hz`; нативный reload и вторая правка
+  продолжают сессию; native `gs.d` теряет `Score` (зафиксированный факт);
+  source world и pristine копии не изменяются; любая мутация канонического поля
+  или отсутствие Rust-зонда не даёт `pass`.
+- Ограничения: один chunk в одном существующем регионе и один player compound;
+  нет entities/tile entities, DIM-1, новых регионов, streaming, production
+  overwrite. Light reconciliation для меняющих opacity правок, armor changes,
+  Dimension/Sleeping/Spawn и Rust continuation не входят. Rust `save_probe`
+  ещё не существует, поэтому strict-группа честно `not_implemented` с
+  ненулевым кодом. Сжатые region/gzip байты и timestamps у Java и Rust
+  принципиально различаются; сравниваются только decompressed payload и
+  логические слоты.
+- Следующий шаг: координатору принять `56e7f5dd9cd6ad94205d56b71248adbf037cf339`,
+  передать формат `save_corpus.py`/`save_run.py` исполнителю A01/A02; после
+  появления `crates/beta-viewer/examples/save_probe.rs` повторить
+  `python3 tools/parity/run.py save --strict` и C02-приёмку.
 
 ## ENTITIES-001-C01 — нативный oracle мобов/сущностей и строгий corpus (эта сессия)
 
