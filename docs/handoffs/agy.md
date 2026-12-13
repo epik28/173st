@@ -71,6 +71,92 @@
   `python3 tools/parity/run.py entities-render --strict`,
   `python3 tools/parity/verify_report.py artifacts/parity/entities-render/run-*/report.json --protocol`
   и общую приёмку.
+## SURVIVAL-001-A02 — generic item durability state machine и strict probe (эта сессия)
+
+- Задача: `SURVIVAL-001-A02`; worktree `/home/andrew/173st/survival-a02`, ветка
+  `agents/survival-a02`; модель SubQ Savant 1.4 Free (opencode), без делегирования.
+  Родительская ревизия `4449d28` (SURVIVAL-001-C01 принят). Чужие worktree, refs,
+  fixtures, oracle/runner и статусы не трогались.
+- **SHA коммита с кодом: `192e4f925e22ff98da26c32a327816b158d8c212`**
+  (`SURVIVAL-001-A02: generic native item durability state machine and strict probe`).
+  Этот handoff записан следующим коммитом; его SHA выводится Git и сообщён
+  координатору в итоговом отчёте.
+- Файлы: `crates/beta-core/src/items.rs` (аддитивное расширение),
+  новый `crates/beta-core/examples/durability_probe.rs`, новый
+  `crates/beta-core/tests/durability_fixture.rs`, этот handoff. `lib.rs` не менялся
+  (модуль `items` уже экспортирован; `lib.rs` в этой сессии принадлежит
+  параллельному A01). Замороженные `tests/fixtures/durability/*` не изменялись:
+  `input.tsv` `bd64fdc7…25df`, `native.tsv` `e4cd8492…78cc`,
+  `audit.json` `bdfbc313…1447`, `provenance.md` `06ecba9e…0138`.
+- Реализация: `ItemStack::apply_damage(amount: i32, holder: DamageHolder) ->
+  DamageOutcome` повторяет нативный `iz.a(int,sn)`: non-damageable — полный
+  no-op; иначе `damage += amount` без clamp (signed i32, wrapping как Java
+  int); при `damage > max` — stat `jl.F[id]` только для player, `count--` ровно
+  на ОДИН предмет (с saturating до 0), `damage = 0`, стек никогда не становится
+  null. `DamageOutcome { broke_item, stat_item }`. Добавлены `damageable()`,
+  `damaged()`, `max_damage()`, `signed_damage()`; существующий `damage() -> u16`
+  сохранён (отрицательное нативное значение насыщается в 0, точное доступно
+  через `signed_damage()`).
+  `ItemStack::from_native_fields` воспроизводит нативный конструктор
+  `iz(id,count,damage)` и намеренно не навязывает stack limit, потому что oracle
+  наблюдает count 2 у инструмента с max_stack 1; обычные inventory-пути
+  по-прежнему отвергают такие стеки. Все прежние stack-limit/max-damage API и
+  тесты не изменены и проходят.
+- Probe: читает ровно `durability-v1` вход (8 строк в фиксированном порядке
+  ключей), строго проверяет ASCII/LF/final LF, канонические decimal, домены
+  `ids` 0..31999 strictly increasing, `counts` 1..64, `holders` unique
+  none/player, `repeat_until_break` 0..64 и 64-lowercase-hex JAR. Строит матрицу
+  `ids × counts × damages × amounts × holders`, затем `repeat_until_break` по
+  каждому ID (count=repeat, damage 0, amount 1, player). Выдаёт только точный
+  native record format
+  (`case id event count_before damage_before count_after damage_after max_damage
+  damageable stat_event`). Весь вывод накапливается в `String` до успеха:
+  поздняя ошибка → пустой stdout, диагностика в stderr, exit 2.
+- Точные команды и результаты в этой worktree:
+  - `cargo test --locked --offline -p beta-core` → **PASS**: 237 lib-тестов,
+    9 durability integration-тестов, все прочие integration/doc-таргеты,
+    0 failures;
+  - `cargo test --locked --offline -p beta-core --test durability_fixture -- --nocapture`
+    → **9 PASS**;
+  - `cargo test --locked --offline -p beta-core --example durability_probe`
+    → **3 PASS**;
+  - `cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings`
+    → PASS; `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS;
+  - `./target/debug/examples/durability_probe < tests/fixtures/durability/input.tsv
+    > /tmp/opencode/durability-rust.tsv` + `cmp ... tests/fixtures/durability/native.tsv`
+    → **PASS: byte-identical**; оба файла SHA-256
+    `e4cd8492b467b757ff7b4e5217532f4f0fbf26415e9e44e93a756c26fd0f78cc`,
+    2591 строка данных + header;
+  - `python3 tools/parity/run.py durability --strict` → **pass**,
+    `mismatch_count=0`, `first_mismatch=None`, `case_count=288`, `row_count=2591`,
+    `rust_dirty=false`, `rust_revision=192e4f925e22ff98da26c32a327816b158d8c212`,
+    `reference_output_sha256 == rust_output_sha256 == e4cd8492…78cc`, отчёт
+    `artifacts/parity/durability/run-zldg056a/report.json`;
+  - `python3 tools/parity/durability_review.py
+    artifacts/parity/durability/run-zldg056a/report.json --protocol` → **PASS**:
+    status pass, 288 cases, 2591 rows, reference SHA `e4cd8492…78cc`,
+    8 verified processes; protocol-мутации (неверный JAR, изменённый class,
+    5 мутаций fixture) отклонены;
+  - полный `python3 tools/check.py` намеренно не запускался: его выполняет
+    координатор на приёмке.
+- Что доказано: все 2591 нативных строки (288 matrix + 2303 repeat)
+  воспроизводятся байтово, и это независимо подтверждено strict
+  parity-runner'ом. Fixture-тесты покрывают рёбра amount -1/0/1/max/max+1,
+  count 1/2, damage 0/max-1/max, holders none/player, repeat_until_break до
+  count 0 и non-damageable: отрицательный damage без clamp, ровно один расход
+  предмета на break, stat только для player.
+- Ограничения: только generic damage/break state machine одного стека; нет
+  caller-логики удаления пустого слота из inventory, attack/block/armor call
+  sites, NBT persistence, GUI durability overlay, viewer-интеграции (A04) и
+  death/respawn (C02/A03). `damage()` скрывает отрицательное нативное значение
+  (возвращает 0), точное значение доступно через `signed_damage()`.
+  `from_native_fields` разрешает count выше stack limit намеренно ради нативной
+  матрицы, это не валидный inventory-стек. В `docs/tasks/status/agy.json` записи
+  `SURVIVAL` нет, и она не выдумывалась. Отметка `agent_session.py start agy` не
+  ставилась: ветка `agents/survival-a02` не совпадает с ожидаемой
+  `agy/development`.
+- Следующий шаг: координатору принять `192e4f925e22ff98da26c32a327816b158d8c212`
+  и выполнить приёмку карточки; после A01/A02 возможна viewer-интеграция A04 и C03.
 
 ## ENTITIES-001-A01 — нативные decision-модели сущностей и strict-зонд (эта сессия)
 
