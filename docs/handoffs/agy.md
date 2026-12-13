@@ -122,6 +122,144 @@
 - Следующий шаг: координатору принять `5fc535a…`; C02 (M6–M8) выполняет
   pixel-policy, paired native/Rust отчёт и закрывает расхождения по
   зафиксированным кадрам.
+## SURVIVAL-001-A03 — death/respawn core, strict probe и byte-parity с C02 (эта сессия)
+
+- Задача: `SURVIVAL-001-A03`; worktree `/home/andrew/173st/survival-a03`, ветка
+  `agents/survival-a03`; модель Muse Ember 1.1 Free (opencode), без
+  делегирования. Родительская ревизия `6782305` (приняты SURVIVAL-001-C01,
+  A01 furnace, A02 items durability и C02 death/respawn oracle на 30 кейсов /
+  579 строк); их контракты и fixtures не переоткрывались, viewer не менялся.
+  Чужие worktree, refs и статусы не трогались.
+- **SHA коммита с кодом: `1c40c1c4ff658420531b4cc3e8a71b24306973eb`**
+  (`SURVIVAL-001-A03: native death/respawn state machine and strict probe`).
+  Этот handoff записан следующим коммитом; его точный SHA выводится Git и
+  сообщён координатору в итоговом отчёте.
+- Прочитаны полностью `docs/tasks/SURVIVAL-001.md` (разделы A03 и C02),
+  `AGENTS.md`, `docs/workflow.md`, обе handoff-цепочки,
+  `tools/parity/death_respawn_run.py`,
+  `tests/fixtures/death_respawn/provenance.md`, а также замороженные
+  `input.tsv`/`native.tsv`, `tools/oracle/src/DeathRespawnOracle.java` и
+  корпус `death_respawn_corpus.py`. Порядок вызовов сверен по bytecode
+  `javap -p -c` закреплённого JAR (read-only) для `ls`, `gs`, `sn`, `ix`,
+  `dw`, `dc`, `ch`, `ve`, `jl` и `net.minecraft.client.Minecraft`.
+- Файлы: новый `crates/beta-core/src/death.rs`, аддитивная строка
+  `pub mod death;` в `crates/beta-core/src/lib.rs`, новый
+  `crates/beta-core/examples/death_probe.rs`, новый
+  `crates/beta-core/tests/death_fixture.rs`, этот handoff. Замороженные
+  `tests/fixtures/death_respawn/*` не изменялись: `input.tsv`
+  `b3fdfe3c…fd50`, `native.tsv` `8d2b774e…c996`.
+- Реализация `death.rs`:
+  - урон строго в нативном порядке `gs.a(sn,int)` (пропуск при
+    `health <= 0` или `amount == 0`, stat `jl.x`=2021) -> `ls.a(sn,int)`
+    (cooldown `by > E/2`: отклонение при `amount <= au`, иначе только
+    разница `amount-au` без сброса `Z/by/aa/ab`; свежий удар ставит
+    `Z=Y`, `by=E`, `aa=ab=10`) -> `gs.b(int)` -> `ls.b(int)`;
+  - броня: очки `ix.f()` через принятый `armor_equipment::properties`
+    (projection/max по 20 нативным ID), `weighted = amount*(25-points)+bO`,
+    Java-семантика деления/остатка (включая отрицательный amount),
+    износ `ix.e(int)` через принятый `items::ItemStack::apply_damage`
+    со stat `jl.F[id]=16973824+id` при поломке и опустошением слота;
+    частицы типа 2 и звук `random.hurt` (volume 1.0, pitch из двух
+    `nextFloat`) только на свежем ударе;
+  - смерть `ls.b(sn)`/`gs.b(sn)`: credit атакующему (`jl.A`=2024 только
+    игроку), `ah=true`, частицы типа 3, размеры 0.2x0.2, дропы главного
+    инвентаря 0..35 затем брони 0..3 через `world.b(hl)` (spawn + stat
+    `jl.v`=2011 на стек, IDs/count/damage сохранены), курсор не дропается,
+    `bf=0.1`, stat `jl.y`=2022. Прямой `drop`-сценарий вызывает тот же путь;
+  - таймеры `ls.U()`: `ae/aa/by` уменьшаются только если положительны,
+    при `health <= 0` растёт `ad`, при `ad > 20` на каждом тике -
+    `aa()` (пустой для игрока) + `K()` + 20 частиц `explode`;
+    `gs.K()` ставит `be=true` и дропает только курсор последовательно
+    через контейнеры `d`, затем `e` (spawn и stat drop). Случайный расход
+    воспроизведён точно: `nextInt(1000)` на каждый тик, звук - 2 float,
+    thrown-дроп - 2 float, placed-дроп - 4 float, частицы - полярный
+    `nextGaussian` (спареное значение кэшируется в состоянии игрока);
+  - `Random.nextGaussian` использует `StrictMath.log`, поэтому в Rust
+    реализован fdlibm `e_log.c` с константами из битовых паттернов:
+    `f64::ln` glibc расходится с Java на 1 ulp для части `s` и ломал бы
+    биты частиц. `sqrt` - IEEE-точный, деление/умножение полярного метода
+    идут в Java-порядке. Сид игрока - `0xC02` как у oracle;
+  - respawn `Minecraft.a(boolean,int)`: `bed_query` только при
+    `!keep_bed`, четыре `chunk_load` вокруг кровати, `gs.a(fd,br)`
+    (`ve.f` при валидном блоке кровати; иначе `tile.bed.notValid`),
+    fallback на spawn `(0,64,0)`, provider, `d/v`, удаление старого,
+    создание нового (шаблон скаляров из oracle-конструкции), `t_()`
+    (`Y=20`, `ad=0`), при кровати `bed_set`+`pos_set` (X/Z `+0.5`, Y `+0.1`,
+    итоговая позиция Y с прибавлением eye height 1.62), controller/world
+    add, `player_v`, загрузочный цикл (`Respawning`/`Building terrain`/
+    провайдер/spawn/`Simulating world for a bit`/`p`), закрытие экрана
+    `ch` через `Minecraft.a(null)`. Кнопка `ch.a(ke f=1)` идёт через
+    `dc.p_()` (`keep_bed=false`, dimension 0) и только потом второй
+    `Minecraft.a(null)`;
+  - экран `Minecraft.a(da)`: `screen_before`, `stats c`, при null-аргументе
+    `ch` только если текущий `Y <= 0` (кнопки `1:Respawn:true|2:Title menu:false`),
+    иначе фокус; явный `SpyScreen` даёт `screen_init 854x480`;
+  - вход только через валидирующие конструкторы: домены полей как у
+    замороженного парсера (health -100..100, таймеры 0..1000, deathTime
+    0..10000, amount -100..100, ticks 0..200, dimension -1..1, координаты
+    кровати в пределах корпуса), стеки - принятый
+    `items::ItemStack::from_native_fields`. Любая ошибка - до мутации;
+    частично построенного состояния нет.
+- Probe читает ровно frozen input: ASCII/LF/финальный LF, лимиты
+  8 MiB / 100000 строк / 4096 кейсов, точный header, канонические decimal,
+  уникальные case ID, кросс-правила сценариев (amount только damage,
+  ticks только damage/timers, bed-поля только respawn/button и т.д.).
+  Весь вывод собирается в `String` до успеха: поздняя ошибка даёт
+  пустой stdout, диагностику в stderr и exit 2.
+- Точные команды и результаты на `1c40c1c`:
+  - `cargo test --locked --offline -p beta-core` -> **PASS**: 244 lib-теста
+    (включая 7 новых death unit-тестов), `death_fixture` 11, все прочие
+    integration/doc-таргеты, 0 failed;
+  - `cargo test --locked --offline -p beta-core --example death_probe`
+    -> **PASS: 3 теста** (полный frozen replay, поздние ошибки, каноника);
+  - `cargo test --locked --offline -p beta-core --test death_fixture`
+    -> **PASS: 11 тестов** (включая тот же frozen replay через probe-модуль);
+  - `cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings`
+    -> PASS; `cargo fmt --all -- --check` -> PASS; `git diff --check` -> PASS;
+  - `cargo build --locked --offline -p beta-core --example death_probe` +
+    `./target/debug/examples/death_probe < tests/fixtures/death_respawn/input.tsv
+    > /tmp/opencode/death-rust2.tsv` + `cmp /tmp/opencode/death-rust2.tsv
+    tests/fixtures/death_respawn/native.tsv` -> **PASS: байтово идентично**,
+    exit 0, stderr пуст, 53129 байт / 581 строка (префикс+header+579 строк
+    данных); SHA-256 обеих сторон
+    `8d2b774e9173f30a337eb70bfd9f7bb065e0da93d9ab9174f58f3a6c4384c996`;
+  - дублирование первой строки кейса в конец копии входа ->
+    exit 2, stdout 0 байт, stderr
+    `death_probe: input row 32: invalid or duplicate case ID`;
+  - полный `python3 tools/check.py` и `tools/parity/run.py death-respawn
+    --strict` намеренно не запускались: запрещены/не входят в назначение
+    этой карточки, их выполняет координатор на приёмке.
+- Что доказано: все 30 кейсов / 579 строк C02 воспроизводятся байтово -
+  порядок armor -> health -> death, cooldown и отрицательный урон,
+  поломка брони, дропы inventory/armor/cursor с ID/count/damage,
+  таймеры `ad/ae/aa/by/ah/be`, частицы и звуки с точными float-битами,
+  переходы respawn/button/screen во всех записанных ветках кровати,
+  spawn и dimension. Unit-тесты сами по себе не являются приёмкой -
+  доказательство выше именно byte-comparison probe-вывода.
+- Ограничения: только синтетическое окружение oracle (spawn `(0,64,0)`,
+  difficulty 3, игрок `(0.5,64,0.5)`, атакующий-игрок `(5,64,0)`, сид
+  `0xC02`, spy-провайдер/контроллер/контейнеры); нет viewer-интеграции,
+  рендера/GUI-пикселей, сохранений/NBT, сети и полного игрового цикла.
+  Ветви воды/утопления/bubble/splash в `ls.U()`/`sn.U()` синтетическим
+  миром не берутся (запросы материала/solid дают false вне клетки кровати)
+  и потому не моделируются как события - расход Random при этом нулевой,
+  что подтверждено fixture. Атакующий не-игрок (difficulty-коррекция
+  `gz/sl`, revenge-ветки) и совпадающий с жертвой по XZ атакующий
+  (`Math.random` в knockback) вне домена модели: второй отклоняется
+  атомарно. Движение отброса и полёт сущностей дропа вычисляются только
+  внутренне ради расхода Random; физика мира/сущностей не заявляется.
+  Ветка провайдера Nether (`kx`), enchantment/protection путь брони и
+  лут мобов не покрыты (как и в C02). Домен стеков ограничен принятым
+  реестром `items` (неподдержанные ID и damage выше `max_stack_data`
+  отклоняются); fixture использует только поддержанные стеки.
+  В `docs/tasks/status/agy.json` записи `SURVIVAL-001` нет, и она не
+  выдумывалась. Отметка `agent_session.py start agy` не ставилась:
+  ветка `agents/survival-a03` не совпадает с ожидаемой `agy/development`.
+- Следующий шаг: координатору принять
+  `1c40c1c4ff658420531b4cc3e8a71b24306973eb` (и этот handoff-коммит) и
+  выполнить приёмку C03: `python3 tools/parity/run.py death-respawn
+  --strict`, при необходимости `death_respawn_review.py --protocol`,
+  `python3 tools/check.py`, затем общую приёмку SURVIVAL-001.
 
 ## ENTITIES-002-A02 — viewer mob runtime и текстурированный рендер (эта сессия)
 
