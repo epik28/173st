@@ -55,6 +55,9 @@ def main():
     if report.get("suite") == "death-respawn":
         from death_respawn_review import verify_report as verify_death_respawn
         return verify_death_respawn(args.report, report, args.protocol)
+    if report.get("suite") == "dimensions":
+        from dimensions_review import verify_report as verify_dimensions
+        return verify_dimensions(args.report, report, args.protocol)
     if report["status"] != "pass":
         raise SystemExit("requires a successful live report")
     if report["suite"] == "nbt":

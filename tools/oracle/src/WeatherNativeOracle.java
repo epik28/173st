@@ -38,10 +38,36 @@ public final class WeatherNativeOracle {
     ei data=(ei)fd.class.getDeclaredField("x").get(w); data.b(rainFlag);
     return dimension+"\t"+(rainFlag?1:0)+"\t"+Float.floatToRawIntBits(oldIntensity)+"\t"+Float.floatToRawIntBits(currentIntensity)+"\t"+(roof?1:0)+"\t"+queryY+"\t"+cell(w,8,10,8)+"\t"+w.e(8,8)+"\t"+w.t(8,queryY,8);
   }
+  static void multiTick(String id,boolean rain,int rainTime,boolean thunder,int thunderTime,long seed,
+                      float rainIntensity,float thunderIntensity,int flashTime,boolean noWeather)throws Exception {
+    LightUpdateOracle.W w=LightUpdateOracle.world(); w.r=new Random(seed);
+    xa dim=xa.a(noWeather?-1:0); dim.a(w); LightUpdateOracle.obj(w,fd.class,"t",dim);
+    nu tag=new nu(); tag.a("raining",rain); tag.a("rainTime",rainTime);
+    tag.a("thundering",thunder); tag.a("thunderTime",thunderTime);
+    ei data=new ei(tag); LightUpdateOracle.obj(w,fd.class,"x",data);
+    setFloat(w,"j",rainIntensity); setFloat(w,"l",thunderIntensity); LightUpdateOracle.integer(w,fd.class,"m",flashTime);
+    Method update=fd.class.getDeclaredMethod("m"); update.setAccessible(true);
+    for(int tick=1;tick<=3;tick++){
+      update.invoke(w);
+      System.out.println(id+"\t"+tick+"\t"+data.o()+"\t"+data.p()+"\t"+data.m()+"\t"+data.n()+"\t"+noWeather+"\t"+seed+"\t"+w.m+"\t"+
+        Float.floatToRawIntBits(w.i)+"\t"+Float.floatToRawIntBits(w.j)+"\t"+
+        Float.floatToRawIntBits(w.k)+"\t"+Float.floatToRawIntBits(w.l)+"\t"+(tick==3?w.r.nextInt():0));
+    }
+  }
   public static void main(String[] args)throws Exception {
-    if(args.length!=1||!LightUpdateOracle.sha(Path.of(args[0])).equals(LightUpdateOracle.JAR_SHA))throw new IllegalArgumentException("wrong pinned JAR");
+    boolean multi=args.length==2&&args[1].equals("multi");
+    if(!(args.length==1||multi)||!LightUpdateOracle.sha(Path.of(args[0])).equals(LightUpdateOracle.JAR_SHA))throw new IllegalArgumentException("wrong pinned JAR");
     PrintStream real=System.out; System.setOut(new PrintStream(OutputStream.nullOutputStream()));
     Class.forName("uu"); Class.forName("gm"); LightUpdateOracle.world(); System.setOut(real);
+    if(multi){
+      System.out.println("#WEATHER_MULTI\t1\tjar="+LightUpdateOracle.JAR_SHA+"\tfd="+LightUpdateOracle.classSha(fd.class)+"\tei="+LightUpdateOracle.classSha(ei.class)+"\txa="+LightUpdateOracle.classSha(xa.class)+"\trh="+LightUpdateOracle.classSha(rh.class)+"\twd="+LightUpdateOracle.classSha(wd.class)+"\txv="+LightUpdateOracle.classSha(xv.class)+"\tkd="+LightUpdateOracle.classSha(kd.class)+"\tlm="+LightUpdateOracle.classSha(lm.class));
+      System.out.println("#case\ttick\tend_raining\tend_rain_time\tend_thundering\tend_thunder_time\tno_weather\tseed\tend_flash_time\tprev_rain_intensity_bits\tcurr_rain_intensity_bits\tprev_thunder_intensity_bits\tcurr_thunder_intensity_bits\tnext_rng_last_tick_only");
+      multiTick("mw-rain-cross",false,1,false,1000,42,0f,0f,0,false);
+      multiTick("mw-thunder-cross",true,1000,false,1,7,0.5f,0.99f,2,false);
+      multiTick("mw-no-cross",true,50,true,60,1,0.2f,0.3f,0,false);
+      multiTick("mw-nether-no-weather",false,1,false,1,42,0.2f,0.99f,2,true);
+      return;
+    }
     System.out.println("#WEATHER_NATIVE\t3\tjar="+LightUpdateOracle.JAR_SHA+"\tfd="+LightUpdateOracle.classSha(fd.class)+"\tei="+LightUpdateOracle.classSha(ei.class)+"\txa="+LightUpdateOracle.classSha(xa.class)+"\trh="+LightUpdateOracle.classSha(rh.class)+"\twd="+LightUpdateOracle.classSha(wd.class)+"\txv="+LightUpdateOracle.classSha(xv.class)+"\tkd="+LightUpdateOracle.classSha(kd.class)+"\tlm="+LightUpdateOracle.classSha(lm.class));
     System.out.println("#tick\tstart_raining\tstart_rain_time\tstart_thundering\tstart_thunder_time\tseed\tstart_rain_intensity_bits\tstart_thunder_intensity_bits\tstart_flash_time\tno_weather\tend_raining\tend_rain_time\tend_thundering\tend_thunder_time\tend_flash_time\tprev_rain_intensity_bits\tcurr_rain_intensity_bits\tprev_thunder_intensity_bits\tcurr_thunder_intensity_bits\tnext_rng");
     float[] intensities={0f,0.2f,0.99f,1f};
