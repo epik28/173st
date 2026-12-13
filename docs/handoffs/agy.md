@@ -436,6 +436,20 @@
   mushroom callbacks, A03 подключит очередь и random pass к viewer-циклу, затем
   C03 выполнит полную приёмку (`python3 tools/parity/run.py ticks --strict`,
   `python3 tools/check.py` и регрессии замороженных групп).
+- Повторная независимая проверка этой же ветки на ревизии
+  `38ff8c2c8a17a3862f3a4b5797fdaf0e66f4bc60` (код не менялся; SHA кода по-прежнему
+  `5bae144…`): `cargo test --locked --offline -p beta-core` → PASS (321 тест,
+  0 failed); `cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings`
+  → PASS; `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS.
+  Ручное сравнение: `ticks_queue_probe` на frozen `input.tsv` → exit 0, stderr
+  пуст, 210 строк / 5818 байт, `cmp` с отфильтрованными native record-строками →
+  PASS (`581645b3…0302e`); `ticks_random_probe` → exit 0, stderr пуст,
+  2041 строка / 86245 байт, `cmp` → PASS (`f192916a…53453`). SHA замороженных
+  фикстур прежние; `git diff 847533b HEAD --` по frozen модулям
+  (`fluids.rs`, `water.rs`, `falling_entity_tick.rs`, `sand_fall.rs`,
+  `fire_tick.rs`) и `tests/fixtures/ticks_{queue,random}` пуст. Полный
+  `python3 tools/check.py` не запускался (запрещён назначением; его выполняет
+  координатор). Этот абзац — единственное изменение повторной сессии.
 
 ## ENTITIES-002-A01 — Rust-геометрия моделей мобов и strict probe (эта сессия)
 
