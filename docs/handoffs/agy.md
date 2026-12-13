@@ -157,6 +157,84 @@
   `agy/development`.
 - Следующий шаг: координатору принять `192e4f925e22ff98da26c32a327816b158d8c212`
   и выполнить приёмку карточки; после A01/A02 возможна viewer-интеграция A04 и C03.
+## SURVIVAL-001-A01 — чистая машина состояний печи и strict native-corpus probe (эта сессия)
+
+- Задача: `SURVIVAL-001-A01`; worktree `/home/andrew/173st/survival-a01`, ветка
+  `agents/survival-a01`; модель SubQ Savant 1.4 Free (opencode), без делегирования.
+  Родительская ревизия `4449d28` (принятый SURVIVAL-001-C01). **SHA коммита с кодом:
+  `ad1f4a160dbaa6e5864c3f6dabd279f4ca5c0725`**
+  (`SURVIVAL-001-A01: pure furnace state machine and strict native-corpus probe`).
+  Этот handoff записан следующим коммитом; его точный SHA выводится Git и сообщён
+  координатору в итоговом отчёте.
+- Прочитаны полностью `docs/tasks/SURVIVAL-001.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/handoffs/codex.md` (раздел SURVIVAL-001-C01),
+  `docs/handoffs/agy.md`, `tests/fixtures/furnace/provenance.md` и
+  `tools/parity/furnace_run.py`; байткод `sk.n_/l/k/a(iz)/d/b` сверен
+  `javap -p -c` по закреплённому JAR (read-only, JAR не изменялся).
+- Файлы: новый `crates/beta-core/src/furnace.rs`, аддитивная строка
+  `pub mod furnace;` в `crates/beta-core/src/lib.rs`, новый
+  `crates/beta-core/examples/furnace_probe.rs` (+4 теста), новый
+  `crates/beta-core/tests/furnace_fixture.rs` (10 тестов), этот handoff.
+  `crates/beta-core/src/items.rs` (владелец A02), `tools/*`, fixtures, queue/status
+  и чужие worktree/refs не изменялись.
+- Реализация `furnace.rs`: точный порядок `sk.n_()` (wasBurning → decrement →
+  локальная часть только при `!world.remote` → refuel при `burn == 0 && canSmelt`
+  → cook/сброс → Lit при смене состояния → mark_dirty при любом changed);
+  `can_smelt` повторяет `sk.l()` (рецепт по ID входа, совпадение ID+damage выхода,
+  лимит выхода `sk.d()=64`, max stack и count рецепта); `smelt_item` повторяет
+  `sk.k()` (повторная проверка, deposit/count++, расход входа, null при count<=0);
+  `fuel_ticks`/`smelting_result` — ровно 19 fuel / 10 recipe строк `registry.tsv`.
+  События упорядочены `Lit(bool)` → `MarkDirty`.
+- Модель стека: слоты используют furnace-local `FurnaceStack` (id/count/damage),
+  потому что замороженный вход содержит `265,1,1`, который `items::ItemStack`
+  отвергает (у слитка нет durability), а `registry.tsv` содержит ID 20 (glass) и
+  81 (cactus), отсутствующие в `items::ItemKind`. Домен ID = ID реестра items ∪
+  ID замороженного furnace registry; лимит count берётся из ItemKind, иначе 64
+  (native максимум); damage ограничен `i16::MAX`, потому что NBT Damage — short.
+  Таймеры: `0..=i16::MAX` (NBT Short), cook на входе `0..=199` (после тика всегда
+  0..=199). Значения вне домена отклоняются конструктором без частичного состояния.
+- Зонд читает ровно `input.tsv`, строго проверяет ASCII/LF/финальный LF, точный
+  header, 9 полей, канонические десятичные числа, домен case-имени, уникальность
+  case и лимиты 1 MiB / 1024 case / 100000 тиков на case и всего. Любая ошибка,
+  включая позднюю, даёт exit 1 с диагностикой в stderr и 0 байт stdout: вывод
+  накапливается целиком до успешного завершения.
+- Точные команды и результаты в этой worktree:
+  - `cargo test --locked --offline -p beta-core` → **PASS**: 237 lib-тестов,
+    `furnace_fixture` 10 PASS, все integration targets и doc-тесты, 0 failures;
+  - `cargo test --locked --offline -p beta-core --test furnace_fixture`
+    → **PASS: 10 тестов** (полный replay 17 кейсов / 3938 строк, registry,
+    лимиты, remote, refuel, cook completion, capacity, fuel без входа);
+  - `cargo test --locked --offline -p beta-core --example furnace_probe`
+    → **PASS: 4 теста** (формат записи, remote, поздняя ошибка без вывода,
+    malformed/LF/limits);
+  - `cargo run --quiet --locked --offline -p beta-core --example furnace_probe
+    < tests/fixtures/furnace/input.tsv > /tmp/opencode/furnace-rust.tsv` +
+    `cmp /tmp/opencode/furnace-rust.tsv tests/fixtures/furnace/native.tsv` →
+    **PASS: байтово идентично**, 286105 байт, SHA-256 обоих файлов
+    `a86487c461154a74d881b6741da50d386460072a9c3fcc99f94a7bbfa2818820`;
+    exit 0, stderr пуст;
+  - `cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings`
+    → PASS; `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS;
+  - `python3 tools/check.py` намеренно НЕ запускался (запрещён задачей; полную
+    приёмку выполняет координатор).
+- Что доказано: все **17 кейсов / 3938 тиков** совпадают с нативным эталоном
+  байтово, включая before/after burn/cook/current, слоты, `canSmelt` до/после и
+  упорядоченные события (`set_block=61|62;set_meta=2;set_te;mark_dirty`);
+  реестр рецептов и топлива совпадает с `registry.tsv` полностью. Фикстуры не
+  изменялись: input `3f55cc58…60e6`, native `a86487c4…8820`, registry
+  `31065cdd…a116`, audit `c3c4f72e…373b2`, provenance `eae10407…8b32`.
+- Ограничения: только чистая модель печи из синтетического tracked world; нет
+  GUI/container (A04), NBT persistence, durability (A02), viewer-интеграции и
+  полного игрового цикла. `python3 tools/parity/run.py furnace --strict` и
+  `furnace_review.py` не запускались в A01 (это шаг C02), поэтому строгая
+  parity-приёмка по отчёту ещё не заявлена. GUI-прогресс `sk.b(int)`/`sk.c(int)`
+  не реализован (A04). `docs/tasks/status/agy.json` не содержит записи
+  `SURVIVAL-001`; она не выдумывалась. Отметка `agent_session.py start` не
+  ставилась: ветка `agents/survival-a01` не совпадает с `agy/development`.
+- Следующий шаг: координатору принять `ad1f4a160dbaa6e5864c3f6dabd279f4ca5c0725`
+  и передать C02: `python3 tools/parity/run.py furnace --strict`,
+  `python3 tools/parity/furnace_review.py artifacts/parity/furnace/run-*/report.json`
+  (при необходимости с `--protocol`), затем `python3 tools/check.py`.
 
 ## ENTITIES-001-A01 — нативные decision-модели сущностей и strict-зонд (эта сессия)
 
