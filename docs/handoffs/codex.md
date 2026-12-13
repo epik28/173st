@@ -1,5 +1,100 @@
 # Отчёт Codex
 
+## SURVIVAL-001-C02 — нативный oracle damage/death/drop/timers/respawn, корпус и strict-группа (эта сессия)
+
+- Задача: `SURVIVAL-001-C02`; ветка `agents/survival-c02`, worktree
+  `/home/andrew/173st/survival-c02`. Модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Предпосылка `SURVIVAL-001-C01` принята; Rust A03/A04 не
+  реализовывались, A01/A02 и принятые fixtures не переоткрывались.
+  **SHA коммита с кодом/фикстурами/тестами:
+  `3e08a37c2a68696430f71a4534a8555b01dfb1f0`**; коммит с этим handoff —
+  следующий, его SHA сообщён координатору в итоговом отчёте.
+- Прочитаны полностью `docs/tasks/SURVIVAL-001.md` (секция C02),
+  `AGENTS.md`, `docs/workflow.md`, `docs/parity-testing.md`,
+  `docs/handoffs/codex.md`, `docs/handoffs/agy.md`; сигнатуры и bytecode
+  сверены `javap -p -c` по классам `ls, gs, dc, ch, ke, sn, ix, iz, dw, hl,
+  fd, ud, qq, du, da, xa, cl, ob, ve, net.minecraft.client.Minecraft` из
+  закреплённого JAR. JAR: SHA-256
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`.
+- Файлы: `tools/oracle/src/DeathRespawnOracle.java`,
+  `tools/oracle/death_respawn_corpus.py`,
+  `tests/fixtures/death_respawn/{input.tsv,native.tsv,audit.json,provenance.md}`,
+  `tools/parity/death_respawn_run.py`, `tools/parity/death_respawn_review.py`,
+  `tests/python/test_death_respawn_corpus.py`, аддитивные группа
+  `death-respawn` в `tools/parity/run.py` и dispatch в
+  `tools/parity/verify_report.py`, этот handoff. `crates/*`, Rust-фикстуры
+  других карточек и чужие worktree/refs/status не трогались.
+- Реализация: настоящие нативные методы вызываются на `Unsafe.allocateInstance`
+  подклассах; конструкторы `fd/dc/Minecraft/...` не исполняются
+  (`synthetic_fd_ctor_calls=0`, `native_world_constructors=0`).
+  `SpyWorld extends fd` переопределяет только world-эффекты (частицы, звук,
+  spawn/add/remove, profiler-заглушки `d/v/p`, block/meta/solid/air запросы) и
+  ничего не пишет в сохранение. `SpyPlayer extends dc` перехватывает
+  `a(sn,int)`, `b(int)`, `b(sn)`, `K()`, `U()`, `p_()`, `a(vr,int)`, `c/ a`,
+  `Q/a(br)`, `c(DDDFF)`, `t_()`, `v()`, `b(String)` только для упорядоченной
+  трассы, вызывая `super`; `SpyMinecraft extends Minecraft` исполняет реальные
+  `a(boolean,int)` и `a(da)`, а `SpyLoadingScreen/SpyStats/SpyController/
+  SpyContainer/SpyChunkProvider/SpyWorldProvider` изолируют loading-screen,
+  stats, controller, container и chunk-provider side effects. Реальный
+  приватный loading-loop `Minecraft.a(ZI)` исполняется и считается:
+  `progress_calls = world_calls_j = 289 * respawn_calls = 2023`.
+- Формат `native.tsv`: `#DEATH_RESPAWN_NATIVE 1 <JAR_SHA>`, заголовок
+  `case seq kind payload`; payload — упорядоченные `key=value` через `;`
+  (внутри armor/inventory/buttons — `|`), float/double — raw IEEE bits hex.
+  Покрыты: порядок armor -> health -> death, death timers `ad/ae/aa/by/ah/be`,
+  drops inventory/armor/cursor через `world.b(hl)` с item ID/count/damage,
+  `ls.U()` deathTime 0..22, `gs.b(sn)`, `gs.K()`, реальный
+  `Minecraft.a(false,0)` и `a(true,0)` с bed/spawn resolution через
+  `gs.a(fd,br)`, `dc.p_()`/`ch.a(ke)`, открытие `ch` через `Minecraft.a(da)`.
+- Корпус: **30 кейсов**, **549 event rows + 30 state rows = 579 строк данных**.
+  SHA-256: `input.tsv`
+  `b3fdfe3ce02cd00bb4d3556712b08c626509d5e87e0686ad03aaed4caf54fd50`,
+  `native.tsv`
+  `8d2b774e9173f30a337eb70bfd9f7bb065e0da93d9ab9174f58f3a6c4384c996`,
+  `audit.json`
+  `974dcaf557931ce182ad8d0433465467587f6ddd00d3b6bf8c69e176a84335fb`,
+  `provenance.md`
+  `01aaf8e452bf9bd3017bb424d37493466fa84d4dc5f43b3352e4f357b55a76a1`;
+  источник `DeathRespawnOracle.java`
+  `f4fddd94d9c06baf094c405453e969ab16c2a88756145c862fd44edb3b1f39aa`.
+  Два независимых JVM-прогона байтово идентичны по stdout и audit.
+- Точные команды и результаты:
+  - `python3 tools/oracle/death_respawn_corpus.py --live --write` (один раз)
+    → PASS: 30 кейсов, 579 строк, native SHA `8d2b774e…c996`; повторный diff
+    показал, что fixtures не изменились;
+  - `python3 tools/oracle/death_respawn_corpus.py` → PASS (строгий checker);
+  - `python3 -m unittest tests.python.test_death_respawn_corpus -v` →
+    **7 PASS** (пины, форма/порядок 30/549/30, malformed/лишние/переставленные
+    строки, неверный JAR, изменённый class hash, live-мутации, mandatory
+    `not_implemented`);
+  - `python3 tools/parity/run.py death-respawn --strict` → **not_implemented,
+    exit 1** (Rust `death_probe` отсутствует; нативная сторона выполнена
+    дважды), отчёт
+    `artifacts/parity/death-respawn/run-qpg2oolt/report.json`;
+  - `python3 tools/parity/verify_report.py artifacts/parity/death-respawn/run-qpg2oolt/report.json --protocol`
+    → exit 0: status `not_implemented`, 30 кейсов, 549 event rows, 6
+    верифицированных процессов; живые guard’ы (неверный JAR, изменённый class,
+    single-field/reordered/extra/missing rows, мутированный input) отклонены;
+  - `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS. Полный
+    `python3 tools/check.py` намеренно не запускался.
+- Что доказано: эталон — настоящий bytecode закреплённого клиента, не формула;
+  JAR, SHA каждого класса и CodeSource проверены до вызовов; урон/броня/
+  здоровье/смерть/дропы/таймеры/респавн получены вызовами реальных методов;
+  два прогона совпадают; любая мутация fixture или пинов отклоняется; отсутствие
+  Rust-зонда никогда не даёт `pass`.
+- Ограничения: Rust A03/A04 не реализованы, поэтому strict-группа честно
+  `not_implemented` с ненулевым кодом. Это синтетический player/world без окна,
+  GPU, GUI-рендера, чанков, сети и сохранений (`save_access=false`,
+  `save_api_calls=0`); экран `ch` только строится/переключается, не рисуется.
+  Не покрыты Nether-provider ветка `kx` (dimension только как поле `m`),
+  enchantment/protection путь брони, лут мобов и полный игровой цикл. Локально
+  JDK 17, компиляция `--release 8`, не отдельный Java 8 runtime. Серверный JAR
+  отсутствует; multiplayer/server-side не заявляется.
+- Следующий шаг: координатору принять `3e08a37…`; A03 реализует
+  `crates/beta-core/src/death.rs` и `examples/death_probe.rs` по замороженному
+  TSV-протоколу, после чего C02 повторит
+  `python3 tools/parity/run.py death-respawn --strict`.
+
 ## POPULATE-001-C01 — нативный oracle population, corpus и строгий runner (эта сессия)
 
 - Задача: `POPULATE-001-C01`; ветка `agents/populate-c01`, worktree
