@@ -56,6 +56,26 @@ impl JavaRandom {
         self.seed = ((seed as u64) ^ MULTIPLIER) & MASK;
     }
 
+    /// Returns the raw 48-bit generator state.
+    ///
+    /// The state is the internal value after the `java.util.Random` scramble,
+    /// not the constructor seed. Only the low 48 bits are meaningful.
+    #[inline]
+    #[must_use]
+    pub const fn state(&self) -> u64 {
+        self.seed
+    }
+
+    /// Restores a generator from a raw 48-bit state.
+    ///
+    /// Unlike [`Self::new`] this does not scramble the value: it is the exact
+    /// inverse of [`Self::state`]. Bits above the 48-bit mask are discarded.
+    #[inline]
+    #[must_use]
+    pub const fn from_state(state: u64) -> Self {
+        Self { seed: state & MASK }
+    }
+
     /// Advances the seed state and returns up to 32 pseudorandom bits.
     ///
     /// Matches `java.util.Random.next(int bits)`.
@@ -260,6 +280,24 @@ mod tests {
         rng.set_seed(42);
         assert_eq!(rng.next_int(), -1170105035);
         assert_eq!(rng.next_int_bound(1073741825), Ok(117392763));
+    }
+
+    #[test]
+    fn test_state_round_trip_preserves_next_values() {
+        let mut rng = JavaRandom::new(123456789);
+        for _ in 0..7 {
+            rng.next_int();
+        }
+        let state = rng.state();
+        assert!(state < (1 << 48));
+        let mut restored = JavaRandom::from_state(state);
+        assert_eq!(restored.state(), state);
+        for _ in 0..16 {
+            assert_eq!(restored.next_int(), rng.next_int());
+        }
+        // from_state does not scramble, while new() does.
+        assert_ne!(JavaRandom::from_state(0), JavaRandom::new(0));
+        assert_eq!(JavaRandom::from_state(u64::MAX).state(), (1 << 48) - 1);
     }
 
     #[test]

@@ -1,11 +1,67 @@
-//! Opt-in dispatch for independently verified random block callbacks.
+//! Unified dispatch for the in-scope Beta 1.7.3 random block callbacks.
 //!
 //! The caller owns selection, chunk order, weather, eligibility, notifications,
-//! drop generation, and unavailable-chunk policy. Unsupported blocks are
-//! reported rather than silently skipped. This is not a complete world tick.
-use crate::{column_growth, farmland_tick, grass_tick, java_random::JavaRandom};
+//! drop generation and unavailable-chunk policy. Formulas live in their
+//! accepted modules (`grass_tick`, `sapling_tick`, `leaf_decay`, `crop_growth`,
+//! `farmland_tick`, `column_growth`); this module only routes IDs and keeps the
+//! shared world RNG intact. Unsupported blocks are reported instead of being
+//! silently skipped, and no RNG is consumed before a route is decided.
+//!
+//! Fire (51) and mushrooms (39/40) belong to TICKS-001-A02; until that work is
+//! accepted they are reported as [`Dispatch::Unsupported`] without a draw.
+use crate::{
+    column_growth, crop_growth, farmland_tick, grass_tick, java_random::JavaRandom, leaf_decay,
+    sapling_tick,
+};
 
 pub type Position = (i32, i32, i32);
+
+/// `uu.n[id]` is true for exactly these 32 native block IDs.
+pub const NATIVE_RANDOM_TICKABLE_IDS: [u8; 32] = [
+    2, 6, 8, 10, 11, 18, 28, 31, 32, 37, 38, 39, 40, 50, 51, 59, 60, 70, 72, 74, 75, 76, 77, 78,
+    79, 80, 81, 83, 86, 91, 92, 95,
+];
+
+#[must_use]
+pub fn is_native_random_tickable(id: u8) -> bool {
+    NATIVE_RANDOM_TICKABLE_IDS.contains(&id)
+}
+
+/// Where one native random-tick ID is executed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    Grass,
+    Sapling,
+    /// Fluids are transitioned by the accepted FLUIDS runtime, not here.
+    Fluid(u8),
+    Leaves,
+    Mushroom,
+    Fire,
+    Crops,
+    Farmland,
+    Cactus,
+    Reed,
+    Unsupported(u8),
+}
+
+/// The in-scope routing table. Every callback ID of TICKS-001 has an explicit
+/// route; IDs outside the random-tickable set are `Unsupported`.
+#[must_use]
+pub const fn route(id: u8) -> Route {
+    match id {
+        2 => Route::Grass,
+        6 => Route::Sapling,
+        8..=11 => Route::Fluid(id),
+        18 => Route::Leaves,
+        39 | 40 => Route::Mushroom,
+        51 => Route::Fire,
+        59 => Route::Crops,
+        60 => Route::Farmland,
+        81 => Route::Cactus,
+        83 => Route::Reed,
+        _ => Route::Unsupported(id),
+    }
+}
 
 pub trait RandomBlockWorld: grass_tick::GrassWorld {
     fn farmland_environment(
@@ -19,11 +75,29 @@ pub trait RandomBlockWorld: grass_tick::GrassWorld {
     /// Apply native block change including required neighbor notifications.
     /// A successful call returns whether native placement accepted the change.
     fn set_block(&mut self, pos: Position, block: u8) -> Result<bool, Self::Error>;
+    /// Native `fd.a` flag (remote worlds skip local sapling growth).
+    fn remote(&self) -> bool;
+    fn light_above(&self, pos: Position) -> Result<u8, Self::Error>;
+    /// Native `fd.a(III)` availability over the full ±radius box.
+    fn neighborhood_loaded(&self, pos: Position, radius: i32) -> Result<bool, Self::Error>;
+    /// Run the caller's tree generator requested by a sapling.
+    fn generate_tree(&mut self, pos: Position) -> Result<(), Self::Error>;
+    /// Remove a leaf that failed its support search, producing native drops.
+    fn remove_leaves(&mut self, pos: Position) -> Result<(), Self::Error>;
+    fn crop_environment(&self, pos: Position) -> Result<crop_growth::CropEnvironment, Self::Error>;
+    fn crop_age(&self, pos: Position) -> Result<u8, Self::Error>;
+    /// Native crop removal (set air and produce the seed/wheat drops).
+    fn remove_crop(&mut self, pos: Position) -> Result<(), Self::Error>;
+    fn set_age(&mut self, pos: Position, age: u8) -> Result<(), Self::Error>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dispatch {
     Handled,
+    /// The block is a fluid; the caller must run the accepted FLUIDS runtime.
+    Fluid(u8),
+    /// Neighbourhood data was unavailable, so the leaf model refused to decide.
+    IncompleteNeighborhood,
     Unsupported(u8),
 }
 
@@ -35,20 +109,76 @@ pub fn tick_selected<W: RandomBlockWorld>(
     rng: &mut JavaRandom,
 ) -> Result<Dispatch, W::Error> {
     let block = world.block(pos.0, pos.1, pos.2)?;
-    match block {
-        2 => {
+    match route(block) {
+        Route::Grass => {
             if let Some(edit) = grass_tick::tick(world, pos, rng)? {
                 world.set_block(edit.position, edit.block)?;
             }
         }
-        60 => match farmland_tick::tick(world.farmland_environment(pos)?, rng) {
+        Route::Sapling => {
+            let outcome = sapling_tick::random_tick(
+                world.remote(),
+                world.metadata(pos)?,
+                world.light_above(pos)?,
+                rng,
+            );
+            match outcome {
+                sapling_tick::SaplingTick::Unchanged => {}
+                sapling_tick::SaplingTick::SetMetadata(metadata) => {
+                    world.set_metadata(pos, metadata)?;
+                }
+                sapling_tick::SaplingTick::GenerateTree => world.generate_tree(pos)?,
+            }
+        }
+        Route::Fluid(id) => return Ok(Dispatch::Fluid(id)),
+        Route::Leaves => {
+            let metadata = world.metadata(pos)?;
+            let box_loaded = world.neighborhood_loaded(pos, 5)?;
+            let mut failure = None;
+            let outcome = leaf_decay::random_tick(metadata, box_loaded, |dx, dy, dz| {
+                match world.block(pos.0 + dx, pos.1 + dy, pos.2 + dz) {
+                    Ok(id) => Some(id),
+                    Err(error) => {
+                        failure = Some(error);
+                        None
+                    }
+                }
+            });
+            if let Some(error) = failure {
+                return Err(error);
+            }
+            match outcome {
+                leaf_decay::LeafTick::Unchanged => {}
+                leaf_decay::LeafTick::ClearCheckBit(metadata) => {
+                    world.set_metadata(pos, metadata)?;
+                }
+                leaf_decay::LeafTick::Decay => world.remove_leaves(pos)?,
+                leaf_decay::LeafTick::IncompleteNeighborhood => {
+                    return Ok(Dispatch::IncompleteNeighborhood);
+                }
+            }
+        }
+        Route::Mushroom | Route::Fire => return Ok(Dispatch::Unsupported(block)),
+        Route::Crops => {
+            let environment = world.crop_environment(pos)?;
+            let age = world.crop_age(pos)?;
+            if !crop_growth::survives(&environment) {
+                world.remove_crop(pos)?;
+            } else {
+                let grown = crop_growth::random_tick_age(&environment, age, rng);
+                if grown != age {
+                    world.set_age(pos, grown)?;
+                }
+            }
+        }
+        Route::Farmland => match farmland_tick::tick(world.farmland_environment(pos)?, rng) {
             farmland_tick::FarmlandChange::Unchanged => {}
             farmland_tick::FarmlandChange::Moisture(value) => world.set_metadata(pos, value)?,
             farmland_tick::FarmlandChange::Dirt => {
                 world.set_block(pos, 3)?;
             }
         },
-        81 | 83 => {
+        Route::Cactus | Route::Reed => {
             let above = (pos.0, pos.1.wrapping_add(1), pos.2);
             // Native checks air before reading height or metadata.
             if world.block(above.0, above.1, above.2)? == 0 {
@@ -57,7 +187,7 @@ pub fn tick_selected<W: RandomBlockWorld>(
                     match column_growth::random_tick(world.metadata(pos)?, height, true) {
                         column_growth::ColumnGrowth::Unchanged => {}
                         column_growth::ColumnGrowth::Age(value) => {
-                            world.set_metadata(pos, value)?
+                            world.set_metadata(pos, value)?;
                         }
                         column_growth::ColumnGrowth::PlaceAboveAndResetAge => {
                             world.set_block(above, block)?;
@@ -67,7 +197,7 @@ pub fn tick_selected<W: RandomBlockWorld>(
                 }
             }
         }
-        _ => return Ok(Dispatch::Unsupported(block)),
+        Route::Unsupported(id) => return Ok(Dispatch::Unsupported(id)),
     }
     Ok(Dispatch::Handled)
 }
@@ -76,12 +206,15 @@ pub fn tick_selected<W: RandomBlockWorld>(
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
     #[derive(Default)]
     struct World {
         blocks: HashMap<Position, u8>,
         metadata: u8,
         changes: Vec<(Position, u8)>,
+        trees: usize,
     }
+
     impl grass_tick::GrassWorld for World {
         type Error = ();
         fn block(&self, x: i32, y: i32, z: i32) -> Result<u8, ()> {
@@ -94,6 +227,7 @@ mod tests {
             if id == 0 { 0 } else { 255 }
         }
     }
+
     impl RandomBlockWorld for World {
         fn farmland_environment(
             &self,
@@ -121,7 +255,42 @@ mod tests {
             self.changes.push((pos, id));
             Ok(true)
         }
+        fn remote(&self) -> bool {
+            false
+        }
+        fn light_above(&self, _: Position) -> Result<u8, ()> {
+            Ok(9)
+        }
+        fn neighborhood_loaded(&self, _: Position, _: i32) -> Result<bool, ()> {
+            Ok(true)
+        }
+        fn generate_tree(&mut self, _: Position) -> Result<(), ()> {
+            self.trees += 1;
+            Ok(())
+        }
+        fn remove_leaves(&mut self, _: Position) -> Result<(), ()> {
+            Ok(())
+        }
+        fn crop_environment(&self, _: Position) -> Result<crop_growth::CropEnvironment, ()> {
+            Ok(crop_growth::CropEnvironment {
+                soil: [Some(1); 9],
+                neighbors: [false; 9],
+                light_at_crop: 9,
+                sees_sky: true,
+                light_above: 9,
+            })
+        }
+        fn crop_age(&self, _: Position) -> Result<u8, ()> {
+            Ok(0)
+        }
+        fn remove_crop(&mut self, _: Position) -> Result<(), ()> {
+            Ok(())
+        }
+        fn set_age(&mut self, _: Position, _: u8) -> Result<(), ()> {
+            Ok(())
+        }
     }
+
     #[test]
     fn native_sequential_callbacks_share_rng() {
         let mut count = 0;
@@ -177,6 +346,7 @@ mod tests {
         }
         assert_eq!(count, 128);
     }
+
     #[test]
     fn unsupported_block_does_not_consume_rng() {
         let mut world = World::default();
@@ -187,5 +357,77 @@ mod tests {
             Ok(Dispatch::Unsupported(0))
         );
         assert_eq!(rng, before);
+    }
+
+    #[test]
+    fn fluids_are_routed_without_touching_rng() {
+        let mut world = World::default();
+        for id in [8, 9, 10, 11] {
+            world.blocks.insert((0, 10, 0), id);
+            let mut rng = JavaRandom::new(4);
+            let before = rng;
+            assert_eq!(
+                tick_selected(&mut world, (0, 10, 0), &mut rng),
+                Ok(Dispatch::Fluid(id))
+            );
+            assert_eq!(rng, before);
+        }
+    }
+
+    #[test]
+    fn fire_and_mushrooms_stay_unsupported_without_a_draw() {
+        let mut world = World::default();
+        for id in [39, 40, 51] {
+            world.blocks.insert((0, 10, 0), id);
+            let mut rng = JavaRandom::new(4);
+            let before = rng;
+            assert_eq!(
+                tick_selected(&mut world, (0, 10, 0), &mut rng),
+                Ok(Dispatch::Unsupported(id))
+            );
+            assert_eq!(rng, before);
+        }
+    }
+
+    #[test]
+    fn in_scope_routes_cover_the_card_table() {
+        for id in [2, 6, 18, 39, 40, 51, 59, 60, 81, 83] {
+            assert!(!matches!(route(id), Route::Unsupported(_)), "{id}");
+            assert!(is_native_random_tickable(id), "{id}");
+        }
+        for id in 8..=11 {
+            assert_eq!(route(id), Route::Fluid(id));
+        }
+        assert_eq!(route(7), Route::Unsupported(7));
+    }
+
+    #[test]
+    fn sapling_metadata_and_tree_paths_are_wired() {
+        let mut world = World::default();
+        world.blocks.insert((0, 10, 0), 6);
+        // nextInt(30) == 0 for this seed, metadata bit 8 already set.
+        let mut rng = JavaRandom::new(seed_with_first_bound_30_zero());
+        world.metadata = 8;
+        assert_eq!(
+            tick_selected(&mut world, (0, 10, 0), &mut rng),
+            Ok(Dispatch::Handled)
+        );
+        assert_eq!(world.trees, 1);
+
+        let mut world = World::default();
+        world.blocks.insert((0, 10, 0), 6);
+        let mut rng = JavaRandom::new(seed_with_first_bound_30_zero());
+        assert_eq!(
+            tick_selected(&mut world, (0, 10, 0), &mut rng),
+            Ok(Dispatch::Handled)
+        );
+        assert_eq!(world.metadata, 8);
+        assert_eq!(world.trees, 0);
+    }
+
+    fn seed_with_first_bound_30_zero() -> i64 {
+        (0..1000)
+            .find(|seed| JavaRandom::new(*seed).next_int_bound(30) == Ok(0))
+            .expect("a seed exists")
     }
 }
