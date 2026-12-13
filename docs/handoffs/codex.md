@@ -1,5 +1,86 @@
 # Отчёт Codex
 
+## TICKS-001-C02 (+A02) — нативные oracle огня/грибов, корпуса, strict-группы и Rust-паритет (эта сессия)
+
+- Задачи: `TICKS-001-C02` и зависимая `TICKS-001-A02` (C02 к началу работы не был
+  выполнен, поэтому обе части сделаны в этой worktree по порядку: oracle, затем
+  Rust); ветка `agents/ticks-a02`, worktree `/home/andrew/173st/ticks-a02`;
+  модель Muse Ember 1.1 Free (opencode), без делегирования.
+- **SHA коммита с кодом/фикстурами: `67534f110e88e04e7d70ec94772967d9095e7d59`**
+  (`TICKS-001-C02/A02: native fire/mushroom oracles, corpora and Rust parity`);
+  этот handoff зафиксирован следующим коммитом.
+- Прочитаны полностью `docs/tasks/TICKS-001.md` (C02/A02), `AGENTS.md`,
+  `docs/workflow.md`, обе handoff-цепочки; сигнатуры/байткод `yq.a/b`, `tl.a/g`,
+  `fd.a/e/d/h/C/t/m/f/b/c`, `lm.a`, `qy`, `uu` сверены `javap -p -c` по
+  закреплённому JAR `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`.
+- Файлы: `tools/oracle/src/TicksFireOracle.java`, `tools/oracle/src/TicksMushroomOracle.java`,
+  `tools/oracle/ticks_fire_corpus.py`, `tools/oracle/ticks_mushroom_corpus.py`,
+  `tests/fixtures/ticks_fire/{input.tsv,native.tsv,audit.json}`,
+  `tests/fixtures/ticks_mushroom/{input.tsv,native.tsv,audit.json}`,
+  `tests/python/test_ticks_{fire,mushroom}_corpus.py`,
+  `tools/parity/ticks_{fire,mushroom}_{run,review}.py`, аддитивные группы
+  `ticks-fire`/`ticks-mushroom` в `tools/parity/run.py`, Rust A02
+  (`fire_block.rs`, `mushroom_tick.rs`, зонды, fixture-тесты, dispatch 39/40/51,
+  по одной `pub mod` строке в `lib.rs`), этот handoff. Замороженные
+  `fluids/water/falling_entity_tick/sand_fall/fire_tick` и C01-фикстуры не тронуты.
+- Реализация C02: настоящие `yq.a(fd,III,Random)`, `yq.b(fd,III,Random)` и
+  `tl.a` (id 39/40 через `uu.m`) вызываются на `Unsafe.allocateInstance`
+  синтетическом `fd`; allowlist-вызовы `fd` (block/meta/air/normal/raining/
+  strike/light/saved-light, `f`/`b`/`e(IIII)` правки, `fd.c` в настоящую
+  `qy`-очередь, звук/частицы) перехватываются и пишутся в упорядоченный трейс
+  вместе с каждым RNG-дро. Правки применяются к byte-array `lm` по lm-правилам
+  (тот же id/meta → false, мета при `f` сбрасывается в 0); neighbor/light
+  каскады вне allowlist не симулируются. `fd.t` в bounded-сцене — raining &&
+  явный exposed-набор; `fd.m` грибов — явная константа `savelight` кейса.
+  Лимиты: fire ≤256 правок/≤4096 дро, mushroom ≤16/≤256 (проверяет и oracle,
+  и Python-checker). Классы: fire `fd,uu,yq,lm`, mushroom `fd,uu,tl,lm`;
+  CodeSource каждого класса — закреплённый JAR; два JVM-прогона идентичны.
+- Корпусы: fire **16 кейсов / 3254 record-строки** (3041 `q`, 127 `draw`,
+  18 `edit`, 12 `schedule`, 1 `sound`, 7 `particle`), mushroom **7 кейсов /
+  77 record-строк** (19 `q`, 35 `draw`, 2 `edit`). SHA-256: fire
+  `input 80b763cc…5d2b`, `native f2905b80…2bad`, `audit 616e58e6…fc1d9`;
+  mushroom `input f024667f…86d0`, `native dbba7825…5842`,
+  `audit aaeebb72…d7f4`.
+- Точные команды и результаты на чистой `67534f1`:
+  - `python3 tools/oracle/ticks_fire_corpus.py --live --write` → PASS (один раз);
+    `python3 tools/oracle/ticks_fire_corpus.py` и `--live` → PASS;
+    `python3 tools/oracle/ticks_mushroom_corpus.py --live --write` → PASS;
+    повторные статический и `--live` → PASS;
+  - `python3 -m unittest tests.python.test_ticks_fire_corpus
+    tests.python.test_ticks_mushroom_corpus` → **22 PASS** (пины JAR/классов,
+    формы кейсов, неверный JAR и class hash, пропуски/лишки/перестановки,
+    одиночные мутации полей, drift входа и источника, `not_implemented` без
+    зонда во временном корне);
+  - `python3 tools/parity/run.py ticks-fire --strict` → **pass, exit 0**,
+    mismatch=0, 16 кейсов, `rust_dirty=false`, отчёт
+    `artifacts/parity/ticks-fire/run-i8r8zz_p/report.json`;
+    `ticks-mushroom --strict` → **pass, exit 0**, mismatch=0, 7 кейсов, отчёт
+    `artifacts/parity/ticks-mushroom/run-t1crwdkc/report.json`;
+  - `ticks_fire_review.py`/`ticks_mushroom_review.py` по сохранённым отчётам
+    → PASS;
+  - `cargo test --locked --offline -p beta-core` → **PASS: 370, 0 failed**;
+    `cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings`
+    → PASS; `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS;
+  - полный `python3 tools/check.py` не запускался по назначению (делает
+    координатор в C03).
+- Что доказано: эталон — настоящий байткод `yq`/`tl` закреплённого клиента;
+  Rust-зонды воспроизводят все 3254+77 record-строк побайтово (SHA probe-вывода
+  = SHA native-записей: fire `de98a943…c9f4`, mushroom `56298fcb…e21b41`);
+  strict-группы без зонда были бы `not_implemented` (guard-тест), с зондом —
+  честный pass/mismatch; notably зафиксированы: rain-порядок centre/west/east/
+  north/south, цикл y[-1..y+4], west-квirk по центральному z, burnout-условие
+  `!normal_below || meta>3`, мёртвые дро грибов и недостижимость `fd.f=false`
+  после обеих грибных проверок (сценарий — занятая клетка).
+- Ограничения: synthetic `fd.t` (высота/биом/гроза) и neighbor/light каскады
+  правок вне bounded-сцены; TNT id 46 в fire-сценах нет (priming — только trait
+  + unit-тест); грибной `fd.f=false` после проверок недостижим по байткоду.
+  Viewer-подключение огня/грибов не выполнено (A03). Локально JDK 17,
+  компиляция `--release 8`; серверного JAR нет.
+- Следующий шаг: координатору принять `67534f1…` и выполнить C03:
+  `python3 tools/parity/run.py ticks-fire --strict`,
+  `ticks-mushroom --strict`, регрессии `ticks-queue/ticks-random/water-tick/
+  water-schedule/fluids-tick`, `python3 tools/check.py`.
+
 ## SURVIVAL-001-C02 — нативный oracle damage/death/drop/timers/respawn, корпус и strict-группа (эта сессия)
 
 - Задача: `SURVIVAL-001-C02`; ветка `agents/survival-c02`, worktree

@@ -1,5 +1,112 @@
 # Отчёт Gemini / agy
 
+## TICKS-001-A02 (+C02) — огонь и грибы: native oracle, корпуса и Rust-паритет (эта сессия)
+
+- Задачи: `TICKS-001-C02` и `TICKS-001-A02`; worktree `/home/andrew/173st/ticks-a02`,
+  ветка `agents/ticks-a02`; модель Muse Ember 1.1 Free (opencode), без
+  делегирования. C02 ещё не выполнялся, поэтому в этой worktree выполнены обе
+  части по порядку: сначала native oracle, затем Rust. Предпосылки C01/A01
+  приняты; замороженные модули `fluids.rs`, `water.rs`, `falling_entity_tick.rs`,
+  `sand_fall.rs`, `fire_tick.rs` и фикстуры `ticks_queue`/`ticks_random` не
+  изменялись (git diff по ним пуст). Чужие worktree/refs/status не трогались.
+- **SHA коммита с кодом: `67534f110e88e04e7d70ec94772967d9095e7d59`**
+  (`TICKS-001-C02/A02: native fire/mushroom oracles, corpora and Rust parity`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью `docs/tasks/TICKS-001.md` (C02/A02), `AGENTS.md`,
+  `docs/workflow.md`, обе handoff-цепочки; байткод `yq.a/b`, `tl.a/g`, `fd.*`,
+  `lm.a`, `qy` перепроверен `javap -p -c` по закреплённому JAR (read-only),
+  таблицы `yq.a[]/b[]` и `uu.o[]` получены reflection-пробой из JAR.
+- Файлы C02: `tools/oracle/src/TicksFireOracle.java`,
+  `tools/oracle/src/TicksMushroomOracle.java`,
+  `tools/oracle/ticks_fire_corpus.py`, `tools/oracle/ticks_mushroom_corpus.py`,
+  `tests/fixtures/ticks_fire/{input.tsv,native.tsv,audit.json}`,
+  `tests/fixtures/ticks_mushroom/{input.tsv,native.tsv,audit.json}`,
+  `tests/python/test_ticks_fire_corpus.py`,
+  `tests/python/test_ticks_mushroom_corpus.py`,
+  `tools/parity/ticks_fire_{run,review}.py`,
+  `tools/parity/ticks_mushroom_{run,review}.py`, аддитивные группы
+  `ticks-fire`/`ticks-mushroom` в `tools/parity/run.py`.
+  Файлы A02: `crates/beta-core/src/fire_block.rs`,
+  `crates/beta-core/src/mushroom_tick.rs`, по одной строке `pub mod` в `lib.rs`,
+  `crates/beta-core/examples/ticks_fire_probe.rs`,
+  `crates/beta-core/examples/ticks_mushroom_probe.rs`,
+  `crates/beta-core/tests/ticks_fire_fixture.rs`,
+  `crates/beta-core/tests/ticks_mushroom_fixture.rs`, dispatch 39/40/51 в
+  `random_block_runtime.rs` (адаптеры к принятым трейтам + новые world-методы).
+- Oracle: настоящие `yq.a`/`yq.b` и `tl.a` (39/40) вызываются на
+  `Unsafe.allocateInstance`-подклассе `fd`; конструктор `fd` не исполняется.
+  Перехватываются allowlist-вызовы `fd.a/e/d/h/C/t/m/f/b/c`, звук/частицы и все
+  RNG-дро; правки применяются к byte-array `lm` с нативными lm-правилами
+  принятия (тот же id/[meta] → false), расписание делегируется настоящему
+  `fd.c`/`qy`. JAR SHA и SHA классов `fd,uu,yq,lm` / `fd,uu,tl,lm` проверяются
+  до вызовов, CodeSource — из JAR; два независимых JVM-прогона байт-идентичны.
+  Синтетический `t()` = raining && явное множество exposed-клеток сцены
+  (погодный/высотный пайплайн `fd.t` вне bounded-сцены).
+- Корпусы: fire **16 кейсов** (13 карточки + 3 animate `yq.b`), 3041 query,
+  127 draw, 18 edit (9 meta, 5 `f`, 4 `b`), 12 schedule, 1 sound, 7 particles;
+  mushroom **7 кейсов**, 19 query, 35 draw, 2 edit. SHA-256: fire `input.tsv`
+  `80b763cc…5d2b`, `native.tsv` `f2905b80…2bad`, `audit.json` `616e58e6…fc1d9`;
+  mushroom `input.tsv` `f024667f…86d0`, `native.tsv` `dbba7825…5842`,
+  `audit.json` `aaeebb72…d7f4`; источники `TicksFireOracle.java` `379c33bf…776`,
+  `TicksMushroomOracle.java` `324b90a2…7d13`.
+- Rust: `fire_block::tick` повторяет `yq.a` точно (порядок соседей
+  `+x,-x,-y,+y,-z,+z`, rain-ветка centre/west/east/north/south без низа,
+  burnout-условие `!normal_below || meta>3`, шесть spread-попыток
+  300/300/250/250/300/300, тройной цикл x/z/y[-1..y+4] с native-квirk'ом
+  западного rain-запроса по центральному z); `animate` повторяет `yq.b`.
+  `mushroom_tick::tick` повторяет `tl.a` включая мёртвые перевычисления x/z.
+  Оба модуля возвращают упорядоченные события (`FireEvent`/`MushroomEvent`);
+  unsupported query чанка — ошибка трейта, не воздух (высота вне 0..127
+  читается как 0 по native `fd.a/e`). Dispatch 39/40/51 маршрутизируется в
+  новые модули; прежний тест «unsupported без дро» заменён handled-тестами.
+- Точные команды и результаты на чистой `67534f1`:
+  - `cargo test --locked --offline -p beta-core` → **PASS: 370 тестов, 0 failed**
+    (включая новые `ticks_fire_fixture` 7 и `ticks_mushroom_fixture` 5);
+  - `cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings`
+    → PASS; `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS;
+  - `python3 tools/oracle/ticks_fire_corpus.py --live --write` (один раз) → PASS,
+    повторно `--live` → PASS; `python3 tools/oracle/ticks_mushroom_corpus.py
+    --live --write` → PASS, повторно `--live` → PASS;
+  - `python3 -m unittest tests.python.test_ticks_fire_corpus
+    tests.python.test_ticks_mushroom_corpus` → **22 PASS** (пины/формы,
+    неверный JAR/class hash, пропущенные/лишние/переставленные строки,
+    одиночные мутации, drift входа/источника, `not_implemented` без зонда);
+  - `python3 tools/parity/run.py ticks-fire --strict` → **pass**, mismatch 0,
+    16 кейсов, отчёт `artifacts/parity/ticks-fire/run-i8r8zz_p/report.json`;
+    `ticks-mushroom --strict` → **pass**, mismatch 0, 7 кейсов, отчёт
+    `artifacts/parity/ticks-mushroom/run-t1crwdkc/report.json`
+    (`rust_dirty=false` в обоих);
+  - `python3 tools/parity/ticks_fire_review.py <report>` → PASS;
+    `ticks_mushroom_review.py <report>` → PASS;
+  - байт-сравнение вручную: probe-вывод == native record-строки побайтово —
+    fire **3254 строки**, SHA обеих сторон
+    `de98a9438559abe3b6c3f053bf3a10b72f06d1ffd1ebb35afa28d2a5ba08c9f4`;
+    mushroom **77 строк**, SHA обеих сторон
+    `56298fcb4708f4fda5a5c5cb17088087fdd91a490293b42a22ca8ec6f3e21b41`;
+  - полный `python3 tools/check.py` намеренно не запускался (запрещён
+    назначением; его выполняет координатор).
+- Что доказано: настоящие `yq.a/b` и `tl.a` закреплённого клиента на
+  синтетических чанках воспроизводятся Rust побайтово по всем записанным
+  запросам/draws/правкам/очереди/финальному состоянию, включая idle meta0/15,
+  burnout низа, netherrack без rain-запроса, rain exposed/sheltered,
+  directional и triple-loop spread (edit `b` в воздух и на дерево/листву),
+  loaded-edge отказ расписания с расходом sequence, y=0 границы,
+  animate-звук/частицы и обе грибные раскладки с мёртвыми дро.
+- Ограничения: bounded synthetic `fd` — neighbor/light-каскады настоящих правок
+  и высота/биом `fd.t` вне allowlist не моделируются; TNT (id 46) в сценах нет
+  (ветка priming покрыта только trait + unit-тестом). Для грибов честный
+  `fd.f=false` после обеих проверок недостижим по байткоду (проверки
+  гарантируют воздух и границы), поэтому сценарии неудачной установки —
+  занятая клетка (`q air … 0`); возврат false трейта покрыт unit-тестом.
+  Подключение огня/грибов к viewer-циклу — A03, здесь не делалось.
+  JDK локально 17, компиляция `--release 8`. Записи `TICKS-001` в
+  `docs/tasks/status/agy.json` нет, и она не выдумывалась; отметка
+  `agent_session.py start agy` не ставилась (ветка `agents/ticks-a02`).
+- Следующий шаг: координатору принять `67534f1…`, выполнить C03-приёмку
+  (`python3 tools/parity/run.py ticks-fire --strict`,
+  `ticks-mushroom --strict`, `python3 tools/check.py`, регрессии замороженных
+  групп), затем A03 подключает очередь/random к viewer.
+
 ## MENU-PARITY-001-A01 (R1–R9) — native-паритет меню и списка миров (эта сессия)
 
 - Задача: `MENU-PARITY-001-A01` follow-up, пункты R1–R9 из
