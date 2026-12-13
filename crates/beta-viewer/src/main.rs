@@ -8,6 +8,7 @@ mod backend;
 mod block_wear_runtime;
 mod bonemeal_crop_runtime;
 mod crafting_table_screen;
+#[allow(dead_code)]
 mod crop_runtime;
 mod crop_support;
 mod debug_inventory;
@@ -20,6 +21,7 @@ mod farmland_cover_runtime;
 mod fire_runtime;
 mod food_runtime;
 mod furnace_screen;
+#[allow(dead_code)]
 mod grass_runtime;
 mod hoe_runtime;
 mod hotbar_input;
@@ -27,6 +29,7 @@ mod hud;
 #[allow(dead_code)]
 mod inventory_cube;
 mod inventory_screen;
+#[allow(dead_code)]
 mod leaf_runtime;
 mod log_runtime;
 mod logging;
@@ -38,8 +41,9 @@ mod mob_runtime;
 mod placement_runtime;
 mod saved_player;
 mod seed_runtime;
+#[allow(dead_code)]
+mod tick_runtime;
 
-use beta_core::grass_tick::GrassWorld;
 use beta_core::{
     biome::{Climate, ClimateSampler, foliage_color, grass_color},
     block::{
@@ -60,7 +64,7 @@ use beta_viewer::fluid_runtime::{CapturedFluidSeedAction, FluidRuntime};
 use beta_viewer::furnace_runtime;
 use beta_viewer::water_runtime::CapturedSeedAction;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     sync::Arc,
     time::Instant,
@@ -286,8 +290,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         scene,
         controller: MotionController::new(MotionState::new(start_position)),
         fluid_runtime: FluidRuntime::default(),
-        grass_runtime: grass_runtime::GrassRuntime::new(metadata.seed),
-        grass_rng: beta_core::java_random::JavaRandom::new(metadata.seed),
+        tick_runtime: tick_runtime::TickRuntime::new(metadata.seed),
+        tick_random_skip_logged: false,
         safe_spawn,
         controls: Controls::default(),
         dropped_items: beta_core::item_entities::ItemEntities::default(),
@@ -1582,8 +1586,8 @@ struct App {
     camera: Camera,
     controller: MotionController,
     fluid_runtime: FluidRuntime,
-    grass_runtime: grass_runtime::GrassRuntime,
-    grass_rng: beta_core::java_random::JavaRandom,
+    tick_runtime: tick_runtime::TickRuntime,
+    tick_random_skip_logged: bool,
     safe_spawn: [f64; 3],
     controls: Controls,
     inventory: Inventory,
@@ -2013,37 +2017,540 @@ fn sync_edited_blocks(
     Ok(())
 }
 
-/// Read-only adapter for the already-loaded disposable viewer scene. It does
-/// not expose writes, so random callbacks cannot mutate an original save.
-struct GrassScene<'a> {
-    scene: &'a BlockScene,
-    sky_subtraction: u8,
+/// Native `fd.a` area check over a loaded scene: the Y box must fit
+/// `0..128` and every overlapping chunk must be present. Used for the
+/// ±8 scheduling check after player edits (the tick adapter below uses
+/// the same helper against its working scene).
+fn scene_area_loaded(scene: &BlockScene, (x, y, z): (i32, i32, i32), radius: i32) -> bool {
+    if radius < 0 {
+        return false;
+    }
+    let (Some(x0), Some(x1), Some(y0), Some(y1), Some(z0), Some(z1)) = (
+        x.checked_sub(radius),
+        x.checked_add(radius),
+        y.checked_sub(radius),
+        y.checked_add(radius),
+        z.checked_sub(radius),
+        z.checked_add(radius),
+    ) else {
+        return false;
+    };
+    if y0 < 0 || y1 >= 128 {
+        return false;
+    }
+    let (cx0, _) = split_block_coord(x0);
+    let (cx1, _) = split_block_coord(x1);
+    let (cz0, _) = split_block_coord(z0);
+    let (cz1, _) = split_block_coord(z1);
+    for cx in cx0..=cx1 {
+        for cz in cz0..=cz1 {
+            let (Some(px), Some(pz)) = (cx.checked_mul(16), cz.checked_mul(16)) else {
+                return false;
+            };
+            if !matches!(scene.block(px, 64, pz), Ok(Some(_))) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
-impl beta_core::grass_tick::GrassWorld for GrassScene<'_> {
-    type Error = String;
+/// Mutable adapter from a working clone of the disposable viewer
+/// `BlockScene` to the accepted tick worlds. Reads and writes hit only
+/// the clone; changed positions are recorded for one batch publish, so a
+/// failed tick discards every edit. Colliders come from the pre-tick
+/// render `Scene` snapshot. Weather, lightning, cave sound, tree
+/// generation and TNT priming have no viewer runtime: the adapter
+/// supplies explicit `false`/counters for them (documented viewer
+/// limitations) instead of inventing world data.
+struct ViewerTickWorld<'a> {
+    scene: &'a mut BlockScene,
+    colliders: &'a Scene,
+    mappings: &'a [BlockMapping],
+    sky_subtraction: u8,
+    player_position: [f64; 3],
+    pending: Vec<tick_runtime::ScheduleRequest>,
+    changed: BTreeSet<(i32, i32, i32)>,
+    trees_requested: usize,
+    tnt_primed: usize,
+    lightning_spawned: usize,
+    sounds_played: usize,
+    fluid_selections: usize,
+    unsupported_selections: usize,
+}
 
-    fn block(&self, x: i32, y: i32, z: i32) -> Result<u8, Self::Error> {
+impl ViewerTickWorld<'_> {
+    fn cell(&self, position: (i32, i32, i32)) -> Result<BlockData, String> {
         self.scene
-            .block(x, y, z)
+            .block(position.0, position.1, position.2)
             .map_err(|error| error.to_string())?
-            .map(|block| block.id)
-            .ok_or_else(|| format!("grass tick read unloaded cell ({x},{y},{z})"))
+            .ok_or_else(|| format!("tick world read unloaded cell {position:?}"))
     }
 
-    fn light(&self, x: i32, y: i32, z: i32) -> Result<u8, Self::Error> {
-        let block = self
+    /// Read path matching native `fd.a(III)`: outside build height the
+    /// block reads as air (0), but the owning chunk must still be loaded
+    /// (checked explicitly). Writes keep using [`Self::cell`] and reject
+    /// out-of-height targets.
+    fn read_cell(&self, position: (i32, i32, i32)) -> Result<BlockData, String> {
+        if !(0..128).contains(&position.1) {
+            let (chunk_x, _) = split_block_coord(position.0);
+            let (chunk_z, _) = split_block_coord(position.2);
+            if !self.loaded_chunk(chunk_x, chunk_z) {
+                return Err(format!("tick world read unloaded cell {position:?}"));
+            }
+            return Ok(BlockData::default());
+        }
+        self.cell(position)
+    }
+
+    fn set_cell(&mut self, position: (i32, i32, i32), value: BlockData) -> Result<bool, String> {
+        match self
             .scene
-            .block(x, y, z)
+            .apply_block_states(&[(position, value)])
             .map_err(|error| error.to_string())?
-            .ok_or_else(|| format!("grass tick read unloaded light ({x},{y},{z})"))?;
+        {
+            Some(_) => {
+                self.changed.insert(position);
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
+    fn set_block_id(&mut self, position: (i32, i32, i32), id: u8) -> Result<bool, String> {
+        let mut value = self.cell(position)?;
+        value.id = id;
+        value.metadata = 0;
+        self.set_cell(position, value)
+    }
+
+    fn set_meta(&mut self, position: (i32, i32, i32), metadata: u8) -> Result<(), String> {
+        let mut value = self.cell(position)?;
+        if value.metadata == metadata {
+            return Ok(());
+        }
+        value.metadata = metadata;
+        self.set_cell(position, value)?;
+        Ok(())
+    }
+
+    fn light_at(&self, position: (i32, i32, i32)) -> Result<u8, String> {
+        let block = self.read_cell(position)?;
         Ok(block
             .block_light
             .max(block.sky_light.saturating_sub(self.sky_subtraction)))
     }
 
+    fn loaded_chunk(&self, chunk_x: i32, chunk_z: i32) -> bool {
+        let (Some(x), Some(z)) = (chunk_x.checked_mul(16), chunk_z.checked_mul(16)) else {
+            return false;
+        };
+        matches!(self.scene.block(x, 64, z), Ok(Some(_)))
+    }
+
+    fn solid_id(&self, id: u8) -> bool {
+        if id == 0 {
+            return false;
+        }
+        let mut seen = false;
+        for mapping in self.mappings.iter().filter(|mapping| mapping.key.id == id) {
+            seen = true;
+            if mapping.opaque {
+                return true;
+            }
+        }
+        if seen {
+            false
+        } else {
+            beta_core::light::opacity_level(id) > 0
+        }
+    }
+}
+
+impl beta_core::grass_tick::GrassWorld for ViewerTickWorld<'_> {
+    type Error = String;
+
+    fn block(&self, x: i32, y: i32, z: i32) -> Result<u8, Self::Error> {
+        Ok(self.read_cell((x, y, z))?.id)
+    }
+
+    fn light(&self, x: i32, y: i32, z: i32) -> Result<u8, Self::Error> {
+        self.light_at((x, y, z))
+    }
+
     fn opacity(&self, block: u8) -> u8 {
         beta_core::light::opacity_level(block)
+    }
+}
+
+impl beta_core::random_block_runtime::RandomBlockWorld for ViewerTickWorld<'_> {
+    fn farmland_environment(
+        &self,
+        (x, y, z): (i32, i32, i32),
+    ) -> Result<beta_core::farmland_tick::FarmlandEnvironment, Self::Error> {
+        let center = self.cell((x, y, z))?;
+        let mut water_nearby = false;
+        for dx in -4_i32..=4 {
+            for dz in -4_i32..=4 {
+                for py in [y, y + 1] {
+                    let (Some(px), Some(pz)) = (x.checked_add(dx), z.checked_add(dz)) else {
+                        return Err("farmland water scan overflow".to_string());
+                    };
+                    if matches!(self.read_cell((px, py, pz))?.id, 8 | 9) {
+                        water_nearby = true;
+                    }
+                }
+            }
+        }
+        let above_y = y.checked_add(1).ok_or("farmland above overflow")?;
+        Ok(beta_core::farmland_tick::FarmlandEnvironment {
+            moisture: center.metadata,
+            water_nearby,
+            // The viewer has no weather runtime; rain is supplied as
+            // absent rather than guessed from climate sampling.
+            rain_above: false,
+            wheat_above: self.read_cell((x, above_y, z))?.id == 59,
+        })
+    }
+
+    fn column_height(&self, position: (i32, i32, i32), block: u8) -> Result<usize, Self::Error> {
+        let mut height = 0;
+        let mut y = position.1;
+        while y >= 0 {
+            if self.cell((position.0, y, position.2))?.id != block {
+                break;
+            }
+            height += 1;
+            y -= 1;
+        }
+        Ok(height)
+    }
+
+    fn metadata(&self, position: (i32, i32, i32)) -> Result<u8, Self::Error> {
+        Ok(self.read_cell(position)?.metadata)
+    }
+
+    fn set_metadata(&mut self, position: (i32, i32, i32), metadata: u8) -> Result<(), Self::Error> {
+        self.set_meta(position, metadata)
+    }
+
+    fn set_block(&mut self, position: (i32, i32, i32), block: u8) -> Result<bool, Self::Error> {
+        self.set_block_id(position, block)
+    }
+
+    fn remote(&self) -> bool {
+        false
+    }
+
+    fn light_above(&self, position: (i32, i32, i32)) -> Result<u8, Self::Error> {
+        let above_y = position.1.checked_add(1).ok_or("light above overflow")?;
+        self.light_at((position.0, above_y, position.2))
+    }
+
+    fn neighborhood_loaded(
+        &self,
+        position: (i32, i32, i32),
+        radius: i32,
+    ) -> Result<bool, Self::Error> {
+        Ok(scene_area_loaded(self.scene, position, radius))
+    }
+
+    fn generate_tree(&mut self, _position: (i32, i32, i32)) -> Result<(), Self::Error> {
+        // Bounded viewer limitation: no tree generator is wired into the
+        // tick pass. The sapling's growth-stage metadata write (handled
+        // by the dispatch before this call) still applies.
+        self.trees_requested += 1;
+        Ok(())
+    }
+
+    fn remove_leaves(&mut self, position: (i32, i32, i32)) -> Result<(), Self::Error> {
+        self.set_block_id(position, 0)?;
+        Ok(())
+    }
+
+    fn crop_environment(
+        &self,
+        (x, y, z): (i32, i32, i32),
+    ) -> Result<beta_core::crop_growth::CropEnvironment, Self::Error> {
+        let mut soil = [None; 9];
+        let mut neighbors = [false; 9];
+        for dx in -1_i32..=1 {
+            for dz in -1_i32..=1 {
+                let (Some(px), Some(pz)) = (x.checked_add(dx), z.checked_add(dz)) else {
+                    return Err("crop neighbourhood overflow".to_string());
+                };
+                let ground = self.read_cell((px, y - 1, pz))?;
+                let crop = self.read_cell((px, y, pz))?;
+                let index = ((dx + 1) * 3 + dz + 1) as usize;
+                if ground.id == 60 {
+                    soil[index] = Some(ground.metadata);
+                }
+                neighbors[index] = crop.id == 59;
+            }
+        }
+        Ok(beta_core::crop_growth::CropEnvironment {
+            soil,
+            neighbors,
+            light_at_crop: self.light_at((x, y, z))?,
+            // Same bounded policy as the former crop adapter: no sky
+            // raycast, survival rests on the light test alone.
+            sees_sky: false,
+            light_above: self.light_at((x, y + 1, z))?,
+        })
+    }
+
+    fn crop_age(&self, position: (i32, i32, i32)) -> Result<u8, Self::Error> {
+        self.metadata(position)
+    }
+
+    fn remove_crop(&mut self, position: (i32, i32, i32)) -> Result<(), Self::Error> {
+        self.set_block_id(position, 0)?;
+        Ok(())
+    }
+
+    fn set_age(&mut self, position: (i32, i32, i32), age: u8) -> Result<(), Self::Error> {
+        self.set_meta(position, age)
+    }
+
+    fn block_is_normal_cube(&self, position: (i32, i32, i32)) -> Result<bool, Self::Error> {
+        let block = self.read_cell(position)?;
+        if block.id == 0 {
+            return Ok(false);
+        }
+        if let Some(mapping) = self
+            .mappings
+            .iter()
+            .find(|mapping| mapping.key.id == block.id && mapping.key.metadata == block.metadata)
+        {
+            return Ok(mapping.full_cube);
+        }
+        // Fallback only for states with no verified mapping at all.
+        Ok(beta_core::light::opacity_level(block.id) == 255)
+    }
+
+    fn fire_is_raining(&self) -> Result<bool, Self::Error> {
+        Ok(false)
+    }
+
+    fn fire_can_lightning_strike_at(
+        &self,
+        _position: (i32, i32, i32),
+    ) -> Result<bool, Self::Error> {
+        Ok(false)
+    }
+
+    fn fire_schedule(
+        &mut self,
+        position: (i32, i32, i32),
+        id: u8,
+        delay: i32,
+    ) -> Result<(), Self::Error> {
+        self.pending.push(tick_runtime::ScheduleRequest {
+            position,
+            id,
+            delay,
+        });
+        Ok(())
+    }
+
+    fn prime_tnt(&mut self, _position: (i32, i32, i32)) -> Result<(), Self::Error> {
+        // Bounded viewer limitation: fire spread into TNT is counted but
+        // no primed-TNT entity exists in this runtime.
+        self.tnt_primed += 1;
+        Ok(())
+    }
+
+    fn mushroom_saved_light(&self, position: (i32, i32, i32)) -> Result<u8, Self::Error> {
+        self.light_at(position)
+    }
+}
+
+impl beta_core::random_tick::RandomTickWorld for ViewerTickWorld<'_> {
+    type Error = String;
+
+    fn chunk_state(&self, chunk_x: i32, chunk_z: i32) -> beta_core::random_tick::ChunkState {
+        if self.loaded_chunk(chunk_x, chunk_z) {
+            beta_core::random_tick::ChunkState::Loaded
+        } else {
+            beta_core::random_tick::ChunkState::Unloaded
+        }
+    }
+
+    fn block(&self, x: i32, y: i32, z: i32) -> Result<u8, Self::Error> {
+        Ok(self.read_cell((x, y, z))?.id)
+    }
+
+    fn metadata(&self, x: i32, y: i32, z: i32) -> Result<u8, Self::Error> {
+        Ok(self.read_cell((x, y, z))?.metadata)
+    }
+
+    fn saved_light(&self, x: i32, y: i32, z: i32) -> Result<u8, Self::Error> {
+        self.light_at((x, y, z))
+    }
+
+    fn light_value(
+        &self,
+        kind: beta_core::random_tick::LightKind,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> Result<u8, Self::Error> {
+        let block = self.read_cell((x, y, z))?;
+        Ok(match kind {
+            beta_core::random_tick::LightKind::Sky => {
+                block.sky_light.saturating_sub(self.sky_subtraction)
+            }
+            beta_core::random_tick::LightKind::Block => block.block_light,
+        })
+    }
+
+    fn chunk_light(
+        &self,
+        kind: beta_core::random_tick::LightKind,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> Result<u8, Self::Error> {
+        let block = self.read_cell((x, y, z))?;
+        Ok(match kind {
+            beta_core::random_tick::LightKind::Sky => block.sky_light,
+            beta_core::random_tick::LightKind::Block => block.block_light,
+        })
+    }
+
+    fn height(&self, x: i32, z: i32) -> Result<i32, Self::Error> {
+        for y in (0..128).rev() {
+            if beta_core::light::opacity_level(self.cell((x, y, z))?.id) > 0 {
+                return Ok(y + 1);
+            }
+        }
+        Ok(0)
+    }
+
+    fn biome_can_snow(&self, _x: i32, _z: i32) -> Result<bool, Self::Error> {
+        // Bounded viewer limitation: the rain/snow branch never places
+        // snow or ice in the disposable scene.
+        Ok(false)
+    }
+
+    fn is_raining(&self) -> bool {
+        false
+    }
+
+    fn is_thundering(&self) -> bool {
+        false
+    }
+
+    fn can_lightning_strike_at(&self, _x: i32, _y: i32, _z: i32) -> Result<bool, Self::Error> {
+        Ok(false)
+    }
+
+    fn nearest_player(
+        &self,
+        x: f64,
+        y: f64,
+        z: f64,
+        radius: f64,
+    ) -> Result<Option<beta_core::random_tick::Player>, Self::Error> {
+        let player = beta_core::random_tick::Player {
+            position: self.player_position,
+        };
+        Ok((player.distance([x, y, z]) <= radius).then_some(player))
+    }
+
+    fn play_sound(
+        &mut self,
+        _x: f64,
+        _y: f64,
+        _z: f64,
+        _sound: &str,
+        _volume: f32,
+        _pitch: f32,
+    ) -> Result<(), Self::Error> {
+        self.sounds_played += 1;
+        Ok(())
+    }
+
+    fn snow_can_place_at(&self, x: i32, y: i32, z: i32) -> Result<bool, Self::Error> {
+        if self.cell((x, y, z))?.id != 0 {
+            return Ok(false);
+        }
+        let below_y = y.checked_sub(1).ok_or("snow below overflow")?;
+        Ok(beta_core::light::opacity_level(self.read_cell((x, below_y, z))?.id) > 0)
+    }
+
+    fn is_solid_block(&self, id: u8) -> bool {
+        self.solid_id(id)
+    }
+
+    fn set_block(&mut self, x: i32, y: i32, z: i32, id: u8) -> Result<(), Self::Error> {
+        self.set_block_id((x, y, z), id)?;
+        Ok(())
+    }
+
+    fn spawn_lightning(&mut self, _x: i32, _y: i32, _z: i32) -> Result<(), Self::Error> {
+        self.lightning_spawned += 1;
+        Ok(())
+    }
+
+    fn is_random_tickable(&self, id: u8) -> bool {
+        beta_core::random_block_runtime::is_native_random_tickable(id)
+    }
+
+    fn has_random_tick_callback(&self, id: u8) -> bool {
+        !matches!(
+            beta_core::random_block_runtime::route(id),
+            beta_core::random_block_runtime::Route::Unsupported(_)
+        )
+    }
+
+    fn dispatch_random_tick(
+        &mut self,
+        _id: u8,
+        x: i32,
+        y: i32,
+        z: i32,
+        _selection: usize,
+        rng: &mut beta_core::java_random::JavaRandom,
+    ) -> Result<(), Self::Error> {
+        match beta_core::random_block_runtime::tick_selected(self, (x, y, z), rng)? {
+            beta_core::random_block_runtime::Dispatch::Fluid(_) => {
+                self.fluid_selections += 1;
+            }
+            beta_core::random_block_runtime::Dispatch::Unsupported(_) => {
+                self.unsupported_selections += 1;
+            }
+            beta_core::random_block_runtime::Dispatch::Handled
+            | beta_core::random_block_runtime::Dispatch::IncompleteNeighborhood => {}
+        }
+        Ok(())
+    }
+}
+
+impl tick_runtime::TickWorld for ViewerTickWorld<'_> {
+    fn area_loaded(&self, position: (i32, i32, i32), radius: i32) -> bool {
+        scene_area_loaded(self.scene, position, radius)
+    }
+
+    fn chunk_loaded(&self, chunk_x: i32, chunk_z: i32) -> bool {
+        self.loaded_chunk(chunk_x, chunk_z)
+    }
+
+    fn queue_schedule(&mut self, request: tick_runtime::ScheduleRequest) {
+        self.pending.push(request);
+    }
+
+    fn take_pending_schedules(&mut self) -> Vec<tick_runtime::ScheduleRequest> {
+        std::mem::take(&mut self.pending)
+    }
+
+    fn colliders_in(
+        &self,
+        area: beta_core::geometry::Aabb,
+    ) -> Result<Vec<beta_core::geometry::Aabb>, String> {
+        self.colliders
+            .colliders_in(area)
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -2436,129 +2943,262 @@ impl App {
         }
     }
 
-    /// Execute a bounded random pass for grass, leaves, wheat and watered farmland. Native
-    /// active-chunk order and the serialized world RNG are unavailable in a
-    /// copied viewer scene; see `grass_runtime` for why this is not advertised
-    /// as a complete World tick.
-    fn tick_grass(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let chunks: Vec<_> = self
-            .scene_chunks
-            .iter()
-            .map(|chunk| (chunk.x, chunk.z))
-            .collect();
-        let selected = self.grass_runtime.select(&chunks);
-        let bounds = self.block_scene.bounds();
-        let min_x = bounds.min_chunk_x * 16 + 1;
-        let min_z = bounds.min_chunk_z * 16 + 1;
-        let max_x = (bounds.min_chunk_x + i32::from(bounds.width)) * 16 - 2;
-        let max_z = (bounds.min_chunk_z + i32::from(bounds.depth)) * 16 - 2;
-        // Publish at most one natural transition per client tick. This keeps
-        // the render/edit path bounded. Stop at the first change rather than
-        // evaluating later candidates against a stale scene. This remains a
-        // deliberately incomplete random-tick scheduler (see module docs).
-        // `select` has already advanced coordinate selection for the full
-        // pass; callbacks after this first edit are deliberately skipped, so
-        // their world-RNG draws are not claimed native.
-        let edit = {
-            let world = GrassScene {
-                scene: &self.block_scene,
-                sky_subtraction: self.sky_subtraction,
-            };
-            let mut first = None;
-            for position in selected {
-                // A grass callback can read up to three cells below or one
-                // cell above its source. Keep those reads inside the loaded
-                // 0..128 storage instead of treating an unloaded edge as air.
-                if !(3..=124).contains(&position.1)
-                    || !(min_x..=max_x).contains(&position.0)
-                    || !(min_z..=max_z).contains(&position.2)
-                {
-                    continue;
-                }
-                match world.block(position.0, position.1, position.2)? {
-                    2 => {
-                        if let Some(change) =
-                            beta_core::grass_tick::tick(&world, position, &mut self.grass_rng)?
-                        {
-                            first = Some((change.position, change.block, 0));
-                            break;
-                        }
-                    }
-                    18 => match leaf_runtime::tick(&self.block_scene, position) {
-                        beta_core::leaf_decay::LeafTick::ClearCheckBit(metadata) => {
-                            first = Some((position, 18, metadata));
-                            break;
-                        }
-                        beta_core::leaf_decay::LeafTick::Decay => {
-                            first = Some((position, 0, 0));
-                            break;
-                        }
-                        beta_core::leaf_decay::LeafTick::Unchanged
-                        | beta_core::leaf_decay::LeafTick::IncompleteNeighborhood => {}
-                    },
-                    59 => {
-                        if let Some(age) = crop_runtime::growth_age(
-                            &self.block_scene,
-                            position,
-                            self.sky_subtraction,
-                            &mut self.grass_rng,
-                        ) {
-                            first = Some((position, 59, age));
-                            break;
-                        }
-                    }
-                    60 => {
-                        if let Some(beta_core::farmland_tick::FarmlandChange::Moisture(moisture)) =
-                            beta_viewer::farmland_runtime::tick_known_water(
-                                &self.block_scene,
-                                position,
-                                &mut self.grass_rng,
-                            )
-                        {
-                            let current = self
-                                .block_scene
-                                .block(position.0, position.1, position.2)?
-                                .ok_or("farmland target became unloaded")?;
-                            if current.metadata != moisture {
-                                first = Some((position, 60, moisture));
-                                break;
-                            }
-                        }
-                    }
-                    _ => {}
-                }
+    /// Log a skipped random pass once per skip streak (the 20 Hz loop
+    /// would otherwise repeat the same warning every tick) and reset the
+    /// streak when a full pass runs.
+    fn note_random_report(&mut self, report: &tick_runtime::TickReport) {
+        match report.random {
+            tick_runtime::RandomReport::SkippedUnloaded { chunk_x, chunk_z }
+                if !self.tick_random_skip_logged =>
+            {
+                log_warn!(
+                    "viewer.ticks",
+                    "random tick pass skipped: active chunk ({chunk_x},{chunk_z}) is not loaded; scheduled pump still ran"
+                );
+                self.tick_random_skip_logged = true;
             }
-            first
-        };
-        if let Some((position, block, metadata)) = edit {
-            let decaying_leaf = if block == 0 {
-                self.block_scene
-                    .block(position.0, position.1, position.2)?
-                    .filter(|state| state.id == 18)
-            } else {
-                None
-            };
-            self.publish_natural_block(position, block, metadata)?;
-            if let Some(leaf) = decaying_leaf {
-                self.spawn_supported_drop_with_tool(
-                    BlockHit {
-                        x: position.0,
-                        y: position.1,
-                        z: position.2,
-                        face: 0,
-                        position: beta_core::geometry::Vec3::new(
-                            f64::from(position.0) + 0.5,
-                            f64::from(position.1) + 0.5,
-                            f64::from(position.2) + 0.5,
-                        ),
-                        kind: beta_core::block::BlockHitKind::FullCube,
-                        id: 18,
-                        metadata: leaf.metadata,
-                    },
-                    None,
+            tick_runtime::RandomReport::Completed { .. } => {
+                self.tick_random_skip_logged = false;
+            }
+            _ => {}
+        }
+    }
+
+    /// Native neighbour scheduling for sand/gravel after a player edit:
+    /// schedule a changed sand/gravel cell itself and any sand/gravel
+    /// directly above a changed cell (the cell whose support may have
+    /// moved). Runs after the edit has been published; queue errors are
+    /// logged and never fail the already-applied edit.
+    fn schedule_sand_after_edit(&mut self, changed: &[(i32, i32, i32)]) {
+        let delay = i32::from(beta_core::sand_fall::native_schedule_delay());
+        let mut targets = BTreeSet::new();
+        for &(x, y, z) in changed {
+            if let Ok(Some(block)) = self.block_scene.block(x, y, z)
+                && matches!(block.id, 12 | 13)
+            {
+                targets.insert(((x, y, z), block.id));
+            }
+            if let Some(above_y) = y.checked_add(1)
+                && let Ok(Some(block)) = self.block_scene.block(x, above_y, z)
+                && matches!(block.id, 12 | 13)
+            {
+                targets.insert(((x, above_y, z), block.id));
+            }
+        }
+        for (position, id) in targets {
+            let area_loaded = scene_area_loaded(&self.block_scene, position, 8);
+            let world_block = self
+                .block_scene
+                .block(position.0, position.1, position.2)
+                .ok()
+                .flatten()
+                .map_or(0, |block| block.id);
+            if let Err(error) =
+                self.tick_runtime
+                    .schedule(position, id, delay, area_loaded, world_block)
+            {
+                log_warn!(
+                    "viewer.ticks",
+                    "sand schedule after edit at {position:?} rejected: {error}"
                 );
             }
         }
+    }
+
+    /// One viewer world tick through the unified runtime: scheduled pump,
+    /// falling entities, then the random pass over the player's ±9 chunk
+    /// neighbourhood (explicit caller order, not native HashSet order).
+    /// The whole pass runs on cloned state and publishes one batch of
+    /// edits; the untouched fluid loop keeps its earlier slot in the
+    /// frame. A random pass whose active set is not fully loaded is
+    /// skipped whole by the runtime and logged via `note_random_report`.
+    fn tick_world(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        let player_position = self.controller.state.position;
+        let player_chunk = (
+            split_block_coord(player_position[0].floor() as i32).0,
+            split_block_coord(player_position[2].floor() as i32).0,
+        );
+        let active_chunks = beta_core::random_chunk_tick::active_chunk_candidates(&[player_chunk]);
+        let mut next_runtime = self.tick_runtime.clone();
+        let mut next_block_scene = self.block_scene.clone();
+        let report;
+        let changed: Vec<(i32, i32, i32)>;
+        let mut decay_drops: Vec<((i32, i32, i32), BlockData)> = Vec::new();
+        {
+            let mut world = ViewerTickWorld {
+                scene: &mut next_block_scene,
+                colliders: &self.scene,
+                mappings: &self.mappings,
+                sky_subtraction: self.sky_subtraction,
+                player_position,
+                pending: Vec::new(),
+                changed: BTreeSet::new(),
+                trees_requested: 0,
+                tnt_primed: 0,
+                lightning_spawned: 0,
+                sounds_played: 0,
+                fluid_selections: 0,
+                unsupported_selections: 0,
+            };
+            report = next_runtime
+                .tick(&mut world, &active_chunks)
+                .map_err(|error| -> Box<dyn std::error::Error> { error.to_string().into() })?;
+            changed = world.changed.iter().copied().collect();
+            for &position in &changed {
+                let before = self
+                    .block_scene
+                    .block(position.0, position.1, position.2)?
+                    .ok_or("tick edit target became unloaded")?;
+                let after = world
+                    .cell(position)
+                    .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
+                if after.id == 0 && matches!(before.id, 18 | 59) {
+                    decay_drops.push((position, before));
+                }
+            }
+            if world.trees_requested > 0
+                || world.tnt_primed > 0
+                || world.lightning_spawned > 0
+                || world.sounds_played > 0
+                || world.fluid_selections > 0
+                || world.unsupported_selections > 0
+            {
+                log_debug!(
+                    "viewer.ticks",
+                    "bounded viewer tick notes: tree_requests={} tnt_primed={} lightning={} cave_sounds={} fluid_selections_skipped={} unsupported_selections={}",
+                    world.trees_requested,
+                    world.tnt_primed,
+                    world.lightning_spawned,
+                    world.sounds_played,
+                    world.fluid_selections,
+                    world.unsupported_selections
+                );
+            }
+        }
+        if changed.is_empty() {
+            self.tick_runtime = next_runtime;
+            self.note_random_report(&report);
+            return Ok(());
+        }
+        // Leaf check-bit marks for leaves removed by this tick, using the
+        // same conservative adapter as single natural edits. A failed
+        // neighbourhood plan is logged and skipped (the decay callback
+        // will re-evaluate the leaf on a later selection) instead of
+        // discarding the whole batch.
+        let mut next_scene_chunks = self.scene_chunks.clone();
+        let mut all_changed = changed.clone();
+        for &position in &changed {
+            let before = self
+                .block_scene
+                .block(position.0, position.1, position.2)?
+                .ok_or("tick edit target became unloaded")?;
+            let after = next_block_scene
+                .block(position.0, position.1, position.2)?
+                .ok_or("tick edit target became unloaded")?;
+            if before.id == 18 && after.id != 18 {
+                match beta_viewer::leaf_mark_runtime::mark_leaves(&next_block_scene, position) {
+                    Some(marks) if !marks.is_empty() => {
+                        if let Some(marked) = next_block_scene.apply_block_states(&marks)? {
+                            all_changed.push(marked.changed);
+                            all_changed.extend(marked.additional_changed);
+                        }
+                    }
+                    Some(_) => {}
+                    None => log_warn!(
+                        "viewer.ticks",
+                        "leaf marking skipped at {position:?}: neighbourhood unavailable"
+                    ),
+                }
+            }
+        }
+        sync_edited_blocks(&next_block_scene, &mut next_scene_chunks, &all_changed)?;
+        let mut dirty = BTreeSet::new();
+        for &(x, _, z) in &all_changed {
+            dirty.insert((split_block_coord(x).0, split_block_coord(z).0));
+        }
+        for &position in &all_changed {
+            let before = self
+                .block_scene
+                .block(position.0, position.1, position.2)?
+                .ok_or("tick edit target became unloaded")?;
+            let after = next_block_scene
+                .block(position.0, position.1, position.2)?
+                .ok_or("tick edit target became unloaded")?;
+            if before.id == after.id {
+                continue;
+            }
+            let relight = next_block_scene.relight(
+                position,
+                beta_core::block::MAX_RELIGHT_CELLS,
+                |block, _metadata| {
+                    (
+                        beta_core::light::opacity_level(block),
+                        beta_core::light::emission_level(block),
+                    )
+                },
+            )?;
+            dirty.extend(relight.dirty_chunks);
+            for &((x, y, z), block_light, sky_light) in &relight.light_updates {
+                let (cx, lx) = split_block_coord(x);
+                let (cz, lz) = split_block_coord(z);
+                let chunk = next_scene_chunks
+                    .iter_mut()
+                    .find(|chunk| chunk.x == cx && chunk.z == cz)
+                    .ok_or("tick relight targeted a chunk outside the loaded scene")?;
+                let mut state = chunk.data.get(lx, y as u8, lz)?;
+                state.block_light = block_light;
+                state.sky_light = sky_light;
+                chunk.data.set(lx, y as u8, lz, state)?;
+            }
+        }
+        sync_edited_blocks(&next_block_scene, &mut next_scene_chunks, &all_changed)?;
+        let dirty: Vec<_> = dirty.into_iter().collect();
+        self.rebuild_dirty_chunks(&dirty, next_block_scene, next_scene_chunks)?;
+        self.tick_runtime = next_runtime;
+        self.note_random_report(&report);
+        for (position, before) in decay_drops {
+            self.spawn_supported_drop_with_tool(
+                BlockHit {
+                    x: position.0,
+                    y: position.1,
+                    z: position.2,
+                    face: 0,
+                    position: beta_core::geometry::Vec3::new(
+                        f64::from(position.0) + 0.5,
+                        f64::from(position.1) + 0.5,
+                        f64::from(position.2) + 0.5,
+                    ),
+                    kind: if before.id == 59 {
+                        beta_core::block::BlockHitKind::Wheat
+                    } else {
+                        beta_core::block::BlockHitKind::FullCube
+                    },
+                    id: before.id,
+                    metadata: before.metadata,
+                },
+                None,
+            );
+        }
+        for &(position, id) in &report.falling_drops {
+            self.spawn_supported_drop_with_tool(
+                BlockHit {
+                    x: position.0,
+                    y: position.1,
+                    z: position.2,
+                    face: 0,
+                    position: beta_core::geometry::Vec3::new(
+                        f64::from(position.0) + 0.5,
+                        f64::from(position.1) + 0.5,
+                        f64::from(position.2) + 0.5,
+                    ),
+                    kind: beta_core::block::BlockHitKind::FullCube,
+                    id,
+                    metadata: 0,
+                },
+                None,
+            );
+        }
+        self.aimed_hit = None;
         Ok(())
     }
 
@@ -3555,6 +4195,12 @@ impl App {
         let rebuild_start = trace.then(Instant::now);
         self.rebuild_dirty_chunks(&dirty_chunks, next_block_scene, next_scene_chunks)?;
         let rebuild_ms = rebuild_start.map(|start| start.elapsed().as_secs_f64() * 1_000.0);
+        // Schedule sand/gravel neighbour callbacks for the published edit
+        // (itself plus the block above each changed cell) on the unified
+        // TickQueue. Failures are logged inside; the edit stays applied.
+        let mut sand_changed = vec![edit.changed];
+        sand_changed.extend(edit.additional_changed.iter().copied());
+        self.schedule_sand_after_edit(&sand_changed);
         if let Some(replacement) = hoe {
             self.inventory
                 .set_slot(usize::from(self.inventory.selected_hotbar()), replacement)?;
@@ -4657,8 +5303,11 @@ impl App {
                 self.entity_ticks = self.entity_ticks.wrapping_add(1);
                 self.tick_dropped_items();
                 self.tick_mobs();
-                if let Err(error) = self.tick_grass() {
-                    log_warn!("viewer.grass", "ticks paused: {error}");
+                // World-tick order in this 20 Hz loop: the untouched fluid
+                // steps above, then (future redstone) here, then this
+                // unified tick — scheduled pump first, random pass second.
+                if let Err(error) = self.tick_world() {
+                    log_warn!("viewer.ticks", "world tick paused: {error}");
                 }
                 if self.mining_held
                     && self.captured

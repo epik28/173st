@@ -13,16 +13,46 @@ use beta_core::{
 
 pub type Position = (i32, i32, i32);
 
+/// Hard viewer bound on simultaneously live falling-block entities
+/// (TICKS-001-A03). The native game has no such cap; the tick runtime counts
+/// and drops spawn attempts above it instead of growing without bound.
+pub const MAX_FALLING_ENTITIES: usize = 64;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RuntimeError {
     UnsupportedState,
     UnavailableCell,
     UnsupportedCell,
     TooManyColliders,
+    TooManyEntities,
 }
+
+impl std::fmt::Display for RuntimeError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            Self::UnsupportedState => "unsupported falling entity state",
+            Self::UnavailableCell => "falling entity landing cell is unavailable",
+            Self::UnsupportedCell => "falling entity landing cell is unsupported",
+            Self::TooManyColliders => "too many colliders for falling entity tick",
+            Self::TooManyEntities => "too many falling entities",
+        };
+        formatter.write_str(text)
+    }
+}
+
+impl std::error::Error for RuntimeError {}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TickPlan {
+    pub state: FallingState,
+    pub position: Position,
+    pub actions: Vec<FallingAction>,
+}
+
+/// One entity result produced by [`FallingEntities::tick_all`]. Dead
+/// entities appear here exactly once and are removed from the collection.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FallingOutcome {
     pub state: FallingState,
     pub position: Position,
     pub actions: Vec<FallingAction>,
@@ -124,6 +154,92 @@ pub fn plan_tick(
         position: p,
         actions,
     })
+}
+
+/// Bounded collection of live falling sand/gravel entities.
+///
+/// Spawning validates the same state shape [`plan_tick`] accepts and refuses
+/// to grow past [`MAX_FALLING_ENTITIES`]. [`Self::tick_all`] plans every
+/// entity before committing any of them: an error from any plan leaves the
+/// collection unchanged, and dead entities are removed only on success.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FallingEntities {
+    entities: Vec<FallingState>,
+}
+
+impl FallingEntities {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            entities: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entities.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entities.is_empty()
+    }
+
+    #[must_use]
+    pub fn entities(&self) -> &[FallingState] {
+        &self.entities
+    }
+
+    /// Append one entity, returning its index. Invalid states fail with
+    /// [`RuntimeError::UnsupportedState`]; a 65th live entity fails with
+    /// [`RuntimeError::TooManyEntities`]. On error nothing changes.
+    pub fn spawn(&mut self, state: FallingState) -> Result<usize, RuntimeError> {
+        if !matches!(state.block_id, 12 | 13)
+            || state.dead
+            || state
+                .position
+                .iter()
+                .chain(&state.velocity)
+                .any(|v| !v.is_finite())
+        {
+            return Err(RuntimeError::UnsupportedState);
+        }
+        if self.entities.len() >= MAX_FALLING_ENTITIES {
+            return Err(RuntimeError::TooManyEntities);
+        }
+        self.entities.push(state);
+        Ok(self.entities.len() - 1)
+    }
+
+    /// Plan one tick for every live entity without mutating the collection.
+    /// `colliders_for` supplies the caller's confirmed colliders for an
+    /// entity (the viewer uses `Scene::colliders_in` over a small query box);
+    /// `block_at` must reject unloaded cells with `None`, exactly as
+    /// [`plan_tick`] requires. On success dead entities are removed and all
+    /// outcomes (including the dead ones) are returned in spawn order for
+    /// the caller to apply to the world.
+    pub fn tick_all(
+        &mut self,
+        mut colliders_for: impl FnMut(&FallingState) -> Result<Vec<Aabb>, RuntimeError>,
+        mut block_at: impl FnMut(Position) -> Option<u8>,
+    ) -> Result<Vec<FallingOutcome>, RuntimeError> {
+        let mut outcomes = Vec::with_capacity(self.entities.len());
+        for state in &self.entities {
+            let colliders = colliders_for(state)?;
+            let plan = plan_tick(*state, &colliders, &mut block_at)?;
+            outcomes.push(FallingOutcome {
+                state: plan.state,
+                position: plan.position,
+                actions: plan.actions,
+            });
+        }
+        self.entities = outcomes
+            .iter()
+            .filter(|outcome| !outcome.state.dead)
+            .map(|outcome| outcome.state)
+            .collect();
+        Ok(outcomes)
+    }
 }
 
 #[cfg(test)]
@@ -231,5 +347,78 @@ mod tests {
             Err(RuntimeError::UnsupportedCell)
         );
         assert_eq!(state.age, 0);
+    }
+
+    fn sand_at(x: f64, y: f64, z: f64) -> FallingState {
+        FallingState {
+            block_id: 12,
+            age: 0,
+            position: [x, y, z],
+            previous_position: [x, y, z],
+            velocity: [0.0; 3],
+            dead: false,
+        }
+    }
+
+    #[test]
+    fn spawn_is_bounded_at_64_and_rejects_invalid_states_atomically() {
+        let mut entities = FallingEntities::new();
+        for i in 0..MAX_FALLING_ENTITIES {
+            assert_eq!(entities.spawn(sand_at(i as f64 + 0.5, 64.5, 0.5)), Ok(i));
+        }
+        assert_eq!(entities.len(), 64);
+        assert_eq!(
+            entities.spawn(sand_at(100.5, 64.5, 0.5)),
+            Err(RuntimeError::TooManyEntities)
+        );
+        assert_eq!(entities.len(), 64);
+
+        let mut invalid = sand_at(0.5, 64.5, 0.5);
+        invalid.block_id = 1;
+        assert_eq!(entities.spawn(invalid), Err(RuntimeError::UnsupportedState));
+        let mut nan = sand_at(0.5, f64::NAN, 0.5);
+        nan.block_id = 13;
+        assert_eq!(entities.spawn(nan), Err(RuntimeError::UnsupportedState));
+        assert_eq!(entities.len(), 64);
+    }
+
+    #[test]
+    fn tick_all_lands_removes_dead_and_is_atomic_on_plan_error() {
+        let floor = Aabb::new([0.0, 62.0, 0.0], [1.0, 63.0, 1.0]);
+        let mut world = BTreeMap::from([((0, 62, 0), 1_u8), ((0, 64, 0), 12_u8)]);
+        let mut entities = FallingEntities::new();
+        entities.spawn(sand_at(0.5, 64.5, 0.5)).unwrap();
+        let before = entities.clone();
+        // An unavailable landing cell fails every plan and changes nothing.
+        assert_eq!(
+            entities.tick_all(|_| Ok(vec![floor]), |_| None),
+            Err(RuntimeError::UnavailableCell)
+        );
+        assert_eq!(entities, before);
+
+        for _ in 0..40 {
+            let outcomes = entities
+                .tick_all(|_| Ok(vec![floor]), |p| Some(*world.get(&p).unwrap_or(&0)))
+                .unwrap();
+            for outcome in &outcomes {
+                for action in &outcome.actions {
+                    match action {
+                        FallingAction::RemoveSource => {
+                            world.insert(outcome.position, 0);
+                        }
+                        FallingAction::PlaceBlock => {
+                            world.insert(outcome.position, outcome.state.block_id);
+                        }
+                        FallingAction::CheckPlacement | FallingAction::DropItem => {}
+                    }
+                }
+            }
+            if entities.is_empty() {
+                break;
+            }
+        }
+        assert!(entities.is_empty());
+        assert_eq!(world.get(&(0, 63, 0)), Some(&12));
+        assert_eq!(world.get(&(0, 64, 0)), Some(&0));
     }
 }
