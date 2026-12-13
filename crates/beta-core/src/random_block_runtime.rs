@@ -3,15 +3,13 @@
 //! The caller owns selection, chunk order, weather, eligibility, notifications,
 //! drop generation and unavailable-chunk policy. Formulas live in their
 //! accepted modules (`grass_tick`, `sapling_tick`, `leaf_decay`, `crop_growth`,
-//! `farmland_tick`, `column_growth`); this module only routes IDs and keeps the
-//! shared world RNG intact. Unsupported blocks are reported instead of being
-//! silently skipped, and no RNG is consumed before a route is decided.
-//!
-//! Fire (51) and mushrooms (39/40) belong to TICKS-001-A02; until that work is
-//! accepted they are reported as [`Dispatch::Unsupported`] without a draw.
+//! `farmland_tick`, `column_growth`, `fire_block`, `mushroom_tick`); this
+//! module only routes IDs and keeps the shared world RNG intact. Unsupported
+//! blocks are reported instead of being silently skipped, and no RNG is
+//! consumed before a route is decided.
 use crate::{
-    column_growth, crop_growth, farmland_tick, grass_tick, java_random::JavaRandom, leaf_decay,
-    sapling_tick,
+    column_growth, crop_growth, farmland_tick, fire_block, grass_tick, java_random::JavaRandom,
+    leaf_decay, mushroom_tick, sapling_tick,
 };
 
 pub type Position = (i32, i32, i32);
@@ -89,6 +87,102 @@ pub trait RandomBlockWorld: grass_tick::GrassWorld {
     /// Native crop removal (set air and produce the seed/wheat drops).
     fn remove_crop(&mut self, pos: Position) -> Result<(), Self::Error>;
     fn set_age(&mut self, pos: Position, age: u8) -> Result<(), Self::Error>;
+    /// Native `fd.d` air predicate; defaults to the block read.
+    fn block_is_air(&self, pos: Position) -> Result<bool, Self::Error> {
+        Ok(self.block(pos.0, pos.1, pos.2)? == 0)
+    }
+    /// Native `fd.b` set block-and-metadata; defaults to set then metadata.
+    fn set_block_and_metadata(
+        &mut self,
+        pos: Position,
+        id: u8,
+        metadata: u8,
+    ) -> Result<bool, Self::Error> {
+        let accepted = self.set_block(pos, id)?;
+        if accepted {
+            self.set_metadata(pos, metadata)?;
+        }
+        Ok(accepted)
+    }
+    /// Native `fd.h` normal-cube predicate for the fire support checks.
+    fn block_is_normal_cube(&self, pos: Position) -> Result<bool, Self::Error>;
+    /// Native `fd.C` raining flag for the fire rain branches.
+    fn fire_is_raining(&self) -> Result<bool, Self::Error>;
+    /// Native `fd.t` can-lightning-strike-at predicate for fire.
+    fn fire_can_lightning_strike_at(&self, pos: Position) -> Result<bool, Self::Error>;
+    /// Native `fd.c` scheduling for the fire reschedule (delay 40).
+    fn fire_schedule(&mut self, pos: Position, id: u8, delay: i32) -> Result<(), Self::Error>;
+    /// Native TNT priming (`uu.an.c(fd,x,y,z,1)`) after a fire spread hit.
+    fn prime_tnt(&mut self, pos: Position) -> Result<(), Self::Error>;
+    /// Native `fd.m` saved light for the mushroom growth check.
+    fn mushroom_saved_light(&self, pos: Position) -> Result<u8, Self::Error>;
+}
+
+/// Adapts a dispatch world to the accepted fire-block world surface.
+struct FireDispatch<'a, W: RandomBlockWorld>(pub &'a mut W);
+
+impl<W: RandomBlockWorld> fire_block::FireWorld for FireDispatch<'_, W> {
+    type Error = W::Error;
+    fn block_id(&self, pos: Position) -> Result<u8, Self::Error> {
+        self.0.block(pos.0, pos.1, pos.2)
+    }
+    fn metadata(&self, pos: Position) -> Result<u8, Self::Error> {
+        self.0.metadata(pos)
+    }
+    fn set_metadata(&mut self, pos: Position, metadata: u8) -> Result<bool, Self::Error> {
+        // The dispatch world's setter reports unit success; the fire surface
+        // mirrors the native boolean acceptance of fd.e(int,int,int,int).
+        self.0.set_metadata(pos, metadata)?;
+        Ok(true)
+    }
+    fn set_block(&mut self, pos: Position, id: u8) -> Result<bool, Self::Error> {
+        self.0.set_block(pos, id)
+    }
+    fn set_block_and_metadata(
+        &mut self,
+        pos: Position,
+        id: u8,
+        metadata: u8,
+    ) -> Result<bool, Self::Error> {
+        self.0.set_block_and_metadata(pos, id, metadata)
+    }
+    fn schedule(&mut self, pos: Position, id: u8, delay: i32) -> Result<(), Self::Error> {
+        self.0.fire_schedule(pos, id, delay)
+    }
+    fn is_air(&self, pos: Position) -> Result<bool, Self::Error> {
+        self.0.block_is_air(pos)
+    }
+    fn is_normal_cube(&self, pos: Position) -> Result<bool, Self::Error> {
+        self.0.block_is_normal_cube(pos)
+    }
+    fn is_raining(&self) -> Result<bool, Self::Error> {
+        self.0.fire_is_raining()
+    }
+    fn can_lightning_strike_at(&self, pos: Position) -> Result<bool, Self::Error> {
+        self.0.fire_can_lightning_strike_at(pos)
+    }
+    fn prime_tnt(&mut self, pos: Position) -> Result<(), Self::Error> {
+        self.0.prime_tnt(pos)
+    }
+}
+
+/// Adapts a dispatch world to the accepted mushroom world surface.
+struct MushroomDispatch<'a, W: RandomBlockWorld>(pub &'a mut W);
+
+impl<W: RandomBlockWorld> mushroom_tick::MushroomWorld for MushroomDispatch<'_, W> {
+    type Error = W::Error;
+    fn block_id(&self, pos: Position) -> Result<u8, Self::Error> {
+        self.0.block(pos.0, pos.1, pos.2)
+    }
+    fn is_air(&self, pos: Position) -> Result<bool, Self::Error> {
+        self.0.block_is_air(pos)
+    }
+    fn saved_light(&self, pos: Position) -> Result<u8, Self::Error> {
+        self.0.mushroom_saved_light(pos)
+    }
+    fn set_block(&mut self, pos: Position, id: u8) -> Result<bool, Self::Error> {
+        self.0.set_block(pos, id)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,7 +252,12 @@ pub fn tick_selected<W: RandomBlockWorld>(
                 }
             }
         }
-        Route::Mushroom | Route::Fire => return Ok(Dispatch::Unsupported(block)),
+        Route::Mushroom => {
+            mushroom_tick::tick(&mut MushroomDispatch(world), pos, block, rng)?;
+        }
+        Route::Fire => {
+            fire_block::tick(&mut FireDispatch(world), pos, rng)?;
+        }
         Route::Crops => {
             let environment = world.crop_environment(pos)?;
             let age = world.crop_age(pos)?;
@@ -213,6 +312,7 @@ mod tests {
         metadata: u8,
         changes: Vec<(Position, u8)>,
         trees: usize,
+        scheduled: Vec<(Position, u8, i32)>,
     }
 
     impl grass_tick::GrassWorld for World {
@@ -288,6 +388,28 @@ mod tests {
         }
         fn set_age(&mut self, _: Position, _: u8) -> Result<(), ()> {
             Ok(())
+        }
+        fn block_is_normal_cube(&self, pos: Position) -> Result<bool, ()> {
+            Ok(matches!(
+                self.blocks.get(&pos).copied().unwrap_or(0),
+                1 | 2 | 3 | 4 | 5 | 17 | 35 | 87
+            ))
+        }
+        fn fire_is_raining(&self) -> Result<bool, ()> {
+            Ok(false)
+        }
+        fn fire_can_lightning_strike_at(&self, _: Position) -> Result<bool, ()> {
+            Ok(false)
+        }
+        fn fire_schedule(&mut self, pos: Position, id: u8, delay: i32) -> Result<(), ()> {
+            self.scheduled.push((pos, id, delay));
+            Ok(())
+        }
+        fn prime_tnt(&mut self, _: Position) -> Result<(), ()> {
+            Ok(())
+        }
+        fn mushroom_saved_light(&self, _: Position) -> Result<u8, ()> {
+            Ok(0)
         }
     }
 
@@ -375,18 +497,26 @@ mod tests {
     }
 
     #[test]
-    fn fire_and_mushrooms_stay_unsupported_without_a_draw() {
+    fn fire_and_mushrooms_are_handled_by_the_accepted_modules() {
         let mut world = World::default();
-        for id in [39, 40, 51] {
-            world.blocks.insert((0, 10, 0), id);
-            let mut rng = JavaRandom::new(4);
-            let before = rng;
-            assert_eq!(
-                tick_selected(&mut world, (0, 10, 0), &mut rng),
-                Ok(Dispatch::Unsupported(id))
-            );
-            assert_eq!(rng, before);
-        }
+        world.blocks.insert((0, 10, 0), 51);
+        world.blocks.insert((0, 9, 0), 1);
+        let mut rng = JavaRandom::new(4);
+        assert_eq!(
+            tick_selected(&mut world, (0, 10, 0), &mut rng),
+            Ok(Dispatch::Handled)
+        );
+        assert_eq!(world.scheduled, vec![((0, 10, 0), 51, 40)]);
+
+        let mut world = World::default();
+        world.blocks.insert((0, 10, 0), 39);
+        world.blocks.insert((1, 9, 1), 1);
+        let mut rng = JavaRandom::new(18);
+        assert_eq!(
+            tick_selected(&mut world, (0, 10, 0), &mut rng),
+            Ok(Dispatch::Handled)
+        );
+        assert_eq!(world.blocks.get(&(1, 10, 1)), Some(&39));
     }
 
     #[test]

@@ -1,0 +1,110 @@
+case	idle-meta0	seed=101	time=1000	raining=0	action=tick	target=0,64,0
+chunks	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+loaded	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+block	0	64	0	51	0
+block	0	63	0	1	0
+exposed	-
+case	idle-meta15	seed=102	time=1000	raining=0	action=tick	target=0,64,0
+chunks	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+loaded	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+block	0	64	0	51	15
+block	0	63	0	1	0
+exposed	-
+case	burnable-wood-meta7	seed=631	time=1000	raining=0	action=tick	target=0,64,0
+chunks	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+loaded	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+block	0	64	0	51	7
+block	0	63	0	1	0
+block	1	64	0	5	0
+exposed	-
+case	burnable-leaves-meta15	seed=401	time=1000	raining=0	action=tick	target=0,64,0
+chunks	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+loaded	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+block	0	64	0	51	15
+block	0	63	0	1	0
+block	0	64	1	18	0
+block	0	64	-1	18	0
+exposed	-
+case	no-support	seed=105	time=1000	raining=0	action=tick	target=0,64,0
+chunks	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+loaded	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+block	0	64	0	51	7
+exposed	-
+case	rain-exposed	seed=106	time=1000	raining=1	action=tick	target=0,64,0
+chunks	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+loaded	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+block	0	64	0	51	7
+block	0	63	0	1	0
+exposed	0,64,0
+case	rain-sheltered	seed=509	time=1000	raining=1	action=tick	target=0,64,0
+chunks	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+loaded	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+block	0	64	0	51	7
+block	0	63	0	1	0
+block	1	64	0	5	0
+exposed	-
+case	spread-into-air	seed=300	time=1000	raining=0	action=tick	target=0,64,0
+chunks	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+loaded	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+block	0	64	0	51	0
+block	0	63	0	1	0
+block	1	64	0	18	0
+block	0	65	0	18	0
+exposed	-
+case	fire-neighbors	seed=109	time=1000	raining=0	action=tick	target=0,64,0
+chunks	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+loaded	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+block	0	64	0	51	15
+block	0	63	0	1	0
+block	-1	64	0	5	0
+block	1	64	0	17	0
+block	0	64	-1	18	0
+block	0	64	1	35	0
+exposed	-
+case	y-zero	seed=110	time=1000	raining=0	action=tick	target=0,0,0
+chunks	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+loaded	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+block	0	0	0	51	7
+block	1	0	0	5	0
+exposed	-
+case	loaded-edge	seed=111	time=1000	raining=0	action=tick	target=15,64,0
+chunks	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+loaded	-1,-1;-1,0;-1,1;0,-1;0,0;0,1
+block	15	64	0	51	7
+block	15	63	0	1	0
+block	16	64	0	5	0
+exposed	-
+case	infinite-burn-netherrack	seed=112	time=1000	raining=1	action=tick	target=0,64,0
+chunks	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+loaded	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+block	0	64	0	51	0
+block	0	63	0	87	0
+exposed	0,64,0
+case	non-burnable-surround	seed=113	time=1000	raining=0	action=tick	target=0,64,0
+chunks	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+loaded	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+block	0	64	0	51	7
+block	0	63	0	1	0
+block	1	64	0	1	0
+block	-1	64	0	1	0
+block	0	64	1	1	0
+block	0	64	-1	1	0
+exposed	-
+case	animate-support-smoke	seed=201	time=1000	raining=0	action=animate	target=0,64,0
+chunks	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+loaded	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+block	0	64	0	51	0
+block	0	63	0	1	0
+exposed	-
+case	animate-free-particles	seed=202	time=1000	raining=0	action=animate	target=0,64,0
+chunks	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+loaded	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+block	0	64	0	51	0
+block	-1	64	0	18	0
+block	0	64	-1	18	0
+exposed	-
+case	animate-free-sound	seed=114	time=1000	raining=0	action=animate	target=0,64,0
+chunks	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+loaded	-1,-1;-1,0;-1,1;0,-1;0,0;0,1;1,-1;1,0;1,1
+block	0	64	0	51	0
+exposed	-
