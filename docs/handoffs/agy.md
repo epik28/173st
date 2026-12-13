@@ -1,5 +1,133 @@
 # Отчёт Gemini / agy
 
+## REDSTONE-001-A02 — Rust поршень и диспенсер в ядре, байт-паритет с C01 extended (эта сессия)
+
+- Задача: `REDSTONE-001-A02` только (A03 viewer, C02 runner и C03 не
+  выполнялись). Worktree `/home/andrew/173st/redstone-a02`, ветка
+  `agents/redstone-a02`; модель Muse Ember 1.1 Free (opencode), без
+  делегирования. Предпосылки `REDSTONE-001-C01` (core+extended
+  fixtures) и A01 (`crates/beta-core/src/redstone.rs`, трейт
+  `RedstoneWorld` и `RedstoneRuntime`; core probe байт-идентичен)
+  приняты и не переоткрывались: трейт и замороженные фикстуры не
+  изменялись (SHA-256 после работы: core input `9f14213e…4880`,
+  core native `271ef0d2…faef7`, extended input `d6d29847…cab5`,
+  extended native `a69a567c…5a5e10` — совпадают с пинами C01),
+  чужие worktree/refs/status не трогались.
+- **SHA коммита с кодом: `57f0254696f7ff7393bf4688507d0c679207a218`**
+  (`REDSTONE-001-A02: piston and dispenser in Rust core, extended
+  fixture byte parity`). Этот handoff зафиксирован следующим
+  коммитом; его SHA выводится Git и сообщён координатору в отчёте.
+- Прочитаны полностью `docs/tasks/REDSTONE-001.md` (A02),
+  `AGENTS.md`, `docs/workflow.md`, обе handoff-цепочки,
+  `tests/fixtures/redstone_extended/{input.tsv,native.tsv,provenance.md}`,
+  `tools/oracle/src/RedstoneOracle.java`; байткод
+  `jq, h, ut, uk, xq, az, rw, fd, lm, ow, wj` сверен `javap -p -c`
+  по закреплённому JAR (SHA `af1fa04b…db4c`), таблицы `uu.h()`
+  (material `ln.j()`), `uu.m()` (hardness `bo`), `uu.o`, `uu.f()` и
+  `wj.a/b/c/d` получены reflection-пробой из JAR.
+- Файлы: новый `crates/beta-core/src/redstone_piston.rs`, новый
+  `crates/beta-core/src/redstone_dispenser.rs`, минимальная
+  регистрация в `crates/beta-core/src/redstone.rs` (`#[path]`-модули
+  под `redstone`, константы 34/36/49, busy-флаги `jq.b` по типам
+  33/29 и gaussian-spare в runtime, диспатч neighbor/blockEvent/
+  activate/updateTick/onAdded/onRemoved), новые
+  `crates/beta-core/tests/redstone_piston_fixture.rs` (5 тестов) и
+  `crates/beta-core/tests/redstone_dispenser_fixture.rs` (4 теста),
+  этот handoff. `examples/redstone_probe.rs` не изменялся: он уже
+  разбирал extended-протокол (tileinv `uk`/`az`, tiles-снапшоты) —
+  после диспатча A02 тот же probe читает extended-вход и печатает
+  точный протокол без правок, строгая staged-выдача сохранена
+  (проверено подпроцессом: неизвестный ID 200 и лишний аргумент →
+  exit 2, stdout 0 байт).
+- Поршень (`redstone_piston.rs`): `jq.h` (gate: `meta==7` выход,
+  powered+не-extended → rawmeta `dir|8` + blockEvent 0, иначе
+  rawmeta `dir` + blockEvent 1), `jq.f` байт-в-байт (исключённое
+  направление взгляда + шесть безусловных проб), статический
+  `jq.a(id,fd,III,flag)` (обсидиан 49 отказ; extended поршень
+  отказ; не-extended поршень — только tile-проверка; иначе
+  `m()==-1` (7/36/90) и `h()==2` отказ, `h()==1` отказ только при
+  `flag=false`, tile (`uk`/`az`/rw-блоки 23/25/52/54/61/62/63/68/84)
+  отказ), статический `jq.h(fd,III,dir)` и `jq.i` (скан ≤13,
+  отказ на 12-м pushable при `count==12`, air/`h==1` — успех без
+  счёта), `jq.a(type 0/1)`: extend переписывает цепь назад как
+  `36`+`uk` (голова `uk(34, dir|sticky8, dir, 1, 0)`, блоки
+  `uk(id, meta, dir, 1, 0)`) нетрекаемым `fd.a(IIIII)` без
+  setblock/notify, затем setmeta+звук `tile.piston.out`
+  (draw `nextFloat*0.25+0.6`); retract: `uk.l()` головы
+  (removetile uk → setblock восстановленного → removetile none →
+  notify), клетка поршня `36`+`uk(this, dir, dir, 0, 1)`, липкий
+  pull кандидата `a(...,false)` с `h==0`/поршнем (голова →
+  `36`+`uk(id, meta, dir, 0, 0)`, звук на клетке головы) либо
+  `pulled` через `uk.l()` второй клетки, иначе очистка головы;
+  звук `tile.piston.in` (`nextFloat*0.15+0.6`). Плюс `h.b`
+  neighbor/onRemoved (orphan-очистка, дроп extended поршня позади),
+  `ut.b` onRemoved/`ut.c` no-op/`ut.a` activate без tile, поля `uk`
+  (`a/b/c/i/j/k/l`) аксессорами `uk_progress_at`/`uk_offset`.
+- Диспенсер (`redstone_dispenser.rs`): `xq.b` rising-edge
+  (`changed>0 && uu.f() && (fd.s(self)||fd.s(above))` → schedule
+  delay 4; дубли потребляют sequence как в A01), updateTick
+  повторная проверка `fd.s`, `az.b()` reservoir-выбор слота
+  (`nextInt(1)`, `nextInt(2)`, … только по непустым слотам) и
+  `az.a(slot,1)` (count−1, слот пуст при count≤1), spawn-записи
+  `sl` (262) / `vv` (344) / `by` (332) на
+  `(x+dx*0.6+0.5, y+0.5, z+dz*0.6+0.5)` и `hl` для прочих
+  (`y−0.3`, со стеком; motion-draws `nextDouble`+3×`nextGaussian`
+  потребляются до spawn), blockfx/playevent `1002`→`2000`
+  (param `(dx+1)+(dz+1)*3`) для снарядов, `1000`→`2000` для `hl`,
+  пустой путь — только `1001` без RNG и без `2000`; onAdded:
+  tileset пустого `az` + ориентация `xq.h` по opaque-соседям;
+  activate — handled без событий (GUI вне протокола).
+- Точные команды и результаты на чистой `57f0254`:
+  - probe extended: `cargo run --quiet --locked --offline -p
+    beta-core --example redstone_probe <
+    tests/fixtures/redstone_extended/input.tsv >
+    /tmp/opencode/redstone-extended-rust.tsv` + `cmp …
+    tests/fixtures/redstone_extended/native.tsv` → **PASS:
+    байтово идентично**, 58371 байт, SHA-256 обеих сторон
+    `a69a567c52c1aba06d46e65cbb39dd2b12c4b33e2404e993901ebe93e35a5e10`;
+    core-регрессия тем же probe → **PASS** (`271ef0d2…faef7`);
+  - `cargo test --locked --offline -p beta-core` → **PASS: 407
+    тестов, 0 failed** по всем таргетам (31 таргет; включая новые
+    `redstone_piston_fixture` 5 и `redstone_dispenser_fixture` 4 и
+    принятый `redstone_fixture` 7);
+  - `cargo clippy --locked --offline -p beta-core --all-targets --
+    -D warnings` → PASS; `cargo fmt --all -- --check` → PASS;
+    `git diff --check` → PASS;
+  - полный `python3 tools/check.py` намеренно не запускался
+    (запрещён назначением; его выполняет координатор в C03).
+- Что доказано: все 4 кейса поршней и оба диспенсера C01 extended
+  (и весь extended-набор из 13 кейсов / 921 события целиком)
+  воспроизводятся побайтово настоящим probe-выводом, включая
+  пост-`blockEvent` транзиенты `36`+`uk`, лимит 12 (13 камней и
+  обсидиан — без blockEvent), липкий pull, дубли schedule
+  диспенсера (2 вызова — 1 запись, `qy_f` расходуется), ровно один
+  draw `nextInt(1)` стрелы, пустой диспенсер без RNG и декремент
+  слота 262:2→1. Тесты-сегменты сравнивают кейсы с замороженным
+  native побайтово; unit-утверждения сами по себе приёмкой не
+  являются.
+- Ограничения: `uk.n_()` tile-тик (прогресс-анимация и entity-push
+  `uk.a(FF)`) не драйвится — как в oracle C01, снапшоты являются
+  пост-`blockEvent` транзиентами, поля прогресса остаются как
+  выставлены (интерполяция дана чистыми хелперами); полёт снарядов
+  диспенсера не моделируется (только `SpawnRecord`, значения
+  motion отбрасываются); разлив при разрушении диспенсера
+  (`xq.b` onRemoved) рисует из tracked-RNG runtime, тогда как
+  native берёт отдельный нетрекаемый `Random` экземпляра `xq` —
+  замороженными кейсами не пинится и помечено в коде; плита
+  размещения `jq.a(fd,III,ls)` (steppedOn по позе игрока) не
+  реализована — трейт не несёт позицию игрока; tile-проверка в
+  `jq.a` для `az` опирается на rw-id и `uk` через трейт (трейт не
+  различает пустой `az` от отсутствующего), ориентация диспенсера
+  использует trait-normal-cube как прокси `uu.o` (точно для
+  замороженного набора блоков). В `docs/tasks/status/agy.json`
+  записи `REDSTONE` нет, и она не выдумывалась; отметка
+  `agent_session.py start agy` не ставилась (ветка
+  `agents/redstone-a02`).
+- Следующий шаг: координатору принять `57f0254…`; A03 подключает
+  `RedstoneRuntime` к viewer поверх этого трейта, C02 создаёт
+  строгий runner `tools/parity/redstone_run.py` по тем же двумя
+  фикстурам (core+extended probe теперь байт-идентичен в обеих).
+
 ## REDSTONE-001-A01 — Rust сигнальное ядро redstone (провод/факел/повторитель/рычаг/кнопка/плиты/двери), probe и байт-паритет с C01 core (эта сессия)
 
 - Задача: `REDSTONE-001-A01` (только A01: сигнальное ядро + probe + fixture-тест;
