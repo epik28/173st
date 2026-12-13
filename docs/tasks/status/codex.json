@@ -1026,6 +1026,17 @@
       "GUI pixel smoke unavailable in this environment; no screenshot parity claimed. Lava, drowning, multiplayer and client keyboard scheduling remain outside scope.",
       "Wayland session play smoke reached the loaded viewer; stderr repeatedly showed water travel TooManyColliders (prior cap 128). Increased bounded local-collider cap to 512; regression accepts 129 colliders and atomically rejects 513. Full tools/check.py passes. Post-fix GUI retest remains outstanding."
     ]
+    },
+    "POPULATE-001-C01": {
+      "state": "done",
+      "summary": "Native Beta 1.7.3 population oracle for yf/jd with shadow-intercepted pg features, traced Random, fixed chunk-access order, changed cells and a pinned corpus; the strict populate group is not_implemented until the Rust probe exists.",
+      "checks": [
+        "python3 tools/oracle/populate_corpus.py --write -> PASS: two independent JVM captures byte-identical; 35 cases (30 normal yf, 5 hell jd); native SHA-256 bcac3dbd3598737408b27990b2724f9bbc68cf32aff0dc4fb840f3d5ee63436f",
+        "python3 tools/oracle/populate_corpus.py --live -> PASS: live base and population captures equal the pinned fixture",
+        "python3 -m unittest tests.python.test_populate_corpus -v -> PASS: 10 tests, 2 opt-in skips",
+        "python3 tools/parity/run.py populate --strict -> not_implemented, exit 1: populate_probe missing; the native side executed twice",
+        "cargo fmt --all -- --check; git diff --check -> PASS"
+      ]
     }
   }
 }

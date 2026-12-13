@@ -22,6 +22,9 @@ def main():
     if report.get("suite") == "worldgen":
         from worldgen_review import verify_worldgen
         return verify_worldgen(args.report, report, args.protocol)
+    if report.get("suite") == "populate":
+        from populate_review import verify_populate
+        return verify_populate(args.report, report, args.protocol)
     if report.get("suite") == "light":
         from light_review import verify_light
         return verify_light(args.report, report, args.protocol)
