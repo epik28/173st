@@ -127,12 +127,32 @@ impl ItemKind {
     }
 }
 
+/// Who received a native durability call. Only a player holder receives the
+/// `jl.F[item id]` stat notification when the item breaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DamageHolder {
+    None,
+    Player,
+}
+
+/// Result of one native `iz.a(int amount, sn holder)` damage application.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct DamageOutcome {
+    /// The native damage exceeded the maximum and one item was consumed.
+    pub broke_item: bool,
+    /// Item ID passed to the player stat notification, if one was emitted.
+    pub stat_item: Option<u16>,
+}
+
 /// A supported native item stack with bounded durable-item damage.
+///
+/// Damage is stored signed because native `iz.a(int, sn)` adds the amount
+/// without clamping, so a negative amount can leave negative damage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ItemStack {
     kind: ItemKind,
     count: u8,
-    damage: u16,
+    damage: i32,
 }
 
 impl ItemStack {
@@ -150,7 +170,25 @@ impl ItemStack {
         Ok(Self {
             kind,
             count,
-            damage,
+            damage: i32::from(damage),
+        })
+    }
+
+    /// Construct the exact fields of the native `iz(int id, int count, int damage)`
+    /// constructor.
+    ///
+    /// Unlike [`ItemStack::new`], the item's stack limit is not enforced: the
+    /// native durability oracle observes counts above `max_stack` (for example
+    /// count 2 of a tool). Ordinary inventory paths still reject such stacks.
+    pub fn from_native_fields(id: u16, count: u8, damage: u16) -> Result<Self, ItemError> {
+        let kind = ItemKind::from_native_id(id)?;
+        if damage > kind.max_stack_data() {
+            return Err(ItemError::UnsupportedDamage(damage));
+        }
+        Ok(Self {
+            kind,
+            count,
+            damage: i32::from(damage),
         })
     }
 
@@ -162,8 +200,59 @@ impl ItemStack {
         self.count
     }
 
+    /// Native damage clamped into the unsigned API range. Negative native
+    /// damage from a negative amount is exposed by [`ItemStack::signed_damage`].
     pub const fn damage(self) -> u16 {
+        if self.damage < 0 {
+            0
+        } else {
+            self.damage as u16
+        }
+    }
+
+    /// Exact signed damage, matching the native `iz.h()`/`iz.i()` field.
+    pub const fn signed_damage(self) -> i32 {
         self.damage
+    }
+
+    /// Native `iz.j()`: maximum damage from the item registry.
+    pub const fn max_damage(self) -> u16 {
+        self.kind.max_damage()
+    }
+
+    /// Native `iz.e()`: the item has a positive maximum damage.
+    pub const fn damageable(self) -> bool {
+        self.kind.max_damage() > 0
+    }
+
+    /// Native `iz.g()`: damageable and currently damaged.
+    pub const fn damaged(self) -> bool {
+        self.damageable() && self.damage > 0
+    }
+
+    /// Native `iz.a(int amount, sn holder)`.
+    ///
+    /// A non-damageable stack is a full no-op. Otherwise the amount is added
+    /// without clamping; when the result exceeds the maximum, the holder stat
+    /// is emitted for a player, exactly one item is consumed, damage is reset
+    /// to zero and the stack is never turned into `None`. The caller removes
+    /// the slot when [`ItemStack::count`] reaches zero.
+    pub fn apply_damage(&mut self, amount: i32, holder: DamageHolder) -> DamageOutcome {
+        if !self.damageable() {
+            return DamageOutcome::default();
+        }
+        self.damage = self.damage.wrapping_add(amount);
+        if self.damage > i32::from(self.max_damage()) {
+            let stat_item = (holder == DamageHolder::Player).then_some(self.id());
+            self.count = self.count.saturating_sub(1);
+            self.damage = 0;
+            DamageOutcome {
+                broke_item: true,
+                stat_item,
+            }
+        } else {
+            DamageOutcome::default()
+        }
     }
 
     pub const fn max_stack(self) -> u8 {
@@ -185,7 +274,7 @@ impl ItemStack {
             35 => {
                 let tile = [
                     64, 210, 194, 178, 162, 146, 130, 114, 225, 209, 193, 177, 161, 145, 129, 113,
-                ][usize::from(self.damage)];
+                ][usize::try_from(self.damage).unwrap_or(0)];
                 Some([tile; 6])
             }
             _ => None,
