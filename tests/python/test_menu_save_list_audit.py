@@ -25,7 +25,8 @@ class MenuSaveListAuditTest(unittest.TestCase):
 
     def test_native_short_list_first_row_hit_coordinates(self):
         row_count = 3
-        expected = [(172, 190, 190), (52, 70, 210)]
+        expected = [(172, 190, 190), (52, 70, 210), (124, 142, 284)]
+        self.assertEqual(len(PROFILES), len(expected))
         for profile, (top, logical_y, physical_y) in zip(PROFILES, expected):
             with self.subTest(profile=profile["name"]):
                 actual_top = native_first_row_top(profile["scaled_height"], row_count)
@@ -62,6 +63,9 @@ class MenuSaveListAuditTest(unittest.TestCase):
             def focus_and_click(self, window_id, x, y):
                 clicks.append((window_id, x, y))
 
+            def focus_and_move(self, window_id, x, y):
+                moves.append((window_id, x, y))
+
             def focus_and_press_key(self, window_id, keysym):
                 keys.append((window_id, keysym))
 
@@ -73,14 +77,14 @@ class MenuSaveListAuditTest(unittest.TestCase):
                 "native_dir": root / "natives",
                 "classpath": "pinned-client-and-libraries",
                 "save_set": "synthetic",
-                "synthetic_save_fixture": json.loads(audit.FIXTURE.read_text(encoding="utf-8")),
+                "save_fixture": json.loads(audit.FIXTURE.read_text(encoding="utf-8")),
             }
             (context["game_home"] / ".minecraft").mkdir(parents=True)
             context["game_cwd"].mkdir()
             output = root / "output"
             output.mkdir()
-            clicks, keys = [], []
-            for profile, expected_gui_y, expected_physical_y in zip(PROFILES, (190, 70), (190, 210)):
+            clicks, keys, moves = [], [], []
+            for profile, expected_gui_y, expected_physical_y in zip(PROFILES, (190, 70, 142), (190, 210, 284)):
                 with self.subTest(profile=profile["name"]):
                     dummy = FakeProcess()
                     with patch.object(capture.subprocess, "Popen", return_value=dummy), \
@@ -88,13 +92,15 @@ class MenuSaveListAuditTest(unittest.TestCase):
                          patch.object(capture, "set_window_size", return_value=(profile["width"], profile["height"])), \
                          patch.object(capture, "capture_record", side_effect=lambda _wid, path, p: {"path": str(path), "sha256": "0" * 64, "bytes": 24, "dimensions": [p["width"], p["height"]]}), \
                          patch.object(capture, "XSession", FakeXSession), \
+                         patch.object(capture, "frame_mean", return_value=0.1), \
                          patch.object(capture.time, "sleep"):
                         result = capture.launch_profile(context, profile, output, 45)
                     self.assertEqual(result["world_row_click"]["scaled_gui_xy"][1], expected_gui_y)
                     self.assertEqual(result["world_row_click"]["physical_xy"][1], expected_physical_y)
                     self.assertEqual(result["play_button_clicked"], False)
-            self.assertEqual(len(clicks), 8)  # Singleplayer, row, Cancel, Singleplayer for two profiles.
-            self.assertEqual(keys, [(0x40000c, 0xff0d), (0x40000c, 0xff1b)] * 2)
+            self.assertEqual(len(clicks), 12)  # Singleplayer, row, Cancel, Singleplayer per profile.
+            self.assertEqual(len(moves), 6)  # Pointer parked at (0,0) plus row hover per profile.
+            self.assertEqual(keys, [(0x40000c, 0xff0d), (0x40000c, 0xff1b)] * 3)
 
     def test_save_fixture_mutation_is_rejected(self):
         fixture = json.loads(audit.FIXTURE.read_text(encoding="utf-8"))

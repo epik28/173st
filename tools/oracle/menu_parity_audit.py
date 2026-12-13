@@ -67,15 +67,19 @@ EXPECTED_LAYOUT = {
         "pixel_dimensions": "ceil(display_dimension / scale_factor)",
         "logical_dimensions": "display_dimension / scale_factor as double",
     },
+    "coordinate_arithmetic": "screen positions use Java int division (width/2, height/4, width/2-137, width/2-106); logical mouse coordinates are mouseX*width/displayWidth and mouseY*height/displayHeight (da.f), not physical/scale",
     "main_menu": {
-        "background": "/gui/background.png tiled at 32px by da",
+        "background": "/gui/background.png drawn by da.b(int) as ONE quad (0,0)-(width,height), color 0x404040, UV (x/32, (y+scroll)/32), GL_REPEAT (default wrap) tiles the 16x16 dirt texture",
         "logo": {"resource": "/title/mclogo.png", "screen": ["width/2-137", 30], "draw_parts": [[0, 0, 155, 44], [155, 45, 155, 44]]},
         "primary_button": {"x": "width/2-100", "y": "height/4+48", "size": [200, 20], "rows": {"singleplayer": 0, "multiplayer": 24, "mods": 48}},
         "conditional_bottom_buttons": {"minecraft.n_false": {"y": "height/4+132", "left_x": "width/2-100", "right_x": "width/2+2", "size": [98, 20], "keys": ["menu.options", "menu.quit"]}, "minecraft.n_true": {"y": "height/4+120", "x": "width/2-100", "size": [200, 20], "keys": ["menu.options"]}},
     },
     "world_select": {
         "title": {"anchor": ["width/2", 20], "color": 16777215},
-        "list": {"left": 32, "top": 32, "bottom": "height-64", "row_height": 36, "short_content_alignment": "lg.d(): max_scroll=content_height-(bottom-top-4); if negative divide by 2 with Java integer truncation; initial_scroll=min(0,max_scroll); first_row_top=top+4-initial_scroll", "text_y": ["row_y+1", "row_y+12"], "primary_color": 16777215, "secondary_color": 8421504,
+        "list": {"left": 32, "top": 32, "bottom": "height-64", "row_height": 36, "short_content_alignment": "lg.d(): max_scroll=content_height-(bottom-top-4); if negative divide by 2 with Java integer truncation; scroll=clamp(0,max_scroll) stored as float; row_top=top+4-(int)scroll+row*row_height+r (r=scrollbar drag offset)",
+                 "overlay": {"quad_x": [0, "width"], "quad_y": ["top", "bottom"], "tint": 2105376, "uv": ["x/32", "(y+(int)scroll)/32"]},
+                 "text_x": "width/2-106", "text_y": ["row_y+1", "row_y+12", "row_y+22"], "primary_color": 16777215, "secondary_color": 8421504, "conversion_color": 8421504,
+                 "row_hitbox": {"x": ["width/2-110", "width/2+110"], "y": "mouse_y-top-r+(int)scroll-4", "row": "y/row_height", "valid": "y >= 0 and 0 <= row < list size"},
                  "selection_outline": {"condition": "list enabled and selected index equals row index", "outer_x": ["width/2-110", "width/2+110"], "outer_y_edges": ["row_y-2", "row_y+row_height-2"], "outer_color": 8421504, "inner_x": ["width/2-109", "width/2+109"], "inner_y_edges": ["row_y-1", "row_y+row_height-3"], "inner_color": 16777215}},
         "buttons": [
             {"key": "selectWorld.select", "id": 1, "x": "width/2-154", "y": "height-52", "size": [150, 20]},
@@ -85,6 +89,7 @@ EXPECTED_LAYOUT = {
             {"key": "gui.cancel", "id": 0, "x": "width/2+4", "y": "height-28", "size": [150, 20]},
         ],
         "selected_world_actions_enabled": ["selectWorld.select", "selectWorld.rename", "selectWorld.delete"],
+        "create_always_enabled": "mg.a(int,boolean) only toggles select/rename/delete from the selected row; Create is never disabled",
         "input": {"list_double_click": "same row within 250ms calls select/load by world index", "play_button": "id 1 calls select/load only for selected row", "enter_key": "rq has no key override; Enter does not select/load a world", "escape": "inherited da Escape calls Minecraft.a(null), which selects fu main menu when world is null, then invokes Minecraft.g() mouse handling", "cancel": "id 0 restores parent screen"},
     },
     "button": {
@@ -109,6 +114,9 @@ EXPECTED_INPUT = [
     "scale\t854\t480\t0", "scale\t854\t480\t1", "scale\t854\t480\t2", "scale\t854\t480\t3",
     "scale\t1280\t720\t0", "scale\t1280\t720\t1", "scale\t1280\t720\t2", "scale\t1280\t720\t3",
     "scale\t1280\t800\t2",
+]
+LIMITATIONS = [
+    "Native GUI has no unavailable-save state: hi.b drops directories whose metadata does not parse, so Rust disabled rows and refusal of symlinked save/region directories are an intentional safety extension, not native parity.",
 ]
 
 
@@ -162,6 +170,8 @@ def load_fixture(path=FIXTURE):
         raise ValueError("native bytecode evidence classes are incomplete or altered")
     if evidence != EVIDENCE:
         raise ValueError("saved bytecode excerpts differ from the reviewed native audit requirements")
+    if fixture.get("limitations") != LIMITATIONS:
+        raise ValueError("native menu limitations differ from the reviewed contract")
     return fixture
 
 
@@ -169,9 +179,9 @@ EVIDENCE = {
     "net.minecraft.client.Minecraft": ["/font/default.png", "class sj", "class qq"],
     "fu": ["/title/mclogo.png", "class rq", "menu.singleplayer", "menu.multiplayer", "menu.mods", "menu.options", "menu.quit", "sipush        274", "sipush        155", "bipush        44", "Minecraft.a:(Lda;)V"],
     "rq": ["selectWorld.title", "selectWorld.select", "selectWorld.rename", "selectWorld.delete", "selectWorld.deleteQuestion", "selectWorld.create", "gui.cancel", "sipush        154", "sipush        150", "bipush        20", "iconst_m1", "Field ke.g:Z", "Field i:Ljava/lang/String;", "Minecraft.a:(Lda;)V"],
-    "mg": ["bipush        32", "bipush        36", "bipush        64", "bipush        12", "ldc           #2                  // int 16777215", "ldc           #1                  // int 8421504", "rq.e:(I)V"],
-    "lg": ["bipush        110", "Field j:I", "Field h:I", "Field i:I", "Method a:()I", "Method c_:(I)Z", "Field m:F", "long 250l", "int 8421504", "iconst_4", "iconst_2", "glDisable:(I)V", "glEnable:(I)V"],
-    "da": ["/gui/background.png", "iconst_1", "Keyboard.getEventKey:()I", "Mouse.getEventX:()I", "Minecraft.a:(Lda;)V", "Minecraft.g:()V"],
+    "mg": ["bipush        32", "bipush        36", "bipush        64", "bipush        12", "bipush        10", "iconst_2", "iconst_1", "ldc           #2                  // int 16777215", "ldc           #1                  // int 8421504", "Method rq.b:(Lsj;Ljava/lang/String;III)V", "rq.e:(I)V"],
+    "lg": ["bipush        110", "bipush        92", "bipush        16", "Field j:I", "Field h:I", "Field i:I", "Method a:()I", "Method c_:(I)Z", "Field m:F", "long 250l", "int 2105376", "int 8421504", "iconst_4", "iconst_2", "glDisable:(I)V", "glEnable:(I)V"],
+    "da": ["/gui/background.png", "iconst_1", "idiv", "Keyboard.getEventKey:()I", "Mouse.getEventX:()I", "Minecraft.a:(Lda;)V", "Minecraft.g:()V"],
     "ke": ["/gui/gui.png", "bipush        46", "bipush        20", "int -6250336", "int 14737632", "int 16777120"],
     "qq": ["Field kv.I:I", "sipush        1000", "sipush        320", "sipush        240", "java/lang/Math.ceil:(D)D"],
     "kv": ["guiScale", "options.guiScale.auto", "options.guiScale.small", "options.guiScale.normal", "options.guiScale.large", "Field I:I", "Field ht.m:Lht;", "iand"],

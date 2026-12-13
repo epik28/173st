@@ -16,7 +16,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from tools.oracle.menu_parity_audit import default_jar
-from tools.oracle.native_menu_capture import create_synthetic_saves
+from tools.oracle.native_menu_capture import (PARITY_SAVE_FIXTURE, PARITY_SAVE_FIXTURE_SHA256,
+                                              create_parity_saves, create_synthetic_saves,
+                                              load_pinned_save_fixture)
 
 
 FIXTURE = ROOT / "tests/fixtures/menu_parity/synthetic_saves.json"
@@ -64,8 +66,13 @@ def load_fixture(path=FIXTURE):
     return fixture
 
 
-def verify(jar_path=None, fixture_path=FIXTURE, expected_path=EXPECTED, work_dir=None):
-    fixture = load_fixture(fixture_path)
+def verify(jar_path=None, fixture_path=FIXTURE, expected_path=EXPECTED, work_dir=None, save_set="synthetic"):
+    if save_set == "parity":
+        fixture = load_pinned_save_fixture(PARITY_SAVE_FIXTURE, PARITY_SAVE_FIXTURE_SHA256, "parity")
+    elif save_set == "synthetic":
+        fixture = load_fixture(fixture_path)
+    else:
+        raise ValueError(f"unsupported save set: {save_set}")
     jar = Path(jar_path or default_jar()).resolve()
     if sha256(jar.read_bytes()) != EXPECTED_JAR:
         raise ValueError("client JAR differs from the pinned Beta 1.7.3 artifact")
@@ -86,7 +93,10 @@ def verify(jar_path=None, fixture_path=FIXTURE, expected_path=EXPECTED, work_dir
     saves = work / "saves"
     classes.mkdir(parents=True, exist_ok=True)
     saves.mkdir(parents=True, exist_ok=True)
-    create_synthetic_saves(saves)
+    if save_set == "parity":
+        create_parity_saves(saves)
+    else:
+        create_synthetic_saves(saves)
     try:
         compile_result = subprocess.run([javac, "-cp", str(jar), "-d", str(classes), str(ORACLE)],
                                         capture_output=True, text=True, timeout=30)
@@ -114,9 +124,10 @@ def verify(jar_path=None, fixture_path=FIXTURE, expected_path=EXPECTED, work_dir
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jar", type=Path, default=default_jar())
+    parser.add_argument("--save-set", choices=("synthetic", "parity"), default="synthetic")
     args = parser.parse_args()
     try:
-        verify(args.jar)
+        verify(args.jar, save_set=args.save_set)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1
