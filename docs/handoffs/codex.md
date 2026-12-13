@@ -1,5 +1,114 @@
 # Отчёт Codex
 
+## POPULATE-001-C01 — нативный oracle population, corpus и строгий runner (эта сессия)
+
+- Задача: `POPULATE-001-C01`; ветка `agents/populate-c01`, worktree
+  `/home/andrew/173st/populate-c01`. Модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Родительская ревизия `5acb9881e73ca282595c4f82b3548db9161a1fcb`.
+  **SHA коммита с кодом/фикстурами:
+  `52405afdda87b2c776bbcbc29e833c259aad4296`**; коммит с этим handoff —
+  следующий, его SHA сообщён координатору в итоговом отчёте.
+- Прочитаны полностью `docs/tasks/POPULATE-001.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/parity-testing.md`, `docs/handoffs/codex.md`;
+  сигнатуры и bytecode проверены `javap -p -c` по классам закреплённого JAR.
+- Файлы: `tools/oracle/src/PopulateOracle.java`,
+  `tools/oracle/src/populate_stub/{dj,er,ms,fl,ap,kt,be,ir,wx,fx,xo}.java`,
+  `tools/oracle/populate_corpus.py`, `tests/fixtures/populate/{input.tsv,
+  native.tsv,native-repeat.tsv,native.audit,native-repeat.audit,summary.json,
+  provenance.md}`, `tools/parity/populate_run.py`, `tools/parity/populate_review.py`,
+  `tests/python/test_populate_corpus.py`, аддитивные правки
+  `tools/parity/run.py` (группа `populate`) и `tools/parity/verify_report.py`
+  (dispatch), `docs/tasks/status/codex.json`, этот handoff. Rust, A01, C02 и
+  чужие fixture/oracle не изменялись.
+- JAR SHA до и после прогонов:
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`.
+  Java 8 source/API (`javac --release 8`), эталон исполняется на локальной JVM;
+  никаких JAR, декомпиляций или игровых ресурсов в Git нет.
+- Реализация: настоящие `yf.a(cl,int,int)`/`jd.a(cl,int,int)` вызываются
+  рефлексией на `Unsafe.allocateInstance`-подклассе `fd` (конструктор `fd` не
+  вызывается), `cl`-stub отдаёт `lm`-чанки. Базовый чанк сначала генерируется
+  нативно тем же конвейером, что принятый WORLDGEN-001 (terrain, surface, caves,
+  `lm.c()`), и встроен в `input.tsv`; полный прогон заново генерирует его и
+  отказывается работать при любом расхождении blocks/metadata/height/biomes/raw
+  climate. Соседи: `(cx+1,cz)` и `(cx,cz+1)` pre-loaded пустыми, остальные
+  запрошенные — пустые по требованию и кэшируются; порядок `cl.b(int,int)`
+  фиксируется первым обращением. Подменённые `pg`-классы (`shadow_classes`)
+  загружаются child-first loader’ом из проверенных байтов JAR, а реальные
+  feature-объекты — вторым loader’ом; shadow лишь логирует ctor args, координаты,
+  успех и рефлексивно вызывает неизменённый native `a(fd,Random,int,int,int)`.
+  `Random` трассируется подклассом (nextInt/nextInt(bound)/nextLong/nextDouble/
+  nextFloat/nextBoolean, caller и сквозной индекс). Проверяются SHA JAR, SHA
+  каждого класса, CodeSource; аудит: `world_constructors=0`,
+  `synthetic_fd_ctor_calls=0`, `save_access=false`, `save_api_calls=0`,
+  счётчики вызовов и подавленный bootstrap stdout (28 байт, SHA
+  `0b280c25…cc4e`).
+- Формат `native.tsv`: `populate-tsv 1`, затем на кейс `case`, `base`,
+  `neighbor*`, `feature*`, `callers`, `rng*` (до 16 записей в строке),
+  `cell*` (до 8), `marker*`, `chunk_sha256`. RNG-запись
+  `<kind>:<bound>:<value>:<caller-index>` (double/float — raw IEEE bits hex),
+  cell — `x,y,z,before_id:before_meta,after_id:after_meta` в native write order,
+  marker — entity/tile без NBT. Формат и ограничения описаны в
+  `tests/fixtures/populate/provenance.md`.
+- Corpus: **35 кейсов** (6 seeds × 5 чанков = 30 normal `yf` + seed 0 × 5 чанков
+  hell `jd`), 20 939 строк `native.tsv`. SHA-256: JAR `af1fa04b…db4c`;
+  `input.tsv` `bd46514c2cb7990bdcc06dd7230383c0e2b8e11a28375acf3f88e9f1a71e8167`;
+  `native.tsv`/`native-repeat.tsv`
+  `bcac3dbd3598737408b27990b2724f9bbc68cf32aff0dc4fb840f3d5ee63436f`;
+  `native.audit`/`native-repeat.audit`
+  `9d9166e05a828c895c1650e1606d5094564726b3e4ceb64b9300826b47130109`;
+  `summary.json` `7d17fd5e97fca037ce2b6c92ac54c6a04bca1390d77bab62ee03b21631976433`;
+  `provenance.md` `c21162c9bf0187d70cb0dcdb53cab71227ae34d1c3e536ae0f8fa39b46a2cb7e`;
+  источник `PopulateOracle.java`
+  `0cb1b11ebf8eff0ee579b8b69d9394b8093b0d52cc820ee0d57afee4c470eea0`.
+  Два независимых JVM-прогона байтово идентичны по stdout и audit.
+- Итоговые native-счётчики: 6499 feature attempts (er:280, ms:350, fl:2870,
+  be:67, ap:24, ir:350, xo:2450, dj:11, kt:16, wx:1, fx:80), 168 584 RNG draws,
+  28 089 changed cells, 0 markers, 33 532 write calls.
+- Точные команды и результаты на чистой ревизии `52405af`:
+  - `python3 tools/oracle/populate_corpus.py --write` → PASS: два JVM-захвата
+    (base и population) байтово равны; cases=35;
+    native_sha256=bcac3dbd…3436f (после правок источника запускалось повторно,
+    чтобы перепинить `oracle_sha256`; итоговый fixture — от последнего прогона);
+  - `python3 tools/oracle/populate_corpus.py` → PASS (строгий статический checker);
+  - `python3 tools/oracle/populate_corpus.py --live` → PASS: живой base и
+    population capture равны закреплённому fixture;
+  - `python3 -m unittest tests.python.test_populate_corpus -v` → **10 тестов:
+    8 PASS, 2 opt-in skip** (пины, framing/группы, аудит и его мутации, битые
+    input/output, неверный JAR и подменённый class hash, single-field мутации
+    runner’а, отказ non-pass report, strict exit code);
+  - `python3 tools/parity/run.py list` → группа `populate` видна;
+  - `python3 tools/parity/run.py populate --strict` → **not_implemented, exit 1**
+    (Rust `populate_probe` отсутствует; native-сторона выполнена дважды),
+    report `artifacts/parity/populate/run-rpcfh6pb/report.json`;
+  - `python3 tools/parity/verify_report.py <not_implemented report> --protocol`
+    → exit 1 «invalid populate evidence: successful populate report required»
+    (ожидаемо: без Rust `pass` невозможен);
+  - `python3 -m unittest tests.python.test_worldgen_corpus tests.python.test_entities_corpus tests.python.test_evidence`
+    → 24 теста OK, 8 skip (аддитивные правки `run.py`/`verify_report.py` ничего
+    не сломали);
+  - `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS.
+    Полный `python3 tools/check.py` намеренно не запускался — его выполняет
+    координатор при приёмке.
+- Что доказано: эталон — настоящий bytecode закреплённого клиента (не формула);
+  population реально выполняет `yf`/`jd` с native feature-классами, traced RNG,
+  фиксированным порядком обращений к соседним чанкам и записью changed cells в
+  native порядке; JAR/class/CodeSource проверены до вызовов; два независимых
+  JVM-прогона идентичны; любая структурная/однополевая мутация fixture или
+  пинов отклоняется, а отсутствие Rust-зонда никогда не даёт `pass`.
+- Ограничения: только один population-вызов на кейс в синтетическом окружении
+  (центровой базовый чанк + пустые соседи); нет streaming, сохранений, тиков,
+  спавна мобов, свечения/NBT-нагрузки сущностей и сундуков. С пустыми соседями
+  ни один dungeon (`er`) не проходит проверку проёмов, поэтому маркеры в этом
+  корпусе пусты (формат и парсер маркеров реализованы и покрыты guard-тестами).
+  Принятый WORLDGEN-001 конвейер в этих сценах не вырезает пещеры (0 air под
+  землёй и в его fixture), что дополнительно исключает проёмы. `callers` хранит
+  Java-имена классов из native stack — это часть замороженного протокола для
+  A01. Rust-сравнение не выполнялось: `populate_probe` ещё нет.
+- Следующий шаг: координатору принять `52405af…`, передать контракт A01;
+  A01 реализует `crates/beta-core/src/populate.rs` и
+  `crates/beta-core/examples/populate_probe.rs` по этому TSV-протоколу, затем C02
+  повторит `python3 tools/parity/run.py populate --strict` и приёмку.
+
 ## ENTITIES-001-C01 — нативный oracle мобов/сущностей и строгий corpus (эта сессия)
 
 - Задача: `ENTITIES-001-C01`; ветка `agents/entities-c01`, worktree
