@@ -275,6 +275,13 @@ fn parse_input(bytes: &[u8]) -> Result<Vec<Case>, ProbeError> {
             let mut pump = None;
             while index < lines.len() {
                 let current: Vec<&str> = lines[index].split('\t').collect();
+                // `pump` terminates the actions of a step: anything that would
+                // be applied after it is ambiguous and is rejected.
+                if pump.is_some()
+                    && matches!(current[0], "place" | "schedule" | "unload" | "bulk" | "pump")
+                {
+                    return fail("action after pump");
+                }
                 match current[0] {
                     "place" if current.len() == 5 => {
                         let x = parse_i32(current[1], "place x")?;
