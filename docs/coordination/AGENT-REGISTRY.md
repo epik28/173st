@@ -115,8 +115,7 @@ SAVE-C01 (`save-c01/`), TICKS-C01 (`ticks-c01/`). Все работают в ф�
 | Пакет | Ветка | Последний SHA | Состояние |
 | --- | --- | --- | --- |
 | POPULATE-001-A01 | `agents/populate-a01` | `7e5b016` | PARTIAL: features/rng/callers/base/markers 35/35, cells 4/35, neighbors 0/35; остались fluid update, `ih`, `ws`/`pw`, учёт соседей |
-| TICKS-001-A02 | `agents/ticks-a02` | — | запущен: fire/mushroom |
-| SAVE-001-A02 | `agents/save-a02` | — | запущен: viewer save integration |
+| NET-001-C01 | `agents/net-c01` | WIP | частичный `NetworkCodecOracle.java` (547 строк), прерван, не проверен |
 | LIGHT-UPDATE-002 | `agents/light-update-002` | `7aafbe9` | сохранён handoff прерванной сессии |
 
 Ни один из этих пакетов не считается выполненным: приёмка требует strict-совпадения с замороженной фикстурой.
