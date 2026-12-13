@@ -15,15 +15,17 @@ mod linux {
         save_snapshot::{SnapshotError, copy_world_snapshot},
         save_transaction::SaveCandidate,
     };
-    use beta_core::nbt;
-    use flate2::{Compression, write::GzEncoder};
+    use beta_core::{
+        nbt,
+        save::{SaveError as CoreSaveError, gzip_nbt},
+    };
     use rustix::fs::{RenameFlags, renameat_with};
     use std::{
         collections::BTreeMap,
         ffi::OsStr,
         fmt,
         fs::{self, File},
-        io::{self, Write},
+        io,
         path::{Component, Path, PathBuf},
     };
 
@@ -33,6 +35,7 @@ mod linux {
         Snapshot(SnapshotError),
         Io(io::Error),
         Nbt(nbt::NbtError),
+        CoreSave(CoreSaveError),
         /// Directory rename succeeded, but parent fsync failed. The destination
         /// exists; after a crash its survival cannot be guaranteed.
         PublishedNotDurable(io::Error),
@@ -44,6 +47,7 @@ mod linux {
                 Self::Snapshot(e) => write!(f, "snapshot: {e}"),
                 Self::Io(e) => write!(f, "I/O: {e}"),
                 Self::Nbt(e) => write!(f, "NBT: {e}"),
+                Self::CoreSave(e) => write!(f, "core save primitive: {e}"),
                 Self::PublishedNotDurable(e) => write!(f, "published, but parent sync failed: {e}"),
             }
         }
@@ -120,10 +124,11 @@ mod linux {
                 ));
             }
         }
-        let level = nbt::write_named(&candidate.level, nbt::Limits::default())?;
-        let mut compressed = GzEncoder::new(Vec::new(), Compression::default());
-        compressed.write_all(&level)?;
-        fs::write(stage.join("level.dat"), compressed.finish()?)?;
+        let compressed = gzip_nbt(&candidate.level).map_err(|error| match error {
+            CoreSaveError::Nbt(inner) => PublishError::Nbt(inner),
+            other => PublishError::CoreSave(other),
+        })?;
+        fs::write(stage.join("level.dat"), compressed)?;
         for (&(x, z), bytes) in &candidate.regions {
             fs::write(stage.join("region").join(format!("r.{x}.{z}.mcr")), bytes)?;
         }

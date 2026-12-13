@@ -19,6 +19,7 @@ pub mod sapling_placement;
 pub mod sapling_runtime;
 pub mod sapling_support;
 pub mod save_compositor;
+pub mod save_publish;
 pub mod save_snapshot;
 pub mod save_transaction;
 pub mod suffocation_runtime;

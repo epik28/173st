@@ -7,9 +7,10 @@
 use beta_core::{
     items::{Inventory, ItemStack, MAIN_SLOT_COUNT},
     nbt::{self, NamedTag, Tag, TagType},
+    save::{SaveError as CoreSaveError, SupportedInventoryEntry, SupportedPlayerFields},
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum InventorySaveError {
     InvalidRoot,
     DuplicateRootField(&'static str),
@@ -31,6 +32,7 @@ pub enum InventorySaveError {
     UnknownFieldsWouldBeLost(usize),
     UnsupportedStack,
     MissingInventoryForNonempty,
+    CoreSave(CoreSaveError),
 }
 
 impl std::fmt::Display for InventorySaveError {
@@ -71,6 +73,7 @@ impl std::fmt::Display for InventorySaveError {
             Self::MissingInventoryForNonempty => {
                 f.write_str("cannot add stacks when Player.Inventory is absent")
             }
+            Self::CoreSave(error) => write!(f, "core save primitive: {error}"),
         }
     }
 }
@@ -382,6 +385,136 @@ pub fn with_level_player_state_and_armor(
     let (roundtrip, consumed) = nbt::read_named(&bytes, nbt::Limits::default())?;
     debug_assert_eq!(consumed, bytes.len());
     Ok(roundtrip)
+}
+
+/// Native eye height (`sn.bo` = 1.62f) added to the feet position when the
+/// native player writer stores `Pos` (`sn.d`: entity y + `(double) bo`).
+pub const PLAYER_EYE_HEIGHT: f32 = 1.62;
+
+/// Convert a viewer feet position into the saved `Pos` eye point, using the
+/// exact f32-to-f64 widening of the native writer.
+#[must_use]
+pub fn saved_eye_position(feet: [f64; 3]) -> [f64; 3] {
+    [feet[0], feet[1] + f64::from(PLAYER_EYE_HEIGHT), feet[2]]
+}
+
+/// Player fields written by the native `gs.d` chain (`sn.e` + `ls.b` +
+/// `gs.b`). Unknown player fields outside this set (for example `Score`,
+/// which native `gs.d` drops) are not retained by the native writer below;
+/// the generic [`with_level_player_state`] updater remains available for
+/// callers that deliberately preserve every unknown field.
+pub const NATIVE_PLAYER_FIELDS: [&str; 18] = [
+    "Pos",
+    "Motion",
+    "Rotation",
+    "FallDistance",
+    "Air",
+    "Fire",
+    "OnGround",
+    "Health",
+    "HurtTime",
+    "DeathTime",
+    "AttackTime",
+    "Inventory",
+    "Dimension",
+    "Sleeping",
+    "SleepTimer",
+    "SpawnX",
+    "SpawnY",
+    "SpawnZ",
+];
+
+/// Convert the viewer [`PlayerSaveState`] into the bounded raw fields of the
+/// accepted `beta_core::save` primitive. `position` is the saved eye point
+/// (see [`saved_eye_position`]); stacks that cannot be represented in the
+/// native signed fields are rejected without producing a partial result.
+pub fn supported_fields_from_state(
+    state: &PlayerSaveState,
+) -> Result<SupportedPlayerFields, InventorySaveError> {
+    for (axis, value) in state.position.iter().enumerate() {
+        if !value.is_finite() {
+            return Err(InventorySaveError::NonFinitePosition(axis));
+        }
+    }
+    let mut inventory = Vec::new();
+    for slot in 0..MAIN_SLOT_COUNT {
+        let Some(stack) = state
+            .inventory
+            .stack_at(slot)
+            .map_err(|_| InventorySaveError::UnsupportedStack)?
+        else {
+            continue;
+        };
+        let count =
+            i8::try_from(stack.count()).map_err(|_| InventorySaveError::UnsupportedStack)?;
+        let damage = i16::try_from(stack.signed_damage())
+            .map_err(|_| InventorySaveError::UnsupportedStack)?;
+        inventory.push(SupportedInventoryEntry {
+            slot: slot as i8,
+            id: stack.id(),
+            count,
+            damage,
+        });
+    }
+    Ok(SupportedPlayerFields {
+        pos: state.position,
+        health: state.health,
+        air: state.air,
+        fire: state.fire,
+        inventory,
+    })
+}
+
+/// Bounded native player writer for the viewer save path: applies the
+/// supported `Pos`/`Health`/`Air`/`Fire`/main-inventory fields through the
+/// accepted `beta_core::save` primitive (armor and other-slot entries stay
+/// opaque), then retains only the fields the native `gs.d` chain writes.
+/// The supplied `state.position` must already be the saved eye point.
+pub fn with_level_player_state_native(
+    root: &NamedTag,
+    state: &PlayerSaveState,
+) -> Result<NamedTag, InventorySaveError> {
+    let fields = supported_fields_from_state(state)?;
+    let updated = beta_core::save::with_supported_player_fields(root, &fields)
+        .map_err(InventorySaveError::CoreSave)?;
+    let pruned = prune_player_to_native_fields(&updated)?;
+    let bytes = nbt::write_named(&pruned, nbt::Limits::default())?;
+    let (round_tripped, consumed) = nbt::read_named(&bytes, nbt::Limits::default())?;
+    if consumed != bytes.len() {
+        return Err(InventorySaveError::CoreSave(CoreSaveError::InvalidRoot));
+    }
+    Ok(round_tripped)
+}
+
+fn prune_player_to_native_fields(root: &NamedTag) -> Result<NamedTag, InventorySaveError> {
+    let Tag::Compound(root_fields) = &root.value else {
+        return Err(InventorySaveError::InvalidRoot);
+    };
+    let data_index = unique_index(root_fields, "Data")?.ok_or(InventorySaveError::InvalidData)?;
+    let Tag::Compound(data_fields) = &root_fields[data_index].1 else {
+        return Err(InventorySaveError::InvalidData);
+    };
+    let player_index =
+        unique_index(data_fields, "Player")?.ok_or(InventorySaveError::MissingPlayer)?;
+    let Tag::Compound(player_fields) = &data_fields[player_index].1 else {
+        return Err(InventorySaveError::InvalidPlayer);
+    };
+    let kept: Vec<(String, Tag)> = player_fields
+        .iter()
+        .filter(|(name, _)| NATIVE_PLAYER_FIELDS.contains(&name.as_str()))
+        .cloned()
+        .collect();
+    if !kept.iter().any(|(name, _)| name == "Pos") {
+        return Err(InventorySaveError::InvalidPosition);
+    }
+    let mut updated_data = data_fields.clone();
+    updated_data[player_index].1 = Tag::Compound(kept);
+    let mut updated_root = root.clone();
+    let Tag::Compound(updated_root_fields) = &mut updated_root.value else {
+        unreachable!("root compound checked above")
+    };
+    updated_root_fields[data_index].1 = Tag::Compound(updated_data);
+    Ok(updated_root)
 }
 
 fn unique_index(
@@ -1281,6 +1414,118 @@ mod tests {
         assert_eq!(
             with_player_save_state(&Tag::Compound(vec![]), &non_finite),
             Err(InventorySaveError::NonFinitePosition(1))
+        );
+    }
+
+    #[test]
+    fn saved_eye_position_uses_exact_native_f32_widening() {
+        let eye = saved_eye_position([-9.0, 65.0, -5.0]);
+        assert_eq!(eye[1].to_bits(), 0x4050_a7ae_1480_0000);
+        assert_eq!(eye, [-9.0, 66.62000000476837, -5.0]);
+    }
+
+    #[test]
+    fn native_player_writer_drops_score_and_unknowns_but_keeps_native_fields_and_armor() {
+        let armor = Tag::Compound(vec![
+            ("Slot".into(), Tag::Byte(100)),
+            ("id".into(), Tag::Short(298)),
+            ("Count".into(), Tag::Byte(1)),
+            ("Damage".into(), Tag::Short(7)),
+            ("FutureArmorField".into(), Tag::Int(987)),
+        ]);
+        let mut fields = vec![
+            (
+                "Pos".into(),
+                Tag::List {
+                    element_type: TagType::Double,
+                    values: vec![Tag::Double(0.0), Tag::Double(1.0), Tag::Double(2.0)],
+                },
+            ),
+            ("Health".into(), Tag::Short(10)),
+            ("Air".into(), Tag::Short(300)),
+            ("Fire".into(), Tag::Short(0)),
+            ("Score".into(), Tag::Int(4242)),
+            ("FallDistance".into(), Tag::Float(2.5)),
+            (
+                "Motion".into(),
+                Tag::List {
+                    element_type: TagType::Double,
+                    values: vec![Tag::Double(0.0), Tag::Double(-0.08), Tag::Double(0.0)],
+                },
+            ),
+        ];
+        let mut player_tag = player(vec![stack(0, 1, 3, 0), armor.clone()]);
+        let Tag::Compound(player_fields) = &mut player_tag else {
+            unreachable!()
+        };
+        player_fields.append(&mut fields);
+        let input = level(player_tag);
+        let before = input.clone();
+
+        let output = with_level_player_state_native(&input, &native_state()).unwrap();
+
+        assert_eq!(input, before);
+        let Tag::Compound(root_fields) = &output.value else {
+            panic!("root")
+        };
+        let Tag::Compound(data_fields) = find_field(root_fields, "Data") else {
+            panic!("Data")
+        };
+        assert_eq!(
+            find_field(data_fields, "FutureLevelField"),
+            &Tag::ByteArray(vec![0, -1, 42])
+        );
+        let Tag::Compound(player_fields) = find_field(data_fields, "Player") else {
+            panic!("Player")
+        };
+        for dropped in ["Score", "CustomName", "UnknownPlayerField"] {
+            assert!(
+                !player_fields.iter().any(|(name, _)| name == dropped),
+                "{dropped} must be dropped by the native player writer"
+            );
+        }
+        assert_eq!(find_field(player_fields, "FallDistance"), &Tag::Float(2.5));
+        assert!(player_fields.iter().any(|(name, _)| name == "Motion"));
+        let Tag::List { values, .. } = find_field(player_fields, "Inventory") else {
+            panic!("Inventory list")
+        };
+        // Field order inside the entry is canonicalized by the NBT writer;
+        // the armor fields themselves stay opaque and intact.
+        let saved_armor = values
+            .iter()
+            .find(|entry| matches!(entry, Tag::Compound(fields) if fields.contains(&("Slot".into(), Tag::Byte(100)))))
+            .expect("armor entry preserved");
+        let Tag::Compound(armor_fields) = saved_armor else {
+            panic!("armor compound")
+        };
+        for expected in [
+            ("id".into(), Tag::Short(298)),
+            ("Count".into(), Tag::Byte(1)),
+            ("Damage".into(), Tag::Short(7)),
+            ("FutureArmorField".into(), Tag::Int(987)),
+        ] {
+            assert!(armor_fields.contains(&expected), "armor field {expected:?}");
+        }
+        let _ = &armor;
+        // Supported projection values are the corpus/native ones.
+        let Tag::List { values: pos, .. } = find_field(player_fields, "Pos") else {
+            panic!("Pos list")
+        };
+        assert_eq!(
+            pos,
+            &[Tag::Double(-0.1), Tag::Double(65.0), Tag::Double(16.1)]
+        );
+        assert_eq!(find_field(player_fields, "Health"), &Tag::Short(17));
+    }
+
+    #[test]
+    fn supported_conversion_rejects_unrepresentable_count() {
+        let mut state = native_state();
+        let big = ItemStack::from_native_fields(1, 200, 0).unwrap();
+        state.inventory.set_slot(0, Some(big)).unwrap();
+        assert_eq!(
+            supported_fields_from_state(&state),
+            Err(InventorySaveError::UnsupportedStack)
         );
     }
 }

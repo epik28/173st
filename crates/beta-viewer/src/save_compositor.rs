@@ -1,25 +1,42 @@
-//! Conservative in-memory composition of one edited Beta chunk into McRegion bytes.
+//! In-memory composition of one edited Beta chunk into McRegion bytes via
+//! the accepted `beta_core::save` native primitives (`to.a` field set,
+//! `qj` allocation policy through `region_edit::replace_native`).
 //!
-//! This deliberately supports only a small allowlist of block IDs in a
-//! no-tile-entity chunk. It does not touch the filesystem, level.dat, player
-//! state, lighting, entities, or the viewer's live world. In particular, the
-//! source entity list is retained even if runtime entities have changed. This is an in-memory
-//! adapter with fixture/unit coverage; it is not a complete or native-validated
-//! Minecraft world-save implementation.
+//! Only block-ID edits that preserve native opacity and emission are
+//! accepted, because light arrays are carried over unchanged. The legacy
+//! [`compose_single_chunk_save`] entry point preserves unknown source tags
+//! and entity lists; [`compose_native_chunk_save`] is the bounded strict
+//! path used by the viewer save transaction and probe, requiring empty
+//! entity/tile-entity lists and no unknown chunk tags. Neither entry point
+//! touches the filesystem, level.dat, player state, or the viewer's live
+//! world by itself.
 
 use beta_core::{
     chunk::{BLOCKS_LEN, ChunkData, NIBBLES_LEN},
-    chunk_edit::{self, ChunkEditError},
-    height_map::{self, HeightMapError},
+    chunk_edit::ChunkEditError,
+    height_map::{self, HeightMapError, apply_height_after_block_edit},
     light::{emission_level, opacity_level},
     nbt::{self, NamedTag, Tag, TagType},
     region::{self, RegionError, RegionFile, RegionLimits},
     region_edit,
+    save::{NativeChunkState, SaveError as CoreSaveError, with_native_chunk_fields},
+    world::LoadedChunk,
 };
 use std::{collections::HashSet, error::Error, fmt};
 
-const SAFE_CHUNK_IDS: &[u8] = &[
-    0, 1, 2, 3, 4, 5, 7, 12, 13, 14, 15, 16, 17, 18, 20, 24, 35, 43, 44, 45, 48, 49,
+/// The eleven field names written by native `to.a(lm, fd, nu)`.
+const NATIVE_LEVEL_FIELDS: [&str; 11] = [
+    "xPos",
+    "zPos",
+    "LastUpdate",
+    "Blocks",
+    "Data",
+    "SkyLight",
+    "BlockLight",
+    "HeightMap",
+    "TerrainPopulated",
+    "Entities",
+    "TileEntities",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,13 +48,14 @@ pub struct BlockIdEdit {
     pub new_id: u8,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum SaveComposeError {
     Invalid(&'static str),
     Nbt(nbt::NbtError),
     Chunk(ChunkEditError),
     HeightMap(HeightMapError),
     Region(RegionError),
+    CoreSave(CoreSaveError),
 }
 
 impl fmt::Display for SaveComposeError {
@@ -48,6 +66,7 @@ impl fmt::Display for SaveComposeError {
             Self::Chunk(error) => write!(f, "chunk edit: {error}"),
             Self::HeightMap(error) => write!(f, "height map: {error}"),
             Self::Region(error) => write!(f, "region: {error}"),
+            Self::CoreSave(error) => write!(f, "core save primitive: {error}"),
         }
     }
 }
@@ -78,6 +97,12 @@ impl From<RegionError> for SaveComposeError {
     }
 }
 
+impl From<CoreSaveError> for SaveComposeError {
+    fn from(value: CoreSaveError) -> Self {
+        Self::CoreSave(value)
+    }
+}
+
 pub struct SingleChunkSaveRequest<'a> {
     /// Existing complete McRegion bytes containing `chunk_nbt` at `chunk_coords`.
     pub source_region: &'a [u8],
@@ -99,20 +124,25 @@ pub struct ComposedChunkSave {
     pub region_bytes: Vec<u8>,
     pub chunk_nbt: Vec<u8>,
     pub height_map: [u8; 256],
+    /// Bytes the region file grew by under the native `qj` allocator
+    /// (feeds the native `SizeOnDisk` policy); zero for rewrite/reuse.
+    pub allocation_delta_bytes: u64,
 }
 
 /// Validate and compose one edited chunk entirely in memory.
 ///
 /// The source NBT, typed old chunk, and old height map must agree exactly. The
-/// chunk must carry an explicit empty `TileEntities` compound list. Every block
-/// ID in both old and new arrays, and every journal ID, must belong to
-/// `SAFE_CHUNK_IDS`; all other IDs are rejected. This allowlist is a conservative
-/// implementation restriction, not evidence of native save parity. Each transition must preserve
-/// native opacity and emission, leaving the source light arrays valid.
-/// The native height-map
-/// transition is replayed in the supplied order before the edited NBT is put
-/// into a copied region buffer. Other region slots and unknown NBT tags are
-/// retained. Any failed check returns without changing caller-owned inputs.
+/// chunk must carry an explicit empty `TileEntities` list (either empty-list
+/// element type, as written by native and by older synthetic writers). Each
+/// transition must preserve native opacity and emission, leaving the source
+/// light arrays valid; there is no block-ID allowlist, matching native
+/// `to.a`, which serializes whatever IDs the chunk holds. The eleven native
+/// fields are applied through `beta_core::save::with_native_chunk_fields`
+/// (source `LastUpdate`/`TerrainPopulated` and entity lists are carried
+/// over; missing native fields are appended), the height transition is
+/// replayed in journal order, and the region slot is replaced under the
+/// native `qj` allocation policy. Other region slots and unknown NBT tags
+/// are retained. Any failed check returns without changing caller inputs.
 pub fn compose_single_chunk_save(
     request: SingleChunkSaveRequest<'_>,
 ) -> Result<ComposedChunkSave, SaveComposeError> {
@@ -188,26 +218,12 @@ pub fn compose_single_chunk_save(
     if request.edits.is_empty() {
         return Err(SaveComposeError::Invalid("edit journal is empty"));
     }
-    if old_blocks
-        .iter()
-        .chain(new_blocks)
-        .any(|id| !SAFE_CHUNK_IDS.contains(id))
-    {
-        return Err(SaveComposeError::Invalid(
-            "chunk contains a block ID outside the confirmed safe set",
-        ));
-    }
 
     let mut replayed_blocks = old_blocks.to_vec();
     let mut replayed_height = old_height;
     let opacity = std::array::from_fn(|id| opacity_level(id as u8));
     let mut edited_cells = HashSet::with_capacity(request.edits.len());
     for edit in request.edits {
-        if !SAFE_CHUNK_IDS.contains(&edit.old_id) || !SAFE_CHUNK_IDS.contains(&edit.new_id) {
-            return Err(SaveComposeError::Invalid(
-                "edit uses a block ID outside the confirmed safe set",
-            ));
-        }
         if edit.old_id == edit.new_id {
             return Err(SaveComposeError::Invalid("edit does not change block ID"));
         }
@@ -248,44 +264,37 @@ pub fn compose_single_chunk_save(
         ));
     }
 
-    let old_scan = scan_height_map(old_blocks);
-    if old_scan != old_height {
-        return Err(SaveComposeError::Invalid(
-            "source HeightMap is inconsistent with source Blocks",
-        ));
-    }
-    if scan_height_map(new_blocks) != replayed_height {
-        return Err(SaveComposeError::Invalid(
-            "native incremental HeightMap differs from final block columns",
-        ));
-    }
-
-    let mut updated_root = chunk_edit::with_chunk_data(&source_root, request.new_chunk)?;
-    let Tag::Compound(updated_root_fields) = &mut updated_root.value else {
-        return Err(SaveComposeError::Invalid("chunk root is not a compound"));
+    // Native `to.a` state carried over from the source tree. Missing
+    // LastUpdate/TerrainPopulated (synthetic legacy roots) default to the
+    // loader defaults; the strict native entry point below supplies
+    // LastUpdate from the level Time explicitly.
+    let last_update = optional_long(level_fields, "LastUpdate")?;
+    let terrain_populated = optional_byte_bool(level_fields, "TerrainPopulated")?;
+    let entities = list_values(level_fields, "Entities")?;
+    let tile_entities = list_values(level_fields, "TileEntities")?;
+    let state = NativeChunkState {
+        x: chunk_x,
+        z: chunk_z,
+        last_update,
+        terrain_populated,
+        data: request.new_chunk,
+        height_map: &replayed_height,
+        entities: &entities,
+        tile_entities: &tile_entities,
     };
-    let updated_level_index = unique_field(updated_root_fields, "Level")?
-        .ok_or(SaveComposeError::Invalid("updated chunk Level is missing"))?;
-    let Tag::Compound(updated_level_fields) = &mut updated_root_fields[updated_level_index].1
-    else {
-        return Err(SaveComposeError::Invalid(
-            "updated chunk Level is not a compound",
-        ));
-    };
-    let height_index = unique_field(updated_level_fields, "HeightMap")?
-        .ok_or(SaveComposeError::Invalid("updated HeightMap is missing"))?;
-    updated_level_fields[height_index].1 =
-        Tag::ByteArray(replayed_height.map(|v| v as i8).to_vec());
+    let updated_root = with_native_chunk_fields(&source_root, &state)?;
 
     let chunk_nbt = nbt::write_named(&updated_root, nbt::Limits::default())?;
-    let (round_trip, encoded_len) = nbt::read_named(&chunk_nbt, nbt::Limits::default())?;
-    if encoded_len != chunk_nbt.len() || round_trip != updated_root {
+    let (_round_trip, encoded_len) = nbt::read_named(&chunk_nbt, nbt::Limits::default())?;
+    // Field order is canonicalized by the Java-HashMap-order writer, so only
+    // exact consumption (not tree-order equality) is required here.
+    if encoded_len != chunk_nbt.len() {
         return Err(SaveComposeError::Invalid(
             "updated chunk NBT failed round trip",
         ));
     }
 
-    let region_bytes = region_edit::replace_local(
+    let written = region_edit::replace_native(
         request.source_region,
         local_x,
         local_z,
@@ -295,17 +304,280 @@ pub fn compose_single_chunk_save(
     )?;
     verify_region_slots_unchanged(
         request.source_region,
-        &region_bytes,
+        &written.bytes,
         (local_x, local_z),
         &chunk_nbt,
         request.timestamp,
         limits,
     )?;
     Ok(ComposedChunkSave {
-        region_bytes,
+        region_bytes: written.bytes,
         chunk_nbt,
         height_map: replayed_height,
+        allocation_delta_bytes: written.allocation_delta_bytes,
     })
+}
+
+/// Request for the strict bounded native composition path.
+pub struct NativeSingleChunkSaveRequest<'a> {
+    pub source_region: &'a [u8],
+    pub chunk_coords: (i32, i32),
+    /// Exact uncompressed NBT payload currently stored in the region slot;
+    /// must equal `loaded_old.raw_nbt`.
+    pub source_chunk_nbt: &'a [u8],
+    pub loaded_old: &'a LoadedChunk,
+    /// Ordered block-ID journal yielding the new chunk.
+    pub edits: &'a [BlockIdEdit],
+    /// Native `fd.t()` value written as `LastUpdate` (the level `Time`).
+    pub last_update: i64,
+    pub timestamp: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeComposedChunkSave {
+    pub region_bytes: Vec<u8>,
+    pub chunk_nbt: Vec<u8>,
+    pub height_map: [u8; 256],
+    pub new_chunk: ChunkData,
+    pub allocation_delta_bytes: u64,
+}
+
+/// Strict native composition used by the viewer save transaction and probe:
+/// the loaded source chunk must have empty `Entities`/`TileEntities` and no
+/// unknown root/Level tags (outside the eleven native `to.a` fields), so the
+/// preserved-tree writer produces exactly the fresh native tree. Edits must
+/// preserve opacity/emission and match the loaded blocks; the height map is
+/// advanced edit by edit exactly as `beta_core::save` consumers do, and the
+/// region slot is replaced under the native `qj` allocation policy.
+pub fn compose_native_chunk_save(
+    request: NativeSingleChunkSaveRequest<'_>,
+) -> Result<NativeComposedChunkSave, SaveComposeError> {
+    let limits = RegionLimits::default();
+    let (chunk_x, chunk_z) = request.chunk_coords;
+    if (request.loaded_old.x, request.loaded_old.z) != request.chunk_coords {
+        return Err(SaveComposeError::Invalid(
+            "loaded chunk coordinates do not match the request",
+        ));
+    }
+    if request.loaded_old.raw_nbt != request.source_chunk_nbt {
+        return Err(SaveComposeError::Invalid(
+            "loaded chunk does not match the requested source NBT",
+        ));
+    }
+    if !request.loaded_old.entities.is_empty() || !request.loaded_old.tile_entities.is_empty() {
+        return Err(SaveComposeError::Invalid(
+            "strict native save requires empty Entities and TileEntities",
+        ));
+    }
+    let root_fields = root_fields(&request.loaded_old.root)?;
+    if root_fields.len() != 1 || root_fields[0].0 != "Level" {
+        return Err(SaveComposeError::Invalid(
+            "strict native save requires a sole Level root field",
+        ));
+    }
+    let Tag::Compound(level_fields) = &root_fields[0].1 else {
+        return Err(SaveComposeError::Invalid("chunk Level is not a compound"));
+    };
+    for (name, _) in level_fields {
+        if !NATIVE_LEVEL_FIELDS.contains(&name.as_str()) {
+            return Err(SaveComposeError::Invalid(
+                "chunk carries an unknown Level tag outside the bounded native contract",
+            ));
+        }
+    }
+    for name in NATIVE_LEVEL_FIELDS {
+        unique_field(level_fields, name)?;
+    }
+    if request.edits.is_empty() {
+        return Err(SaveComposeError::Invalid("edit journal is empty"));
+    }
+    let local_x = region::local_coord(chunk_x);
+    let local_z = region::local_coord(chunk_z);
+    let source_region = RegionFile::open(request.source_region, limits)?;
+    let source_record =
+        source_region
+            .read_local(local_x, local_z)?
+            .ok_or(SaveComposeError::Invalid(
+                "source chunk region slot is empty",
+            ))?;
+    if source_record.nbt != request.source_chunk_nbt {
+        return Err(SaveComposeError::Invalid(
+            "source NBT does not match the requested region slot",
+        ));
+    }
+
+    let mut data = request.loaded_old.data.clone();
+    let mut height_map = request.loaded_old.height_map;
+    let opacity = std::array::from_fn(|id| opacity_level(id as u8));
+    let mut edited_cells = HashSet::with_capacity(request.edits.len());
+    for edit in request.edits {
+        if edit.old_id == edit.new_id {
+            return Err(SaveComposeError::Invalid("edit does not change block ID"));
+        }
+        if opacity_level(edit.old_id) != opacity_level(edit.new_id)
+            || emission_level(edit.old_id) != emission_level(edit.new_id)
+        {
+            return Err(SaveComposeError::Invalid(
+                "edit changes native opacity or emission and needs light reconciliation",
+            ));
+        }
+        if !edited_cells.insert((edit.x, edit.y, edit.z)) {
+            return Err(SaveComposeError::Invalid(
+                "edit journal contains a duplicate coordinate",
+            ));
+        }
+        let block = data
+            .get(edit.x, edit.y, edit.z)
+            .map_err(|_| SaveComposeError::Invalid("edit coordinate is outside the chunk"))?;
+        if block.id != edit.old_id {
+            return Err(SaveComposeError::Invalid(
+                "edit journal old ID does not match loaded chunk",
+            ));
+        }
+        data.set(
+            edit.x,
+            edit.y,
+            edit.z,
+            beta_core::chunk::BlockData {
+                id: edit.new_id,
+                ..block
+            },
+        )
+        .map_err(|_| SaveComposeError::Invalid("edit coordinate is outside the chunk"))?;
+        apply_height_after_block_edit(
+            &mut height_map,
+            data.raw_arrays().0,
+            usize::from(edit.x),
+            usize::from(edit.y),
+            usize::from(edit.z),
+            edit.new_id,
+            &opacity,
+        )?;
+    }
+
+    let state = NativeChunkState {
+        x: chunk_x,
+        z: chunk_z,
+        last_update: request.last_update,
+        terrain_populated: request.loaded_old.terrain_populated,
+        data: &data,
+        height_map: &height_map,
+        entities: &request.loaded_old.entities,
+        tile_entities: &request.loaded_old.tile_entities,
+    };
+    let updated_root = with_native_chunk_fields(&request.loaded_old.root, &state)?;
+    let chunk_nbt = nbt::write_named(&updated_root, nbt::Limits::default())?;
+    let (_round_trip, encoded_len) = nbt::read_named(&chunk_nbt, nbt::Limits::default())?;
+    // Field order is canonicalized by the Java-HashMap-order writer, so only
+    // exact consumption (not tree-order equality) is required here.
+    if encoded_len != chunk_nbt.len() {
+        return Err(SaveComposeError::Invalid(
+            "updated chunk NBT failed round trip",
+        ));
+    }
+    let written = region_edit::replace_native(
+        request.source_region,
+        local_x,
+        local_z,
+        &chunk_nbt,
+        request.timestamp,
+        limits,
+    )?;
+    verify_region_slots_unchanged(
+        request.source_region,
+        &written.bytes,
+        (local_x, local_z),
+        &chunk_nbt,
+        request.timestamp,
+        limits,
+    )?;
+    Ok(NativeComposedChunkSave {
+        region_bytes: written.bytes,
+        chunk_nbt,
+        height_map,
+        new_chunk: data,
+        allocation_delta_bytes: written.allocation_delta_bytes,
+    })
+}
+
+/// Diff two chunk states into a block-ID journal, in deterministic
+/// `(x, z, y)` order. Any metadata or light difference is rejected: this
+/// save path carries light arrays over unchanged.
+pub fn diff_block_edits(
+    old: &ChunkData,
+    new: &ChunkData,
+) -> Result<Vec<BlockIdEdit>, SaveComposeError> {
+    let mut edits = Vec::new();
+    for x in 0..16_u8 {
+        for z in 0..16_u8 {
+            for y in 0..128_u8 {
+                let before = old
+                    .get(x, y, z)
+                    .map_err(|_| SaveComposeError::Invalid("chunk coordinate out of range"))?;
+                let after = new
+                    .get(x, y, z)
+                    .map_err(|_| SaveComposeError::Invalid("chunk coordinate out of range"))?;
+                if before == after {
+                    continue;
+                }
+                if before.metadata != after.metadata
+                    || before.block_light != after.block_light
+                    || before.sky_light != after.sky_light
+                {
+                    return Err(SaveComposeError::Invalid(
+                        "chunk diff changes metadata or light, which this save path does not support",
+                    ));
+                }
+                edits.push(BlockIdEdit {
+                    x,
+                    y,
+                    z,
+                    old_id: before.id,
+                    new_id: after.id,
+                });
+            }
+        }
+    }
+    Ok(edits)
+}
+
+fn optional_long(fields: &[(String, Tag)], name: &'static str) -> Result<i64, SaveComposeError> {
+    match unique_field(fields, name)? {
+        Some(index) => match &fields[index].1 {
+            Tag::Long(value) => Ok(*value),
+            _ => Err(SaveComposeError::Invalid(
+                "optional chunk field has the wrong NBT type",
+            )),
+        },
+        None => Ok(0),
+    }
+}
+
+fn optional_byte_bool(
+    fields: &[(String, Tag)],
+    name: &'static str,
+) -> Result<bool, SaveComposeError> {
+    match unique_field(fields, name)? {
+        Some(index) => match &fields[index].1 {
+            Tag::Byte(value) => Ok(*value != 0),
+            _ => Err(SaveComposeError::Invalid(
+                "optional chunk field has the wrong NBT type",
+            )),
+        },
+        None => Ok(false),
+    }
+}
+
+fn list_values(fields: &[(String, Tag)], name: &'static str) -> Result<Vec<Tag>, SaveComposeError> {
+    match unique_field(fields, name)? {
+        Some(index) => match &fields[index].1 {
+            Tag::List { values, .. } => Ok(values.clone()),
+            _ => Err(SaveComposeError::Invalid(
+                "chunk entity field is not a list",
+            )),
+        },
+        None => Ok(Vec::new()),
+    }
 }
 
 fn root_fields(root: &NamedTag) -> Result<&[(String, Tag)], SaveComposeError> {
@@ -355,33 +627,19 @@ fn require_empty_tile_entities(fields: &[(String, Tag)]) -> Result<(), SaveCompo
         "TileEntities list is required for this save path",
     ))?;
     match &fields[index].1 {
+        // Native writers emit an empty Byte list; older synthetic writers
+        // emit an empty Compound list. Both denote the same empty list here.
         Tag::List {
-            element_type: TagType::Compound,
+            element_type: TagType::Byte | TagType::Compound,
             values,
         } if values.is_empty() => Ok(()),
         Tag::List { values, .. } if !values.is_empty() => Err(SaveComposeError::Invalid(
             "chunk contains unhandled tile entities",
         )),
         _ => Err(SaveComposeError::Invalid(
-            "TileEntities must be an explicit empty compound list",
+            "TileEntities must be an explicit empty list",
         )),
     }
-}
-
-fn scan_height_map(blocks: &[u8]) -> [u8; 256] {
-    let mut heights = [0; 256];
-    for x in 0..16 {
-        for z in 0..16 {
-            for y in (0..128).rev() {
-                let index = (x << 11) | (z << 7) | y;
-                if opacity_level(blocks[index]) != 0 {
-                    heights[(z << 4) | x] = (y + 1) as u8;
-                    break;
-                }
-            }
-        }
-    }
-    heights
 }
 
 fn verify_region_slots_unchanged(
@@ -591,7 +849,7 @@ mod tests {
         let wrong_height = [1; 256];
         assert!(request((-1, 2), &source_nbt, &edits, &wrong_height).is_err());
         let mut unsafe_edits = edits.clone();
-        unsafe_edits[0].new_id = 54;
+        unsafe_edits[0].new_id = 50;
         assert!(request((-1, 2), &source_nbt, &unsafe_edits, &height).is_err());
         let mut relighting_edit = edits.clone();
         relighting_edit[0].new_id = 0;
@@ -638,19 +896,27 @@ mod tests {
             RegionLimits::default(),
         )
         .unwrap();
-        assert!(
-            compose_single_chunk_save(SingleChunkSaveRequest {
-                source_region: &unknown_source_region,
-                chunk_coords: coords,
-                source_chunk_nbt: &unknown_source_nbt,
-                old_chunk: &old_with_unknown,
-                new_chunk: &new_with_unknown,
-                old_height_map: &height,
-                edits: &edits,
-                timestamp: 42,
-            })
-            .is_err()
-        );
+        // Native `to.a` serializes any block IDs the chunk holds; a sapling
+        // elsewhere in the chunk is not a reason to reject the save.
+        let composed = compose_single_chunk_save(SingleChunkSaveRequest {
+            source_region: &unknown_source_region,
+            chunk_coords: coords,
+            source_chunk_nbt: &unknown_source_nbt,
+            old_chunk: &old_with_unknown,
+            new_chunk: &new_with_unknown,
+            old_height_map: &height,
+            edits: &edits,
+            timestamp: 42,
+        })
+        .unwrap();
+        let loaded = beta_core::world::load_chunk_nbt(
+            composed.chunk_nbt.clone(),
+            coords,
+            nbt::Limits::default(),
+        )
+        .unwrap();
+        assert_eq!(loaded.data.get(0, 0, 0).unwrap().id, 6);
+        assert_eq!(loaded.data.get(3, 10, 4).unwrap().id, 3);
     }
 
     #[test]
@@ -737,5 +1003,204 @@ mod tests {
                 .is_err()
             );
         }
+    }
+
+    fn native_root(coords: (i32, i32), chunk: &ChunkData, height: &[u8; 256]) -> NamedTag {
+        let (blocks, data, block_light, sky_light) = chunk.raw_arrays();
+        let array = |bytes: &[u8]| Tag::ByteArray(bytes.iter().map(|v| *v as i8).collect());
+        NamedTag {
+            name: String::new(),
+            value: Tag::Compound(vec![(
+                "Level".into(),
+                Tag::Compound(vec![
+                    ("xPos".into(), Tag::Int(coords.0)),
+                    ("zPos".into(), Tag::Int(coords.1)),
+                    ("LastUpdate".into(), Tag::Long(99)),
+                    ("Blocks".into(), array(blocks)),
+                    ("Data".into(), array(data)),
+                    ("SkyLight".into(), array(sky_light)),
+                    ("BlockLight".into(), array(block_light)),
+                    ("HeightMap".into(), array(height)),
+                    ("TerrainPopulated".into(), Tag::Byte(1)),
+                    (
+                        "Entities".into(),
+                        Tag::List {
+                            element_type: TagType::Byte,
+                            values: vec![],
+                        },
+                    ),
+                    (
+                        "TileEntities".into(),
+                        Tag::List {
+                            element_type: TagType::Byte,
+                            values: vec![],
+                        },
+                    ),
+                ]),
+            )]),
+        }
+    }
+
+    #[test]
+    fn native_compose_applies_edits_under_native_region_policy() {
+        let coords = (0, 0);
+        let mut old = ChunkData::new();
+        old.set(
+            3,
+            10,
+            4,
+            BlockData {
+                id: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut height = [0_u8; 256];
+        height[(4 << 4) | 3] = 11;
+        let source_nbt =
+            nbt::write_named(&native_root(coords, &old, &height), nbt::Limits::default()).unwrap();
+        let source_region = region_edit::replace_local(
+            &vec![0; 8192],
+            0,
+            0,
+            &source_nbt,
+            5,
+            RegionLimits::default(),
+        )
+        .unwrap();
+        let record = RegionFile::open(&source_region, RegionLimits::default())
+            .unwrap()
+            .read_local(0, 0)
+            .unwrap()
+            .unwrap();
+        let loaded =
+            beta_core::world::load_chunk_nbt(record.nbt, coords, nbt::Limits::default()).unwrap();
+        let edits = [BlockIdEdit {
+            x: 3,
+            y: 10,
+            z: 4,
+            old_id: 1,
+            new_id: 3,
+        }];
+        let result = compose_native_chunk_save(NativeSingleChunkSaveRequest {
+            source_region: &source_region,
+            chunk_coords: coords,
+            source_chunk_nbt: &source_nbt,
+            loaded_old: &loaded,
+            edits: &edits,
+            last_update: 1437,
+            timestamp: 42,
+        })
+        .unwrap();
+        assert_eq!(result.new_chunk.get(3, 10, 4).unwrap().id, 3);
+        assert_eq!(result.height_map[(4 << 4) | 3], 11);
+        let reloaded = beta_core::world::load_chunk_nbt(
+            result.chunk_nbt.clone(),
+            coords,
+            nbt::Limits::default(),
+        )
+        .unwrap();
+        assert_eq!(reloaded.last_update, 1437);
+        assert!(reloaded.terrain_populated);
+        let region = RegionFile::open(&result.region_bytes, RegionLimits::default()).unwrap();
+        let slot = region.read_local(0, 0).unwrap().unwrap();
+        assert_eq!(slot.nbt, result.chunk_nbt);
+        assert_eq!(slot.timestamp, 42);
+
+        // Opacity-changing and stale-loaded requests fail without output.
+        let bad = [BlockIdEdit {
+            x: 3,
+            y: 10,
+            z: 4,
+            old_id: 1,
+            new_id: 0,
+        }];
+        assert!(
+            compose_native_chunk_save(NativeSingleChunkSaveRequest {
+                source_region: &source_region,
+                chunk_coords: coords,
+                source_chunk_nbt: &source_nbt,
+                loaded_old: &loaded,
+                edits: &bad,
+                last_update: 1437,
+                timestamp: 42,
+            })
+            .is_err()
+        );
+        assert!(
+            compose_native_chunk_save(NativeSingleChunkSaveRequest {
+                source_region: &source_region,
+                chunk_coords: coords,
+                source_chunk_nbt: b"stale",
+                loaded_old: &loaded,
+                edits: &edits,
+                last_update: 1437,
+                timestamp: 42,
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn diff_block_edits_tracks_ids_and_rejects_metadata_or_light_changes() {
+        let mut old = ChunkData::new();
+        old.set(
+            3,
+            10,
+            4,
+            BlockData {
+                id: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut new = old.clone();
+        new.set(
+            3,
+            10,
+            4,
+            BlockData {
+                id: 3,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            diff_block_edits(&old, &new).unwrap(),
+            vec![BlockIdEdit {
+                x: 3,
+                y: 10,
+                z: 4,
+                old_id: 1,
+                new_id: 3,
+            }]
+        );
+        assert!(diff_block_edits(&old, &old).unwrap().is_empty());
+        let mut meta = old.clone();
+        meta.set(
+            3,
+            10,
+            4,
+            BlockData {
+                id: 1,
+                metadata: 2,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(diff_block_edits(&old, &meta).is_err());
+        let mut lit = old.clone();
+        lit.set(
+            3,
+            10,
+            4,
+            BlockData {
+                id: 1,
+                sky_light: 3,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(diff_block_edits(&old, &lit).is_err());
     }
 }
