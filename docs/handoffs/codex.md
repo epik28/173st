@@ -179,6 +179,132 @@
   по замороженному TSV (см. `provenance.md`), A02 — поршень и
   диспенсер; C02 создаёт строгий runner и регистрирует группу только
   в C03.
+## DIMENSIONS-001-C01 — нативный oracle портала/путешествия/транспорта, multi-tick погода, корпус и strict-группа (эта сессия)
+
+- Задача: `DIMENSIONS-001-C01`; ветка `agents/dimensions-c01`, worktree
+  `/home/andrew/173st/dimensions-c01`. Модель Muse Ember 1.1 Free
+  (opencode), без делегирования. **SHA коммита с кодом/фикстурами/тестами:
+  `f788507f4976b359e19cb1dc923f57e23de84af7`**
+  (`DIMENSIONS-001-C01: native portal/travel/transport oracle, pinned fixtures and strict runner`);
+  этот handoff зафиксирован следующим коммитом, его SHA выводится Git.
+  Rust A01 и C02 не выполнялись; `crates/*` и чужие worktree/refs/status не трогались.
+- Прочитаны полностью `docs/tasks/DIMENSIONS-001.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/parity-testing.md`, `docs/handoffs/codex.md`;
+  сигнатуры и bytecode сверены `javap -p -c` по классам
+  `xa,rh,wd,ay,fd,ei,sn,ls,gs,dc,ak,jp,yq,ye,ur,fz,yl,pc,uu,gm,rl,vd,qn,lm,hd,kd,xv,iz,hl,in,eq,wi,ln,cl,wt,bf,qy,ud,net.minecraft.client.Minecraft`
+  из закреплённого JAR. JAR SHA до/после:
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c` (1465375 байт).
+- Файлы: `tools/oracle/src/DimensionsPortalOracle.java`,
+  `tools/oracle/src/DimensionsTransportOracle.java`,
+  аддитивный multi-tick режим в `tools/oracle/src/WeatherNativeOracle.java`,
+  `tools/oracle/dimensions_corpus.py`,
+  `tests/fixtures/dimensions/{input.tsv,portal-native.tsv,transport-native.tsv,weather-multi-native.tsv,audit.json,provenance.json}`,
+  `tools/parity/dimensions_run.py`, `tools/parity/dimensions_review.py`,
+  аддитивная группа `dimensions` в `tools/parity/run.py` и dispatch в
+  `tools/parity/verify_report.py`, `tests/python/test_dimensions_corpus.py`,
+  этот handoff.
+- Реализация: синтетический `W extends fd` (прецедент `LightUpdateOracle.W`)
+  через настоящий конструктор `fd(fd,xa)` поверх Unsafe-seed с синтетическим
+  `wt`; настоящий `lm`-чанк (один на мир, `c(II)` возвращает его же),
+  `B=false`, переопределения только `a(III)I`, `c(II)Llm`, `b(eq,ln)Z`,
+  `f(IIII)Z` (запись `set/onAdded/onRemoved` с флагом `fd.o`) плюс
+  sound/particle-рекордеры; `v` — `cl`-stub (как в LightUpdate), чтобы
+  настоящий `fd.a(sn,eq)` видел загруженный чанк (0,0). Реальные вызовы:
+  `ak.a_`, `ak.b`, `ak.a(I)`-контакт через `ak.a(fd,III,sn)` → виртуальный
+  `gs.S()`, `yq.c` (через onAdded внутри `fd.f`-аналога), `ye.a` на
+  Unsafe-`gs` stub (`gm.b`/`fd.r`/`sn.bs`/`ur.a` — `new Random(seed)`
+  рефлексией), `fd(fd,xa)`, `ur.a/b/c`, `fd.m` (только multi-tick),
+  `fz.w_`, `yl.w_`, `fz.a(sn,int)`, `fz.a(gs)`, `yl.a(gs)` type 0.
+  `Minecraft.m()` сам не исполняется: масштаб ÷/×8 — из его байткода,
+  каждая travel-строка помечена `scale_source=bytecode:Minecraft.m-not-executed`.
+- Корпус: **28 кейсов = 15 portal/travel + 9 transport + 4 weather-multi**;
+  portal 45 строк данных, transport 58, weather-multi 12 (4×3 тика).
+  Портал: активация `ye` по обеим осям, direct `ak.a_`, разрушение `ak.b`,
+  контакт `z=5→10` и `z=0→A=true`; невалидные — missing-side, missing-bottom,
+  stone-inside, width-3, fire-not-on-obsidian (все: portal_count=0).
+  Отдельно запинена нативная особенность: `ak.a_` пропускает четыре
+  геометрических угла в скан-циклах, поэтому missing-geometric-corner
+  активируется (portal_count=6) — фикстура не ослаблена под «ожидаемый false».
+  Travel: OH (80.5,64,-40.5) → Nether (10.0625,64,-5.0625) по ×/÷8 с
+  существующим порталом в обе стороны (`ur.b` r=128), `ur.c` r=16 создаёт
+  рамку (80 set-вызовов, 20 уникальных клеток) и второй `ur.b` находит её;
+  pos — raw f64 bits, motion=0, yaw сохранён, pitch=0, провайдер dest
+  `rh`/`wd`, поля `ei` равны после `new ei(ei)`/`fd(fd,xa)`.
+  Транспорт: лодка dry/partial/full × rider/no-rider, 5 тиков `fz.w_`;
+  вагонетка — прямой рельс 66 meta 1 по X, `aP=0.1`, 3 тика `yl.w_`;
+  урон лодки amount=5 → damage=50, дропы ровно 3×wood(5) + 2×stick(280),
+  ездок выброшен. Два независимых JVM-прогона каждого oracle байтово равны.
+- SHA-256 фикстур: `input.tsv` `716a59184465cd2da981654b97674289737f75f9e62dea98257b37df1a9f6d03`,
+  `portal-native.tsv` `51d51ab2aebdab28c61df320719191d3e50b23bab17b2840844c8adfbb55f599`,
+  `transport-native.tsv` `2f0bf8d0823bb7736eff85df81e96d293c012159729223ce9782499dc6e81f88`,
+  `weather-multi-native.tsv` `9e666a23825939a46571f4d915f681d8e5d00a8141d50faebbd408923cfaba6f`,
+  `audit.json` `dc25bcfba3a7643d77b96be8016a97b80ea70d566195cc42fead92c53b36c9d5`,
+  `provenance.json` `6451cca049e156e3ad49970f4fd591ced87c9ab0e9d2f8d9c19f9a9c3bdcea11`;
+  источники `DimensionsPortalOracle.java` `ea48706fd3baf757ee37d0ceb84ff73a87938ff67eebd3ecf0c883807454ec41`,
+  `DimensionsTransportOracle.java` `9a7b3f9111d6f9a5b4b73f0517473061c569c46d1ca63c0c078218b461246ac0`,
+  `WeatherNativeOracle.java` `0b4ff0163bb6dbbc5f77dc461bbb87b23fce58d7bb739bd294eead68cbc20aaf`,
+  `LightUpdateOracle.java` `a9c54b3f0eacd067fad15ff340f2165faecdec0b45a54e9f56af8226dd9c7431`,
+  `dimensions_corpus.py` `6a232684f5c65ec4df89a6212636671a789c8e36a7fc9d2ea55a83285c67ea19`.
+  В provenance: SHA всех 39 запиненных `.class` (27 из карточки + 12 зависимостей,
+  хеши из JAR; Java дополнительно сверяет CodeSource загруженных классов,
+  `Minecraft` только хешируется по ZIP и не инициализируется/исполняется)
+  и точные javap-сигнатуры вызываемых методов.
+- Точные команды и результаты:
+  - `python3 tools/oracle/dimensions_corpus.py --live --write` → PASS: cases=28,
+    portal/transport/weather-multi SHA выше. (Первый запуск упёрся в
+    `KeyError: 'light'` в пост-проверке манифеста после записи файлов;
+    ключ исправлен на `light_update`, повторный успешный запуск дал те же
+    детерминированные выходы; фикстуры не «подгонялись», а переписаны тем же
+    native-прогоном.)
+  - `python3 tools/oracle/dimensions_corpus.py` → PASS (строгий checker);
+  - `python3 -m unittest tests.python.test_dimensions_corpus -v` → **7 PASS**
+    (пины, 28/15/9/4 форма и семантика, malformed/лишние/переставленные строки,
+    неверный JAR и изменённый class hash вживую через Java, live-мутации,
+    mandatory not_implemented);
+  - `python3 tools/parity/run.py dimensions --strict` →
+    **not_implemented, exit 1** (Rust `dimensions_probe` отсутствует; нативные
+    oracle выполнены дважды, погода default-режима сверена с замороженной
+    фикстурой), отчёт `artifacts/parity/dimensions/run-zcc533eg/report.json`;
+  - `python3 tools/parity/verify_report.py artifacts/parity/dimensions/run-zcc533eg/report.json --protocol`
+    → exit 0: status `not_implemented`, 28 кейсов, 13 верифицированных
+    процессов, 15 live-guard’ов отклонены (wrong JAR, altered ak.class,
+    single-field/reordered/extra/missing на всех трёх TSV, мутированный input);
+  - `python3 tools/parity/run.py list` → группа `dimensions` видна;
+    `python3 -m unittest tests.python.test_death_respawn_corpus` → OK
+    (7 тестов, 1 opt-in skip) — аддитивные dispatch-правки ничего не сломали;
+  - `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS.
+    Полный `python3 tools/check.py` намеренно не запускался (его выполняет C02).
+- Что доказано: эталон — настоящий bytecode закреплённого клиента, не формула:
+  активация идёт настоящим `ye→yq.c→ak.a_` с порядком
+  `setBlock(fire) → onAdded → portalCheck → o=true → 6×set(90) → o=false`,
+  разрушение и контакт — настоящие `ak.b`/`gs.S`, телепорт — настоящие
+  `fd(fd,xa)`+`ur.a/b/c` на `xa.a(0/-1)+e()`, лодка/вагонетка — настоящие
+  `fz.w_`/`yl.w_`/`fz.a`; JAR, SHA каждого класса и CodeSource проверены до
+  вызовов; два JVM-прогона совпадают; multi-tick погода — 3 последовательных
+  `fd.m()` на одном `Random(seed)` с пересечениями таймеров, Nether-последовательность
+  неизменна и RNG не тронут (next_rng совпал с существующей nether-строкой),
+  существующие `weather_tick` фикстуры байтово не изменились (default-режим
+  `WeatherNativeOracle` сверен с `native.tsv` db40bfc6…ca4 при каждом capture);
+  любая мутация fixture/пинов отклоняется, без Rust-зонда `pass` невозможен.
+- Ограничения: Rust A01 не реализован, поэтому strict честно `not_implemented`.
+  Масштаб 8:1 — bytecode-derived (`Minecraft.m` не исполняется, GUI не нужен
+  подделать нельзя — он просто не запускался). Один чанк на мир: `fd.c`
+  schedule-gate (8-блока проверка загруженности) отклоняет планирование в
+  синтетике, поэтому невалидные огни остаются клетками 51 с пустой очередью —
+  это записанный нативный исход именно этого окружения. Для `ur.c` нужен пол
+  (y<64 камень): в полностью пустой колонке второй поиск спускается ниже
+  мира бесконечно и в настоящем Nether не встречается. `rl`/`vd` spawn-методы
+  не вызывались (только конструкторы сущностей по scope). Склоны/кривые/
+  powered-рейл/типы вагонеток 1-2/инвентарь/посадка игрока сверх записанных
+  mount-вызовов — вне scope. Локально JDK 17: dimensions-oracle компилируются
+  `--release 8`, а предсуществующие `Weather/LightUpdate` (Path.of/HexFormat)
+  — дефолтным javac. Серверного JAR нет.
+- Следующий шаг: координатору принять `f788507…`; A01 реализует
+  `crates/beta-core/src/dimensions.rs` (подмодули portal/travel/transport) и
+  `crates/beta-core/examples/dimensions_probe.rs`: probe читает
+  `tests/fixtures/dimensions/input.tsv` и печатает конкатенацию
+  `portal-native.tsv + transport-native.tsv + weather-multi-native.tsv`;
+  затем C02 повторяет `python3 tools/parity/run.py dimensions --strict` и приёмку.
 
 ## SURVIVAL-001-C02 — нативный oracle damage/death/drop/timers/respawn, корпус и strict-группа (эта сессия)
 
