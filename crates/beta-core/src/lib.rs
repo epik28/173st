@@ -55,6 +55,7 @@ pub mod peaceful_regen;
 pub mod random_block_runtime;
 pub mod random_chunk_tick;
 pub mod random_tick;
+pub mod redstone;
 pub mod region;
 pub mod region_edit;
 pub mod sand_fall;
