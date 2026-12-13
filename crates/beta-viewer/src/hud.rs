@@ -22,6 +22,42 @@ pub const MENU_LANG_SHA256: &str =
 pub const CLIENT_JAR_SHA256: &str =
     "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c";
 
+/// Pinned mob textures in `MobKind::ALL` order: Creeper, Pig, Sheep, Zombie.
+pub const MOB_TEXTURE_NAMES: [&str; 4] = [
+    "mob/creeper.png",
+    "mob/pig.png",
+    "mob/sheep.png",
+    "mob/zombie.png",
+];
+/// SHA-256 of each PNG member above, in the same order.
+pub const MOB_TEXTURE_SHA256: [&str; 4] = [
+    "c27e7c20555f1bf5ef1cd848a4291f90465000708185e6743e72b8adffed2a4b",
+    "0ad7e2885302a58e28512451af7fb433ce17ee9ad47a051b326ef88520cc69c9",
+    "a4c953073c2975e6d8035ba59af7bff84016ba7edfd5fcc5df24907066d1ed6a",
+    "6bd21f2f5f873d5b2d70ea84451ee616a3e888cdfb0d90b1fb59681a65a156a1",
+];
+/// Native entity texture size.
+pub const MOB_TEXTURE_DIMENSIONS: (u32, u32) = (64, 32);
+
+/// Loads the four mob textures from the pinned client JAR in memory.
+///
+/// Each PNG is verified against its pinned SHA-256 and 64x32 size before it is
+/// returned; nothing is extracted to disk.
+pub fn load_mob_textures(client_jar: &Path) -> Result<[image::RgbaImage; 4], Box<dyn Error>> {
+    let jar = fs::read(client_jar)?;
+    verify_hash(&jar, CLIENT_JAR_SHA256, "pinned client JAR")?;
+    let load = |index: usize| -> Result<image::RgbaImage, Box<dyn Error>> {
+        let bytes = extract_zip_resource(&jar, MOB_TEXTURE_NAMES[index])?;
+        decode_atlas_sized(
+            &bytes,
+            MOB_TEXTURE_SHA256[index],
+            MOB_TEXTURE_NAMES[index],
+            MOB_TEXTURE_DIMENSIONS,
+        )
+    };
+    Ok([load(0)?, load(1)?, load(2)?, load(3)?])
+}
+
 pub fn load_atlases(
     client_jar: &Path,
 ) -> Result<(image::RgbaImage, image::RgbaImage), Box<dyn Error>> {
@@ -375,6 +411,66 @@ mod resource_tests {
         let bytes = encoded.into_inner();
         let digest = format!("{:x}", sha2::Sha256::digest(&bytes));
         assert!(decode_atlas(&bytes, &digest, "fixture.png").is_err());
+    }
+
+    fn local_client_jar() -> Option<std::path::PathBuf> {
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(manifest.join("../../config/local.toml")).ok()?;
+        let mut in_paths = false;
+        let mut client_jar = None;
+        for line in text.lines() {
+            let line = line.trim();
+            if line.starts_with('[') {
+                in_paths = line == "[paths]";
+                continue;
+            }
+            if in_paths
+                && let Some((key, value)) = line.split_once('=')
+                && key.trim() == "client_jar"
+            {
+                client_jar = Some(value.trim().trim_matches('"').to_owned());
+                break;
+            }
+        }
+        let path = std::path::PathBuf::from(client_jar?);
+        let path = if path.is_absolute() {
+            path
+        } else {
+            manifest.join("../..").join(path)
+        };
+        path.is_file().then_some(path)
+    }
+
+    #[test]
+    fn mob_textures_match_pinned_sha_and_dimensions_or_skip_without_jar() {
+        let Some(jar) = local_client_jar() else {
+            eprintln!("skip: local pinned client JAR is not available");
+            return;
+        };
+        let textures = load_mob_textures(&jar).unwrap();
+        for (index, texture) in textures.iter().enumerate() {
+            assert_eq!(
+                texture.dimensions(),
+                MOB_TEXTURE_DIMENSIONS,
+                "{}",
+                MOB_TEXTURE_NAMES[index]
+            );
+        }
+        // The loader rejects a wrong expected size and altered PNG bytes.
+        let jar_bytes = fs::read(&jar).unwrap();
+        let pig = extract_zip_resource(&jar_bytes, "mob/pig.png").unwrap();
+        assert!(decode_atlas_sized(&pig, MOB_TEXTURE_SHA256[1], "mob/pig.png", (64, 64)).is_err());
+        let mut altered = pig;
+        altered[0] ^= 0xff;
+        assert!(
+            decode_atlas_sized(
+                &altered,
+                MOB_TEXTURE_SHA256[1],
+                "mob/pig.png",
+                MOB_TEXTURE_DIMENSIONS
+            )
+            .is_err()
+        );
     }
 }
 

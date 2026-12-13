@@ -32,6 +32,8 @@ mod logging;
 mod menu;
 mod mining_overlay;
 mod mining_runtime;
+mod mob_render;
+mod mob_runtime;
 mod placement_runtime;
 mod saved_player;
 mod seed_runtime;
@@ -113,6 +115,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (inventory_atlas, items_atlas) = hud::load_inventory_atlases(&client_jar)?;
     let crafting_atlas = hud::load_crafting_atlas(&client_jar)?;
     let font_atlas = hud::load_font_atlas(&client_jar)?;
+    let mob_textures = hud::load_mob_textures(&client_jar)?;
     let (mut scene, metadata, scene_chunks, mappings) =
         loader::load_scene_for_selected_world_with_edit_data(&input, &terrain_path, &source_pins)?;
     let palette_dir = terrain_path
@@ -169,6 +172,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         },
     )
     .unwrap_or(safe_spawn);
+    // Exactly one synthetic mob of each in-scope type around the start; the
+    // loaded-chunk floor search skips a mob instead of panicking.
+    let mut mobs = mob_runtime::MobEntities::new(metadata.seed);
+    let spawned_mobs = {
+        let world = mob_runtime::ViewerWorld {
+            scene: &scene,
+            blocks: &interaction,
+        };
+        mobs.spawn(&world, start_position, safe_spawn)
+    };
+    log_info!(
+        "viewer.mob",
+        "synthetic mobs spawned={spawned_mobs}/4 start_position={start_position:?} safe_spawn={safe_spawn:?}"
+    );
     let saved_inventory = saved_player::inventory_from_player(metadata.player.as_ref());
     let health_nbt =
         beta_viewer::player_health_nbt::read(metadata.player.as_ref()).unwrap_or_else(|| {
@@ -268,6 +285,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         safe_spawn,
         controls: Controls::default(),
         dropped_items: beta_core::item_entities::ItemEntities::default(),
+        mobs,
+        mob_textures,
         drop_rng: beta_core::java_random::JavaRandom::new(metadata.seed),
         drop_visual_rng: beta_core::java_random::JavaRandom::new(metadata.seed.wrapping_add(1)),
         inventory: debug_inventory::choose(
@@ -1600,6 +1619,8 @@ struct App {
     controls: Controls,
     inventory: Inventory,
     dropped_items: beta_core::item_entities::ItemEntities,
+    mobs: mob_runtime::MobEntities,
+    mob_textures: [image::RgbaImage; 4],
     drop_rng: beta_core::java_random::JavaRandom,
     drop_visual_rng: beta_core::java_random::JavaRandom,
     saved_health: i16,
@@ -1644,6 +1665,7 @@ struct Gpu {
     fluid_index_count: u32,
     depth: wgpu::TextureView,
     bind: wgpu::BindGroup,
+    mob_binds: [wgpu::BindGroup; 4],
     gui_bind: wgpu::BindGroup,
     icons_bind: wgpu::BindGroup,
     inventory_bind: wgpu::BindGroup,
@@ -1664,6 +1686,7 @@ struct Gpu {
     durability_vertex: wgpu::Buffer,
     count_shadow_vertex: wgpu::Buffer,
     count_foreground_vertex: wgpu::Buffer,
+    mob_vertex: wgpu::Buffer,
     font_bind: wgpu::BindGroup,
     camera_buffer: wgpu::Buffer,
 }
@@ -3484,6 +3507,74 @@ impl App {
         (vertices, sprites)
     }
 
+    /// One 20 Hz tick of the bounded mob runtime. AI decisions are counted and
+    /// logged only; they never damage the player or kill/drop mobs.
+    fn tick_mobs(&mut self) {
+        let (events, removed) = {
+            let world = mob_runtime::ViewerWorld {
+                scene: &self.scene,
+                blocks: &self.block_scene,
+            };
+            let tick = self.mobs.tick(
+                &world,
+                self.controller.state.position,
+                i32::from(self.saved_health),
+            );
+            (tick.events, tick.removed)
+        };
+        if removed > 0 {
+            log_info!(
+                "viewer.mob",
+                "removed {removed} mob(s) outside bounds or in unloaded chunks"
+            );
+        }
+        for event in events {
+            log_debug!("viewer.mob", "AI event (counted only): {event}");
+        }
+    }
+
+    fn mob_brightness(&self, position: [f64; 3]) -> f32 {
+        self.block_scene
+            .block(
+                position[0].floor() as i32,
+                position[1].floor() as i32,
+                position[2].floor() as i32,
+            )
+            .ok()
+            .flatten()
+            .and_then(|state| {
+                sample_brightness(
+                    state.block_light,
+                    state.sky_light,
+                    self.sky_subtraction,
+                    0,
+                    self.light_dimension,
+                )
+                .ok()
+            })
+            .unwrap_or(1.0)
+    }
+
+    /// Textured opaque mob vertices grouped in `MobKind::ALL` order.
+    fn mob_vertices(&self) -> (Vec<[f32; 8]>, [u32; 4]) {
+        let mut groups: [Vec<[f32; 8]>; 4] = std::array::from_fn(|_| Vec::new());
+        for mob in self.mobs.mobs() {
+            let index = beta_core::entities::registry::MobKind::ALL
+                .iter()
+                .position(|kind| *kind == mob.kind)
+                .unwrap_or(0);
+            let position = mob.motion.position;
+            groups[index].extend(mob_render::vertices(
+                mob.kind,
+                [position[0] as f32, position[1] as f32, position[2] as f32],
+                mob.yaw,
+                self.mob_brightness(position),
+            ));
+        }
+        let counts = std::array::from_fn(|index| groups[index].len() as u32);
+        (groups.into_iter().flatten().collect(), counts)
+    }
+
     fn init(&mut self, el: &ActiveEventLoop) -> Result<(), Box<dyn std::error::Error>> {
         let w = Arc::new(
             el.create_window(
@@ -4004,6 +4095,12 @@ impl App {
         let crafting_bind = make_hud_bind("native crafting atlas bind", &crafting_view);
         let items_bind = make_hud_bind("native items atlas bind", &items_view);
         let font_bind = make_hud_bind("native font atlas bind", &font_view);
+        let mob_views: [wgpu::TextureView; 4] = std::array::from_fn(|index| {
+            create_hud_view(hud::MOB_TEXTURE_NAMES[index], &self.mob_textures[index])
+        });
+        let mob_binds: [wgpu::BindGroup; 4] = std::array::from_fn(|index| {
+            make_hud_bind("native mob texture bind", &mob_views[index])
+        });
         let hud_gui_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native hotbar screen-space vertices"),
             size: 12 * 16,
@@ -4095,6 +4192,14 @@ impl App {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let mob_vertex = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("textured mob vertices"),
+            size: (mob_render::MAX_VIEWER_MOB_VERTICES
+                * mob_render::VERTEX_FLOATS
+                * std::mem::size_of::<f32>()) as wgpu::BufferAddress,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let mut gpu_section_meshes = BTreeMap::new();
         for (&key, mesh) in &self.section_meshes {
             if !mesh.indices.is_empty() {
@@ -4133,6 +4238,7 @@ impl App {
             fluid_index_count: 0,
             depth: dep,
             bind,
+            mob_binds,
             gui_bind,
             icons_bind,
             inventory_bind,
@@ -4153,6 +4259,7 @@ impl App {
             durability_vertex,
             count_shadow_vertex,
             count_foreground_vertex,
+            mob_vertex,
             font_bind,
             camera_buffer,
         });
@@ -4188,6 +4295,7 @@ impl App {
             while self.controller.ticks_due() > 0 {
                 self.entity_ticks = self.entity_ticks.wrapping_add(1);
                 self.tick_dropped_items();
+                self.tick_mobs();
                 if let Err(error) = self.tick_grass() {
                     log_warn!("viewer.grass", "ticks paused: {error}");
                 }
@@ -4385,6 +4493,17 @@ impl App {
             None
         };
         let (dropped_vertices, dropped_sprite_vertices) = self.dropped_item_vertices();
+        let (mob_vertex_data, mob_counts) = self.mob_vertices();
+        let mob_vertex_count: u32 = mob_counts.iter().sum();
+        let mob_fits = mob_vertex_data.len() <= mob_render::MAX_VIEWER_MOB_VERTICES;
+        if !mob_fits {
+            log_warn!(
+                "viewer.mob",
+                "mob vertex overflow: {} > {}",
+                mob_vertex_data.len(),
+                mob_render::MAX_VIEWER_MOB_VERTICES
+            );
+        }
         let Some(g) = self.gpu.as_mut() else { return };
         let dropped_buffer = (!dropped_vertices.is_empty()).then(|| {
             g.device
@@ -4405,6 +4524,10 @@ impl App {
         if let Some(vertices) = &crack_vertices {
             g.queue
                 .write_buffer(&g.crack_vertex, 0, bytemuck::cast_slice(vertices));
+        }
+        if mob_fits && mob_vertex_count > 0 {
+            g.queue
+                .write_buffer(&g.mob_vertex, 0, bytemuck::cast_slice(&mob_vertex_data));
         }
         let fluid_indices = match sort_fluid_quad_indices(
             &self.fluid_mesh.vertices,
@@ -4851,6 +4974,20 @@ impl App {
                         p.set_vertex_buffer(0, section.vertex.slice(..));
                         p.set_index_buffer(section.index.slice(..), wgpu::IndexFormat::Uint32);
                         p.draw_indexed(0..section.index_count, 0, 0..1);
+                    }
+                    // Textured mobs use the opaque terrain pipeline (alpha
+                    // discard, no blend) after terrain and before dropped items.
+                    if mob_fits && mob_vertex_count > 0 {
+                        let mut first = 0;
+                        for (kind, count) in mob_counts.iter().enumerate() {
+                            if *count > 0 {
+                                p.set_bind_group(0, &g.mob_binds[kind], &[]);
+                                p.set_vertex_buffer(0, g.mob_vertex.slice(..));
+                                p.draw(first..first + count, 0..1);
+                            }
+                            first += count;
+                        }
+                        p.set_bind_group(0, &g.bind, &[]);
                     }
                     if let Some(buffer) = &dropped_buffer {
                         p.set_vertex_buffer(0, buffer.slice(..));
