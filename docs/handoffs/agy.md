@@ -252,6 +252,139 @@
   (и этот handoff-коммит) и выполнить C02:
   `python3 tools/parity/run.py dimensions --strict`, затем общую
   приёмку по карточке DIMENSIONS-001.
+## TICKS-001-A03 — viewer tick runtime: очередь, falling-сущности, random pass (эта сессия)
+
+- Задача: `TICKS-001-A03` только (C03 не выполнялась); worktree
+  `/home/andrew/173st/ticks-a03`, ветка `agents/ticks-a03`; модель Muse
+  Ember 1.1 Free (opencode), без делегирования. Предпосылки приняты:
+  TICKS-001-C01, A01 (`tick_queue.rs`, `random_tick.rs`,
+  `random_block_runtime.rs`), C02/A02 (`fire_block.rs`, `mushroom_tick.rs`);
+  их контракты и фикстуры не менялись. Замороженные `fluids.rs`, `water.rs`,
+  `falling_entity_tick.rs`, `sand_fall.rs`, `fire_tick.rs`, fluid/water
+  runtime viewer и принятые tick-фикстуры не тронуты (`git diff` по ним
+  пуст). Чужие worktree/refs/status не трогались; `beta-core` не менялся.
+- **SHA коммита с кодом: `2e070ddd721e69b46a9e850b1b2110fa3efb4492`**
+  (`TICKS-001-A03: unified scheduled/random tick runtime in viewer loop`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью раздел A03 в `docs/tasks/TICKS-001.md`, `AGENTS.md`,
+  `docs/workflow.md`, обе handoff-цепочки, принятые `tick_queue.rs`,
+  `random_tick.rs`, `random_block_runtime.rs`, `sand_fall.rs`,
+  `falling_entity_tick.rs` и существующие viewer runtime
+  (`grass_runtime`, `sand_scheduler_runtime`, `falling_runtime`,
+  `fluid_runtime`, `main.rs` tick-пути).
+- Файлы: новый `crates/beta-viewer/src/tick_runtime.rs`, новый
+  `crates/beta-viewer/tests/ticks_runtime.rs`; правки
+  `crates/beta-viewer/src/main.rs`, `grass_runtime.rs`,
+  `sand_scheduler_runtime.rs`, `falling_runtime.rs`; этот handoff.
+  `lib.rs` не менялся: `tick_runtime` подключён как `mod` в `main.rs`
+  (как `grass_runtime`), тест включает его и `grass_runtime` через
+  `#[path]`; `falling_runtime` взят из lib `beta_viewer`.
+- Что сделано:
+  - `TickRuntime` держит `world_time`, общую принятую `TickQueue` и
+    `GrassRuntime` (общий `RandomTickState`: `g`/`Q`/`fd.r`) и bounded
+    `FallingEntities`. Порядок одного тика = `fd.l()`: pump очереди
+    (ядро: не более 1000, удаление записи до callback), flush buffered
+    расписаний, falling-сущности, flush, random pass, flush, затем
+    `world_time+1`. Тик исполняется на клоне и коммитится только при
+    успехе: ошибка мира оставляет время/очередь/random/falling прежними.
+  - Pump: запись с `id==0`, незагруженной областью ±8 или чужим текущим
+    блоком удаляется без callback (native). Песок/гравий (12/13) идут
+    через принятый `sand_fall::scheduled_tick`: `SpawnFallingEntity`
+    создаёт сущность (отказы сверх 64 считаются в отчёте, pump не
+    останавливается), `InstantFall` переносит блок и ставит в очередь
+    блок сверху, `Unchanged` — ничего. Прочие ID диспатчатся через
+    принятый `random_block_runtime::tick_selected` (огонь 51 — с
+    перепланированием на 40 через buffered schedule; грибы 39/40, трава,
+    саженец, листва, пшеница, грядка, кактус, тростник — там же);
+    fluid ID в pump только считаются (`pump_fluid_skipped`), переходы
+    остаются в нетронутом FLUIDS runtime/его очереди.
+  - Falling: `falling_runtime` дополнен `MAX_FALLING_ENTITIES = 64`,
+    `FallingEntities::spawn` (валидация + `TooManyEntities`) и
+    `tick_all` (plan через неизменённый `plan_tick`; все планы считаются
+    до коммита коллекции, мёртвые удаляются только при успехе).
+    `plan_tick` и его фикстура не менялись. Действия применяются к миру:
+    `RemoveSource`, `PlaceBlock` (+расписание блока сверху), `DropItem`
+    записывается в отчёт для drop-пути viewer.
+  - Random pass запускается только если каждый чанк явного активного
+    списка загружен; иначе проход пропускается целиком без продвижения
+    `g`/`r` (счётчик пропусков в runtime; в main — warn-лог один раз на
+    серию пропусков). Main подаёт список `active_chunk_candidates`
+    (игрок ±9 чанков) в детерминированном порядке вызывающего; порядок
+    JVM `HashSet` не заявлен. Частичный проход запрещён кодом проверки.
+  - `GrassRuntime` больше не владеет собственным `RandomChunkTicks`:
+    он обёртка над общим `RandomTickState` (LCG seeded `seed as i32`,
+    `java.util.Random` seeded `seed`), выборки и cave/weather ветки
+    выполняет принятый `tick_chunk`. Самодельный `tick_grass` (только
+    одна публикация за тик) удалён; вместо него весь проход исполняется
+    dispatch-реестром, правки публикуются пакетно один раз за тик.
+  - `sand_scheduler_runtime` стал тонким адаптером над `TickQueue`
+    (хранение/порядок/дедупликация — ядро, sequence расходуется на
+    каждый вызов) с сохранением транзакционного `ready`/`commit`
+    контракта; тест `sand_schedule_world` зелён без изменений. Потолок
+    теперь ядерный `MAX_PENDING = 1005`; overflow-ошибка due сохранена
+    на sand-поверхности адаптера.
+  - Main: `ViewerTickWorld` поверх клона disposable `BlockScene`
+    реализует `GrassWorld`/`RandomBlockWorld`/`RandomTickWorld`/
+    `TickWorld` (чтение вне высоты = воздух при загруженном чанке, как
+    native `fd.a`, записи вне высоты отклоняются; высота колонки,
+    normal-cube по mappings, colliders из pre-tick `Scene::colliders_in`
+    маленьким запросом вокруг сущности). `tick_world` публикует правки
+    пакетно (leaf-marks, relight изменённых id, sync сцены, один
+    rebuild), спавнит дропы распавшейся листвы/пшеницы и falling-дропов;
+    после игроковой правки `schedule_sand_after_edit` ставит в очередь
+    изменённый песок/гравий и блок над изменённой клеткой (delay 3).
+    Порядок в кадре задокументирован в коде: нетронутый fluid-цикл,
+    затем (будущий redstone-слот), затем `tick_world` в controller-цикле.
+    Старые `crop_runtime`/`leaf_runtime` остались со своими unit-тестами
+    (`#[allow(dead_code)]` на объявлениях модулей в main).
+- Точные команды и результаты:
+  - `cargo test --locked --offline -p beta-viewer --test ticks_runtime --test sand_scheduler_runtime`
+    → **PASS: 14 + 4 теста, 0 failed** (`ticks_runtime` включает 3 unit-теста
+    `grass_runtime` через `#[path]`);
+  - `cargo test --locked --offline -p beta-viewer --all-targets` → **PASS**:
+    132 lib, 244 bin passed (3 ignored), все integration/example цели,
+    0 failed;
+  - `cargo test --locked --offline -p beta-core` → **PASS**: 274 lib +
+    все integration/doc цели, 0 failed;
+  - `cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings`
+    → **PASS** (первый прогон поймал `derivable_impls` у `RandomReport`,
+    исправлено derive+`#[default]`, повторный exit 0);
+  - `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS;
+  - полный `python3 tools/check.py` намеренно не запускался (запрещён
+    назначением; его выполняет координатор в C03).
+- Фокусные тесты (не являются приёмкой; native-паритет остаётся за
+  C01/C02-фикстурами core): pump раньше random (schedule-событие огня до
+  первого dispatch в общем логе мира); due-then-sequence и time-gate;
+  лимит pump 1000 + остаток; отказ schedule в незагруженной области с
+  расходом sequence и удаление pump-записи после выгрузки чанка без
+  callback; пропуск random целиком без продвижения RNG при живом pump;
+  bound 64 + 6 counted refusals на 70 песках; instant-fall при
+  незагруженном радиусе 32 с перепланированием блока сверху (due+3);
+  landing сущности (блок на месте, источник пуст, сущность удалена);
+  fire/mushroom через реестр (`Handled`, fire перепланирует себя на 40);
+  атомарность runtime при injected ошибке dispatch; unit-тесты
+  `FallingEntities` (bound 64, atomic tick_all) и `GrassRuntime`
+  (80 selections, unloaded = ошибка без продвижения).
+- Ограничения: нет persistence (очередь/RNG в сохранение не пишутся,
+  снимок для SAVE-001 не подключён); нет полного `fd.n()` в реальной
+  сцене viewer (сцена максимум 5×5 чанков против активного набора ±9,
+  поэтому random pass в обычной игре целиком пропускается по требованию
+  карточки — проход доказан синтетическими тестами с полностью
+  загруженным набором); нет визуального паритета (falling-сущности не
+  рендерятся, звук/частицы приземления не воспроизводятся); погода,
+  молния, cave-звук, генерация деревьев и priming TNT в адаптере —
+  явные bounded-счётчики/`false`, а не мировая симуляция; colliders
+  берутся из pre-tick снимка сцены; hook расписания после правок
+  покрывает primary edit + `additional_changed`, не все вторичные
+  fluid-seed пути. Записи `TICKS-001` в `docs/tasks/status/agy.json` и
+  в `queue.json` этого worktree нет, она не выдумывалась. Отметка
+  `agent_session.py start agy` не ставилась: ветка `agents/ticks-a03`
+  не совпадает с ожидаемой `agy/development`.
+- Следующий шаг: координатору принять `2e070ddd…` и выполнить C03
+  (регистрация strict-группы `ticks`, `python3 tools/check.py`,
+  регрессии `ticks-queue/ticks-random/ticks-fire/ticks-mushroom`,
+  `water-tick/water-schedule/fluids-tick`, `sand_scheduler_runtime`);
+  redstone-шаг позже встанет между fluid-циклом и `tick_world`.
 
 ## TICKS-001-A02 (+C02) — огонь и грибы: native oracle, корпуса и Rust-паритет (эта сессия)
 
