@@ -104,6 +104,96 @@
   `python3 tools/check.py` и
   `cargo build --workspace --all-targets --locked --offline`, затем сверить
   SHA/diff/чистоту worktree и неизменность JAR.
+## SURVIVAL-001-A04 — viewer furnace container/GUI и bounded in-memory runtime (эта сессия)
+
+- Задача: `SURVIVAL-001-A04`; worktree `/home/andrew/173st/survival-a04`, ветка
+  `agents/survival-a04`; модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Родительская ревизия `501c8cb` (приняты SURVIVAL-001-C01, A01
+  `ad1f4a1` и A02 `192e4f9`; их fixtures/contracts не переоткрывались). Чужие
+  worktree, refs, queue/status и сохранения не трогались.
+- **SHA коммита с кодом: `697bf854c341b75643f923f5360cd7ad40d0f34f`**
+  (`SURVIVAL-001-A04: viewer furnace container screen and bounded in-memory
+  runtime`). Этот handoff записан следующим коммитом; его точный SHA выводится
+  Git и сообщён координатору в итоговом отчёте.
+- Нативный эталон прочитан `javap -p -c` по закреплённому JAR (read-only):
+  `bm.<init>` задаёт слоты input (56,17), fuel (56,53), output (116,35), 3×9
+  player main (8+col*18, 84+row*18) и hotbar (8+col*18, 142); `ov.a(float)`
+  рисует панель 176×166 из `/gui/furnace.png`, flame `u=176,v=12-c(12),
+  w=14,h=c(12)+2` в `(56, 48-c(12))` и стрелку `u=176,v=14,w=b(24)+1,h=16`
+  в `(79,34)`; `sk.b(i)=cook*i/200`, `sk.c(i)=burn*i/b` (при `b==0` нативно
+  записывается 200). Текст `Furnace`/`Inventory` в GUI не реализован.
+- Файлы: новый `crates/beta-viewer/src/furnace_screen.rs` (layout/hit-test,
+  screen state, slot clicks, GUI-вершины, 12 тестов), новый
+  `crates/beta-viewer/src/furnace_runtime.rs` (bounded map, 20 Hz clock,
+  activation predicate, 7 тестов) и `pub mod furnace_runtime;` в
+  `crates/beta-viewer/src/lib.rs`; точечные правки
+  `crates/beta-viewer/src/main.rs` (поля App/Gpu, загрузка
+  атласа, 20 Hz тик, открытие по блоку 61/62, клики/Escape/focus loss, render),
+  `crates/beta-viewer/src/hud.rs` (`load_furnace_atlas`, SHA и size),
+  `crates/beta-viewer/src/inventory_screen.rs` (общий
+  `click_inventory_slot`, поведение прежних кликов не изменено), этот handoff.
+  `beta-core`, `tools/*`, fixtures, Cargo/lockfile и чужие статусы не менялись.
+- Что делает viewer теперь:
+  - правый клик по furnace-блоку (61 unlit или 62 lit) открывает экран
+    закреплённой печи; `Escape` атомарно закрывает его, возвращает cursor в
+    inventory и восстанавливает mouse capture; потеря фокуса закрывает экран;
+  - экран показывает нативную панель 176×166 из `gui/furnace.png` (SHA-256
+    `0b067a1e…ba4bc`, ровно 3153 байта, 256×256; ресурс проверяется при
+    загрузке и никогда не коммитится), 3 furnace-слота, flame/progress и 36
+    player-слотов; иконки предметов идут существующим путём `item_icon_uv` /
+    `stack_vertices`, а непредставимые нативные варианты (например `265,1,1`
+    или charcoal damage 1) не рисуются и не подменяются;
+  - input/fuel принимают предметы теми же click/merge/swap правилами, что и
+    player inventory (общий helper); output — take-only (в него нельзя
+    положить), правый клик делит стек как в принятой модели;
+  - `FurnaceRuntime` держит не более 8 состояний, тикает принятый
+    `beta_core::furnace::tick` фиксированными шагами 50 ms (максимум 4 шага за
+    update, лишнее время отбрасывается), только для открытой печи или печи в
+    радиусе 8 блоков, которая всё ещё является furnace-блоком; при заполнении
+    вытесняется только пустая холодная печь, иначе запрос отклоняется
+    атомарно. Это bounded viewer-адаптация: нативно тикают все загруженные
+    tile entity;
+  - всё in-memory: нет записи сохранения, нет NBT persistence, нет XP,
+    нет изменений мира/block-state при прогорании (события `Lit`/`MarkDirty`
+    доступны в runtime, но не публикуются в сцену).
+- Точные команды и результаты на `697bf85`:
+  - `cargo test --locked --offline -p beta-viewer --all-targets` → **PASS**:
+    119 lib-тестов (включая 6 `furnace_runtime`) и 215 binary-тестов
+    (3 ignored; включая 12 `furnace_screen`, в том числе интеграцию
+    screen→runtime→core), все остальные targets, 0 failures;
+  - `cargo test --locked --offline -p beta-core` → **PASS**: 297 тестов,
+    0 failed (237 lib + integration/doc);
+  - `cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings`
+    → PASS; `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS;
+  - `sha256sum /home/andrew/173st/.local/minecraft/client-b1.7.3.jar` до/после →
+    `af1fa04b…db4c` без изменений;
+  - полный `python3 tools/check.py` намеренно не запускался (запрещён задачей;
+    его выполняет координатор), `tools/parity/*` не запускались: A04 не меняет
+    native oracle/fixtures.
+- Фокусные тесты покрывают: открытие/закрытие/focus loss и Escape-переходы;
+  hit-test всех 3 furnace и 36 player-слотов; маршрутизацию input/fuel/output с
+  take-only output; атомарный отказ закрытия при полном inventory; отклонение
+  непредставимого нативного стека без мутации; масштабирование flame/arrow по
+  `sk.c`/`sk.b` (включая `b==0 → 200` без мутации core-state); 20 Hz шаг,
+  гейт активности, bounded catch-up, ёмкость/вытеснение; интеграцию
+  screen-слотов с `FurnaceRuntime` и принятой машиной состояний (coal+iron →
+  burn 1600, cook 200 → output 265).
+- Ограничения: GUI текст и pixel parity не заявляются; нет NBT
+  persistence/SAVE, XP, shift-click quick transfer, рецептов вне принятого
+  `beta_core::furnace`, синхронизации lit-state блока или событий в мир;
+  нативные варианты без поддержки в `items::ItemStack` нельзя взять в cursor;
+  proximity-гейт и лимит 8 печей — bounded-адаптация viewer, а не нативная
+  механика; юнит-тесты не доказывают реальный визуальный паритет или игру.
+  Отметка `agent_session.py start agy` не ставилась: ветка `agents/survival-a04`
+  не совпадает с ожидаемой `agy/development`; записи `SURVIVAL` в
+  `docs/tasks/status/agy.json` нет, и она не выдумывалась.
+- Следующий шаг: координатору принять `697bf854c341b75643f923f5360cd7ad40d0f34f`
+  (и следующий handoff-коммит), проверить на интеграционной ревизии
+  `cargo test --locked --offline -p beta-viewer --all-targets`,
+  `cargo test --locked --offline -p beta-core`,
+  `cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings`,
+  `cargo fmt --all -- --check`, `git diff --check`; затем C03 — общая приёмка
+  SURVIVAL-001 вместе с A03 после его отдельного принятия.
 
 ## ENTITIES-002-A01 — Rust-геометрия моделей мобов и strict probe (эта сессия)
 
