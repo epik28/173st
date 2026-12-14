@@ -1,0 +1,94 @@
+{
+  "absent_key": "sound.mob.pig.absent",
+  "audit_line_sha256": "67e329112d425577250f4a49128fe4490abe66b04604e7d22cf25352aa97ca6f",
+  "bootstrap": {
+    "base64": "",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "capture_command": "python3 tools/oracle/sound_pool_corpus.py --jar ../.local/minecraft/client-b1.7.3.jar --live --write",
+  "class_sha256": {
+    "bh": "6e34bbd27375393016cd279f3ebc399d3465bc9778588f50a816e4cb614dfe2a",
+    "hr": "f87b416b2b4455bcf7afe3e8246ea73c3d51cc01a7fe4ce9f309ffe41b393f3d",
+    "kv": "fd62ebcc36e2f2a1428cb41b2f1f8ebd86fee9855ec1b7f7055ba307d6577102"
+  },
+  "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+  "jar_size": 1465375,
+  "jar_source": "../.local/minecraft/client-b1.7.3.jar",
+  "java_runtime": {
+    "platform": "Linux/amd64",
+    "vendor": "Arch Linux",
+    "version": "17.0.21.1",
+    "vm": "OpenJDK 64-Bit Server VM"
+  },
+  "jvm": {
+    "add_opens": [],
+    "outputs_identical": true,
+    "runs": 2,
+    "timeout_seconds": 60
+  },
+  "map_sizes": {
+    "Sound.Mob.Pig.Say": 1,
+    "a.b.c.d.e": 1,
+    "foo": 1,
+    "sound..double": 1,
+    "sound.ambient.cave.cave": 1,
+    "sound.mob.pig.death": 1,
+    "sound.mob.pig.say": 4,
+    "sound.mob.pig.say1x": 1,
+    "sound.mob.pig.say9": 1,
+    "sound.music.calm": 1,
+    "sound.random.click": 1,
+    "sound.step.grass": 1
+  },
+  "method_descriptors": "hr.<init>()V;hr.a(Ljava/lang/String;Ljava/io/File;)Lbh;;hr.a(Ljava/lang/String;)Lbh;;hr.a()Lbh;;bh.<init>(Ljava/lang/String;Ljava/net/URL;)V",
+  "native_tsv_sha256": "36a144d54c05a5805b55e1a7864e4a4d0e5a17c46afe77a4847d2b15a8f3d7c4",
+  "no_strip_file": "sound/mob/pig/say9.ogg",
+  "oracle_source_sha256": "dbe2eee85f779d74a50a0ab2ec46bbc8c199ab703fed19390841b01b4b49abc8",
+  "output_sha256": "36a144d54c05a5805b55e1a7864e4a4d0e5a17c46afe77a4847d2b15a8f3d7c4",
+  "registration_order": [
+    "sound/mob/pig/say1.ogg",
+    "sound/mob/pig/say2.ogg",
+    "sound/mob/pig/say3.ogg",
+    "sound/mob/pig/death.ogg",
+    "sound/random/click.ogg",
+    "sound/ambient/cave/cave1.ogg",
+    "sound/step/grass1.ogg",
+    "sound/mob/pig/say1x.ogg",
+    "sound/mob/pig/say12.ogg",
+    "Sound/Mob/Pig/Say1.OGG",
+    "foo.bar.ogg",
+    "a/b/c/d/e.ogg",
+    "sound//double.ogg",
+    "sound/music/calm1.ogg"
+  ],
+  "rejected_names": [
+    "sound/mob/pig/noext",
+    "123.ogg",
+    ".ogg"
+  ],
+  "row_counts": {
+    "global": 24,
+    "no_strip": 1,
+    "norm": 14,
+    "probe": 3,
+    "reject": 3,
+    "select": 24,
+    "total": 69
+  },
+  "scenario": {
+    "calls_per_block": 8,
+    "global_calls": 24,
+    "next_int_calls": 48,
+    "seeds": [
+      0,
+      1,
+      1234
+    ],
+    "select_calls": 24
+  },
+  "schema_version": 1,
+  "select_key": "sound.mob.pig.say",
+  "source_file": "SourceFile",
+  "suite": "sound_pool"
+}
