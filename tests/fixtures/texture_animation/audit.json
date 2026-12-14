@@ -1,0 +1,160 @@
+{
+  "audit_line_sha256": "e7af90d367f993135835de24b676d2bb6a874427c080db5d919f501938c23fdd",
+  "bootstrap": {
+    "base64": "MTYgYWNoaWV2ZW1lbnRzCjE1MSByZWNpcGVzCg==",
+    "bytes": 28,
+    "sha256": "0b280c253ec80f2690447bfc42cadac3ed78f1d388bdbe2d10b340c76daacc4e"
+  },
+  "capture_command": "python3 tools/oracle/texture_animation_audit.py --jar ../.local/minecraft/client-b1.7.3.jar --write",
+  "class_sha256": {
+    "aw": "695f1e3fd4c330e301ea8033311c66996848b7d6276abf5227c2a56357d6ca84",
+    "cg": "262fd80785fa6215833924be4c8026fd57d2b27e71453313d17071f5fb015e53",
+    "hs": "3fb413cf0292fda5629a87d905febf94de807dbca6af1bd69b724e571159ced1",
+    "if": "b8aafc7fda23eebc659cde0555aa1affcaf5e9de6986b1ae6ef83da38400f193",
+    "in": "8693f3179fb0ff1df382e1d3388d23ab688ad3e26415454655da88f10b054f63",
+    "ji": "12e7e22d5555a4bc0d433a7c2203ace664c3fdae6e73dc2ae736ee4da6a7b86a",
+    "oh": "4a1bb3476c9c5b35ea123938bbaf3df78df22ecb1a87a1fefb2ea668900d5efc",
+    "sd": "6fe0556978168ab5c5a17269177cdec6dd8d13c527bdaf630e87eb7b47a32f22",
+    "uu": "caeaf354357d66fc168c7f03bf62bb6c6a1fe459e9be6b537d4d5d1efabd0845",
+    "vs": "6c4a7bdd32bac90ebb0d0a2d6934258ef3e54ca2fd162986d79d98ee03c71343"
+  },
+  "driver_facts": {
+    "aw_c_assignment": "ji.a()V sets aw.c = kv.g before aw.a()V",
+    "aw_frame_math": "aw.a()V",
+    "aw_upload": "aw.a(Lji)V (not executed: needs LWJGL/OpenGL)",
+    "ji_a_call_site": "net/minecraft/client/Minecraft.k()V calls ji.a()V once per rendered frame"
+  },
+  "frames_tsv_sha256": "19720acdb2ec2a0680512262bf3922ffbde7a12654f35e15ba1d4c3ef2759bea",
+  "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+  "jar_size": 1465375,
+  "jar_source": "../.local/minecraft/client-b1.7.3.jar",
+  "java_runtime": {
+    "platform": "Linux/amd64",
+    "vendor": "Arch Linux",
+    "version": "17.0.21.1",
+    "vm": "OpenJDK 64-Bit Server VM"
+  },
+  "jvm": {
+    "add_opens": [
+      "java.base/java.lang=ALL-UNNAMED",
+      "java.base/java.util=ALL-UNNAMED"
+    ],
+    "outputs_identical": true,
+    "runs": 2,
+    "timeout_seconds": 60
+  },
+  "native_tsv_sha256": "c752a143eb2f7efb1bc6a2dd76bb184a1d0afcd87d7ea471d44f92c471a4c058",
+  "oracle_source_sha256": "17d71ea2d53acc6bce69fc267797af8f27db6bfdcd5c429e1dc990eff85bd5ac",
+  "output_sha256": "5a7ee32f0d68952d5873959c43d379f28ac41e6397b62bf3e592d7a9c92e7f0f",
+  "pinned_full_frames": [
+    [
+      "cg",
+      1234,
+      0
+    ],
+    [
+      "cg",
+      1234,
+      63
+    ],
+    [
+      "if",
+      1234,
+      0
+    ],
+    [
+      "hs",
+      1234,
+      0
+    ],
+    [
+      "hs",
+      1234,
+      31
+    ],
+    [
+      "sd",
+      1234,
+      0
+    ],
+    [
+      "sd",
+      1234,
+      63
+    ],
+    [
+      "vs",
+      1234,
+      0
+    ],
+    [
+      "vs",
+      1234,
+      63
+    ],
+    [
+      "oh",
+      1234,
+      0
+    ]
+  ],
+  "pinned_icons": {
+    "cg": 237,
+    "hs": 14,
+    "if": 238,
+    "oh": 206,
+    "sd": 31,
+    "vs": 205
+  },
+  "row_counts": {
+    "frames": 10,
+    "frames_per_instance": 64,
+    "native": 1152,
+    "seeds": 3,
+    "types": 6
+  },
+  "scenario": {
+    "frames": [
+      0,
+      63
+    ],
+    "frames_per_instance": 64,
+    "hs_random_seed": 100,
+    "instances": 18,
+    "sd_icon_argument": 0,
+    "seeds": [
+      0,
+      1,
+      1234
+    ],
+    "ticks": 1152,
+    "types": [
+      "cg",
+      "if",
+      "hs",
+      "sd",
+      "vs",
+      "oh"
+    ]
+  },
+  "schema_version": 1,
+  "seeding_recipe": {
+    "holder": "java.lang.Math$RandomNumberGeneratorHolder.randomNumberGenerator",
+    "hs_note": "hs creates its own new java.util.Random(100L) in its constructor and ignores the Math.random() seed",
+    "scope": "replay control only; not a claim about the game's unseeded random order",
+    "seed_states": {
+      "0": "0005deece66d",
+      "1": "0005deece66c",
+      "1234": "0005deece2bf"
+    },
+    "steps": [
+      "read the static java.util.Random behind Math.random() (--add-opens java.base/java.lang)",
+      "call Random.setSeed(seed) with the scenario seed",
+      "read java.util.Random.seed and haveNextNextGaussian (--add-opens java.base/java.util)",
+      "compare both with a fresh new Random(seed) and reject a mismatch"
+    ],
+    "verified_state": "(seed ^ 0x5DEECE66D) & ((1 << 48) - 1)"
+  },
+  "source_file": "SourceFile",
+  "suite": "texture_animation"
+}

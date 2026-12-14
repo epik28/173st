@@ -1034,6 +1034,16 @@
         "GUI pixel smoke unavailable in this environment; no screenshot parity claimed. Lava, drowning, multiplayer and client keyboard scheduling remain outside scope.",
         "Wayland session play smoke reached the loaded viewer; stderr repeatedly showed water travel TooManyColliders (prior cap 128). Increased bounded local-collider cap to 512; regression accepts 129 colliders and atomically rejects 513. Full tools/check.py passes. Post-fix GUI retest remains outstanding."
       ]
+    },
+    "PRESENT-001-C01": {
+      "state": "done",
+      "summary": "Native texture-animation frame oracle for the pinned Beta 1.7.3 client: aw plus cg/if/hs/sd/vs/oh driven through reflection with a verified Math.random() replay seed, 1152 frames pinned by SHA-256 and 10 full 1024-byte images. The audit verifies JAR/class hashes, compiles in a temp dir, requires two byte-identical JVM runs and rejects fixture mutations. No Rust implementation (A01) or integration (C02) is claimed.",
+      "checks": [
+        "python3 tools/oracle/texture_animation_audit.py --jar ../.local/minecraft/client-b1.7.3.jar --write → PASS after two identical live JVM runs: 1152 rows (6 types x 3 seeds x 64 frames), 10 full frames",
+        "python3 tools/oracle/texture_animation_audit.py --jar ../.local/minecraft/client-b1.7.3.jar → PASS: native.tsv c752a143…a4c058, frames.tsv 19720acd…759bea, audit.json 1616a809…cece27",
+        "python3 -m unittest tests.python.test_texture_animation_audit -v → PASS: 16 tests",
+        "git diff --check → PASS; full tools/check.py not run for C01"
+      ]
     }
   }
 }
