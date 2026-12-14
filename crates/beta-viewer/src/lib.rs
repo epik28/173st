@@ -12,6 +12,7 @@ pub mod game_over;
 pub mod heart_animation;
 pub mod leaf_mark_runtime;
 pub mod loader;
+pub mod particle_render;
 pub mod player_air;
 pub mod player_health_nbt;
 pub mod player_inventory_save;
