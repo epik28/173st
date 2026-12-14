@@ -1,5 +1,109 @@
 # Отчёт Codex
 
+## PRESENT-003-C01 — native SoundPool normalization + seeded selection oracle, fixtures и guard-тесты (эта сессия)
+
+- Задача: `PRESENT-003-C01`; ветка `agents/present003-c01`, worktree
+  `/home/andrew/173st/present003-c01`; модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Rust A01 не выполнялся; чужие worktree/refs/status не трогались.
+- **SHA коммита с кодом/фикстурами/тестами: `18a44753ca8511a70646149340a9906e33d7fb56`**
+  (`PRESENT-003-C01: native SoundPool oracle, pinned fixtures and guard tests`); этот
+  handoff зафиксирован следующим коммитом, его SHA выводится из HEAD.
+- Прочитаны полностью `docs/tasks/PRESENT-003.md`, `AGENTS.md`, `docs/workflow.md`,
+  `docs/handoffs/codex.md`. JAR SHA до/после:
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c` (1465375 байт).
+- Файлы: `tools/oracle/src/SoundPoolOracle.java`, `tools/oracle/sound_pool_corpus.py`,
+  `tests/python/test_sound_pool_corpus.py`,
+  `tests/fixtures/sound_pool/{native.tsv,audit.json,provenance.md}`, этот handoff.
+  `docs/tasks/status/codex.json` не менялся: записи PRESENT-003 в очереди этого
+  worktree нет.
+
+### Что сделано
+
+- Oracle вызывает только настоящие классы закреплённого JAR. Перед прогоном
+  проверяются JAR SHA и SHA-256 + CodeSource классов `hr`, `bh`, `kv`
+  (`hr f87b416b…`, `bh 6e34bbd2…`, `kv fd62ebcc…`). `kv` пиннится, но не
+  инстанцируется: его конструктор требует `Minecraft` и `File`.
+- Создаётся настоящий `hr`; через его реальный `a(String, File)` регистрируются 14
+  dummy `.ogg` файлов в disposable `artifacts/sound_pool/files`. Нормализованное имя
+  читается из настоящей приватной map `hr.d` и связывается с записью по identity;
+  никакая формула не переписана.
+- Нативное правило подтверждено: отсечение по первому `.`, затем цикл срезания
+  всех хвостовых цифр при `hr.b=true`, затем `/` → `.`; регистр сохраняется,
+  `say1x` не меняется, `say12` попадает в пул `say`, `foo.bar.ogg` → `foo`.
+  `hr.b=false` сохраняет цифры (`say9`). Для имён без точки, `123.ogg` и `.ogg`
+  настоящий `hr` бросает `java.lang.StringIndexOutOfBoundsException` и ничего не
+  регистрирует.
+- Приватный `hr.c` (`java.util.Random`) засевается рефлексией (`setSeed` публичный,
+  `--add-opens` не нужен). Каждый выбор сверяется со свежим `new Random(seed)`,
+  который продвигается теми же bound'ами из реальных native-списков:
+  **48/48 выборов подтверждены**. Для каждого seed отдельно: 8 вызовов `a(String)`
+  по ключу с 4 записями и 8 вызовов `a()` по общему списку из 15 записей.
+- `native.tsv` — 7 колонок `kind input seed call output normalized ordinal`,
+  **69 строк**: 14 norm, 3 reject, 1 no-strip, 3 probe (пустой/отсутствующий
+  ключ), 24 select, 24 global. Два независимых JVM-прогона байт-идентичны
+  (stdout и audit line); bootstrap stdout = 0 байт.
+- `sound_pool_corpus.py`: строгий разбор TSV, проверка каждого поля по типу
+  строки, точного порядка сценария, collision-групп и registration ordinal;
+  режимы default (offline fixtures), `--live` (два побайтово одинаковых прогона
+  и точное сравнение с fixtures) и `--write` (только после такого сравнения);
+  `audit.json`/`provenance.md`, mutation guards.
+
+### Команды и результаты
+
+```text
+python3 tools/oracle/sound_pool_corpus.py --live --write
+  → PASS: 69 native rows (14 norm, 3 reject, 1 no-strip, 3 probe, 24 select, 24 global)
+python3 tools/oracle/sound_pool_corpus.py --live
+  → PASS (живой capture совпал с fixtures)
+python3 tools/oracle/sound_pool_corpus.py
+  → PASS (offline: strict parse + manifest + provenance)
+python3 -m unittest tests.python.test_sound_pool_corpus -v
+  → 16 PASS
+git diff --check → PASS
+```
+
+Полный `python3 tools/check.py` по карточке C01 намеренно не запускался.
+
+### Хеши
+
+```text
+native.tsv     36a144d54c05a5805b55e1a7864e4a4d0e5a17c46afe77a4847d2b15a8f3d7c4
+audit.json     682b9ed0ca7176d9be79859bf54e28bf953186e6769b87cbdb6f673b35dab627
+provenance.md  d6a623077c2377cc689c61d89b8ed904085a56cd62c5034abe3026ff941fca2d
+oracle source  dbe2eee85f779d74a50a0ab2ec46bbc8c199ab703fed19390841b01b4b49abc8
+oracle stdout  36a144d54c05a5805b55e1a7864e4a4d0e5a17c46afe77a4847d2b15a8f3d7c4
+audit line     67e329112d425577250f4a49128fe4490abe66b04604e7d22cf25352aa97ca6f
+```
+
+### Что доказано
+
+Эталон — настоящий код `hr`/`bh` закреплённого клиента: нормализация, выбор из map
+и общего списка, коллизии одинаковых имён, поведение флага `b` и исключения
+наблюдаются на реальном объекте. Seed действительно доходит до потребляемого
+`Random` (shadow-сверка с `new Random(seed)`), поэтому последовательности
+детерминированы и воспроизводимы. Любая мутация строки/поля/манифеста/provenance
+отклоняется checker'ом; pass невозможен без двух одинаковых JVM-прогонов.
+
+### Ограничения
+
+- `kv` только запинен по SHA/CodeSource, не инстанцирован; поля
+  music/sound/sensitivity не исполнялись.
+- Аудиовыхода, микширования, streaming, затухания по расстоянию и музыки нет:
+  звуковых файлов в закреплённом JAR нет, аудиоустройства в среде проверки нет.
+- Seeded replay — протокол oracle, а не порядок случайности в игре; порядок
+  итерации `HashMap` не пиннится (в audit зафиксированы отсортированные размеры).
+- Проверялись только `hr.a(String,File)`, `hr.a(String)`, `hr.a()`, конструктор и
+  флаг `b`; `SoundManager yo` не инстанцировался.
+- Платформа захвата: Linux/amd64, JDK 17.
+
+### Следующий шаг
+
+A01: реализовать `crates/beta-viewer/src/sound_events.rs` (нормализация как
+native, `JavaRandom` с теми же seed/порядком, событие → имя/громкость/питч,
+атомарный отказ невалидных входов) против `native.tsv`. Затем C02: `cargo test
+-p beta-viewer --all-targets`, `python3 tools/check.py`, clippy, fmt. Координатору:
+принять `18a44753ca8511a70646149340a9906e33d7fb56` и этот handoff.
+
 ## PRESENT-002-C01 — native particle oracle, fixtures и guard-тесты (эта сессия)
 
 - Задача: `PRESENT-002-C01`; ветка `agents/present002-c01`, worktree
