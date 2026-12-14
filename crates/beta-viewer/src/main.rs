@@ -39,6 +39,8 @@ mod mining_runtime;
 mod mob_render;
 mod mob_runtime;
 mod placement_runtime;
+#[allow(dead_code)]
+mod redstone_runtime;
 mod saved_player;
 mod seed_runtime;
 #[allow(dead_code)]
@@ -247,6 +249,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         section_mesh_vertex_count(&section_meshes),
         fluid_mesh.vertices.len()
     );
+    // REDSTONE-001-A03: the separate redstone runtime keeps its own
+    // queue/time; the adapter's normal-cube table is built from the
+    // same verified mappings the tick adapter reads per cell.
+    let redstone_mapped: std::collections::BTreeSet<(u8, u8)> = mappings
+        .iter()
+        .map(|mapping| (mapping.key.id, mapping.key.metadata))
+        .collect();
+    let redstone_full_cubes: std::collections::BTreeSet<(u8, u8)> = mappings
+        .iter()
+        .filter(|mapping| mapping.full_cube)
+        .map(|mapping| (mapping.key.id, mapping.key.metadata))
+        .collect();
     let mut app = App {
         visible_faces,
         unsupported_blocks,
@@ -291,6 +305,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         controller: MotionController::new(MotionState::new(start_position)),
         fluid_runtime: FluidRuntime::default(),
         tick_runtime: tick_runtime::TickRuntime::new(metadata.seed),
+        redstone_runtime: redstone_runtime::ViewerRedstoneRuntime::with_normal_cubes(
+            metadata.seed,
+            redstone_mapped,
+            redstone_full_cubes,
+        ),
         tick_random_skip_logged: false,
         safe_spawn,
         controls: Controls::default(),
@@ -1587,6 +1606,10 @@ struct App {
     controller: MotionController,
     fluid_runtime: FluidRuntime,
     tick_runtime: tick_runtime::TickRuntime,
+    /// Separate REDSTONE-001-A03 runtime: its own `TickQueue` and
+    /// `world_time`, pumped every 50 ms between the fluid steps and
+    /// the unified grass/random tick.
+    redstone_runtime: redstone_runtime::ViewerRedstoneRuntime,
     tick_random_skip_logged: bool,
     safe_spawn: [f64; 3],
     controls: Controls,
@@ -3272,6 +3295,146 @@ impl App {
         Ok(())
     }
 
+    /// One 50 ms redstone step (REDSTONE-001-A03): pump the separate
+    /// redstone queue at this runtime's own world time and poll the
+    /// pressure plates under the player, then publish the outcome.
+    /// Called from `frame` after the fluid steps and before the unified
+    /// grass/random tick.
+    fn tick_redstone(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        let outcome = self
+            .redstone_runtime
+            .tick(&self.block_scene, Some(self.controller.state.bbox))
+            .map_err(|error| -> Box<dyn std::error::Error> { error.to_string().into() })?;
+        if !outcome.spawns.is_empty()
+            || !outcome.fx.is_empty()
+            || !outcome.sounds.is_empty()
+            || outcome.pump_processed > 0
+        {
+            // Side effects stay recorded, not played: the viewer has no
+            // redstone sound/particle wiring yet (A03 limitation).
+            log_debug!(
+                "viewer.redstone",
+                "pump processed={} remaining={} spawns={} fx={} sounds={} events={}",
+                outcome.pump_processed,
+                outcome.pump_remaining,
+                outcome.spawns.len(),
+                outcome.fx.len(),
+                outcome.sounds.len(),
+                outcome.events.len()
+            );
+        }
+        self.publish_redstone_outcome(outcome)
+    }
+
+    /// Publish one redstone transaction atomically: the adapter's
+    /// working clone (a clone of the published `BlockScene` plus this
+    /// transaction's id/meta writes) becomes the published scene, its
+    /// changed cells go through the existing dirty-chunk/mesh path, and
+    /// every cell whose **id** changed is relit — that covers the
+    /// required redstone torch 75<->76 toggle (emission 0 <-> 7) and
+    /// repeater 93<->94 (emission 0 <-> 9). A transaction that changed
+    /// no cell publishes nothing.
+    fn publish_redstone_outcome(
+        &mut self,
+        outcome: redstone_runtime::RedstoneOutcome,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if outcome.changed.is_empty() {
+            return Ok(());
+        }
+        let mut next_block_scene = outcome.scene;
+        let changed = outcome.changed;
+        let mut next_scene_chunks = self.scene_chunks.clone();
+        sync_edited_blocks(&next_block_scene, &mut next_scene_chunks, &changed)?;
+        let mut dirty: std::collections::BTreeSet<(i32, i32)> = changed
+            .iter()
+            .map(|&(x, _, z)| (split_block_coord(x).0, split_block_coord(z).0))
+            .collect();
+        for &position in &changed {
+            let before = self
+                .block_scene
+                .block(position.0, position.1, position.2)?
+                .ok_or("redstone edit target became unloaded")?;
+            let after = next_block_scene
+                .block(position.0, position.1, position.2)?
+                .ok_or("redstone edit target became unloaded")?;
+            if before.id == after.id {
+                continue;
+            }
+            let relight = next_block_scene.relight(
+                position,
+                beta_core::block::MAX_RELIGHT_CELLS,
+                |id, _metadata| {
+                    (
+                        beta_core::light::opacity_level(id),
+                        beta_core::light::emission_level(id),
+                    )
+                },
+            )?;
+            dirty.extend(relight.dirty_chunks);
+            for &((x, y, z), block_light, sky_light) in &relight.light_updates {
+                let (cx, lx) = split_block_coord(x);
+                let (cz, lz) = split_block_coord(z);
+                let chunk = next_scene_chunks
+                    .iter_mut()
+                    .find(|chunk| chunk.x == cx && chunk.z == cz)
+                    .ok_or("redstone relight targeted a chunk outside the loaded scene")?;
+                let mut state = chunk.data.get(lx, y as u8, lz)?;
+                state.block_light = block_light;
+                state.sky_light = sky_light;
+                chunk.data.set(lx, y as u8, lz, state)?;
+            }
+        }
+        sync_edited_blocks(&next_block_scene, &mut next_scene_chunks, &changed)?;
+        let dirty: Vec<_> = dirty.into_iter().collect();
+        self.rebuild_dirty_chunks(&dirty, next_block_scene, next_scene_chunks)
+    }
+
+    /// Publish one handled activation click (lever/button/repeater/
+    /// dispenser/door) as a `BlockEdit`. A click that changed no cell
+    /// — the iron door no-op — reports handled without a rebuild.
+    fn redstone_click_edit(
+        &mut self,
+        hit: BlockHit,
+        outcome: redstone_runtime::RedstoneOutcome,
+    ) -> Result<BlockEdit, Box<dyn std::error::Error>> {
+        let position = (hit.x, hit.y, hit.z);
+        let changed = outcome.changed.clone();
+        if changed.is_empty() {
+            self.target_status = format!(
+                "redstone click at ({},{},{}) handled; nothing changed",
+                hit.x, hit.y, hit.z
+            );
+            self.aimed_hit = None;
+            return Ok(BlockEdit {
+                changed: position,
+                additional_changed: Vec::new(),
+                dirty_chunks: Vec::new(),
+                revision: 0,
+            });
+        }
+        let dirty: std::collections::BTreeSet<(i32, i32)> = changed
+            .iter()
+            .map(|&(x, _, z)| (split_block_coord(x).0, split_block_coord(z).0))
+            .collect();
+        self.publish_redstone_outcome(outcome)?;
+        let mut changed = changed.into_iter();
+        let edit = BlockEdit {
+            changed: changed.next().unwrap_or(position),
+            additional_changed: changed.collect(),
+            dirty_chunks: dirty.into_iter().collect(),
+            revision: 0,
+        };
+        self.target_status = format!(
+            "redstone click at ({},{},{}); {} cell(s) published",
+            hit.x,
+            hit.y,
+            hit.z,
+            1 + edit.additional_changed.len()
+        );
+        self.aimed_hit = None;
+        Ok(edit)
+    }
+
     fn fluid_step_cells(&self) -> BTreeMap<FluidPos, FluidCell> {
         let next_time = self.fluid_runtime.world_time().saturating_add(1);
         let mut positions = std::collections::BTreeSet::new();
@@ -3726,6 +3889,27 @@ impl App {
         let edit_start = trace.then(Instant::now);
         self.update_aimed_target();
         let hit = self.aimed_hit.ok_or("aim at a supported full cube")?;
+        // REDSTONE-001-A03: activation clicks (lever 69, button 77,
+        // repeater 93/94, dispenser 23, wooden door 64, iron door 71)
+        // go through the separate redstone runtime — native `uu.a` in
+        // the accepted core — instead of item use or block placement.
+        // The runtime owns the iron-door handled no-op (never an error)
+        // and the wooden-door rule that power takes precedence over the
+        // click at the next neighbour change. Only when it reports the
+        // click as unhandled does the pre-existing local path below run.
+        if !breaking && matches!(hit.id, 64 | 71 | 69 | 77 | 93 | 94 | 23) {
+            let outcome = self
+                .redstone_runtime
+                .activate(
+                    &self.block_scene,
+                    (hit.x, hit.y, hit.z),
+                    Some(self.controller.state.bbox),
+                )
+                .map_err(|error| -> Box<dyn std::error::Error> { error.to_string().into() })?;
+            if outcome.handled {
+                return self.redstone_click_edit(hit, outcome);
+            }
+        }
         let mappings = &self.mappings;
         let supported = |id, metadata| {
             mappings.iter().any(|mapping| {
@@ -3736,9 +3920,6 @@ impl App {
         };
         let mut next_block_scene = self.block_scene.clone();
         let door = !breaking && matches!(hit.id, 64 | 71);
-        if door && hit.id == 71 {
-            return Err("iron door requires redstone".into());
-        }
         let hoe = if !door
             && !breaking
             && let Some(stack) = self.inventory.selected_stack()
@@ -4201,6 +4382,40 @@ impl App {
         let mut sand_changed = vec![edit.changed];
         sand_changed.extend(edit.additional_changed.iter().copied());
         self.schedule_sand_after_edit(&sand_changed);
+        // REDSTONE-001-A03: the published primary edit notifies the
+        // separate redstone runtime once, the way `lm.a` calls `fd.i`
+        // for the cell the player changed, so circuits react to player
+        // edits — wooden-door power is re-asserted at the next
+        // neighbour change, wires lose support, torches re-evaluate.
+        // Side-effect cells of the same action (leaf marks, farmland
+        // cover, sapling/crop drops) do not notify: bounded viewer
+        // limitation. A failed notify never rolls the edit back.
+        let notify_id = self
+            .block_scene
+            .block(edit.changed.0, edit.changed.1, edit.changed.2)?
+            .ok_or("edited cell is no longer loaded")?
+            .id;
+        match self.redstone_runtime.notify_neighbors(
+            &self.block_scene,
+            edit.changed,
+            notify_id,
+            Some(self.controller.state.bbox),
+        ) {
+            Ok(outcome) => {
+                if let Err(error) = self.publish_redstone_outcome(outcome) {
+                    log_warn!(
+                        "viewer.redstone",
+                        "redstone publish after edit notify failed: {error}"
+                    );
+                }
+            }
+            Err(error) => {
+                log_warn!(
+                    "viewer.redstone",
+                    "redstone notify after edit failed: {error}"
+                );
+            }
+        }
         if let Some(replacement) = hoe {
             self.inventory
                 .set_slot(usize::from(self.inventory.selected_hotbar()), replacement)?;
@@ -5285,6 +5500,19 @@ impl App {
                     break;
                 }
             }
+            // REDSTONE-001-A03 frame order: the untouched fluid steps
+            // above, then this separate 50 ms redstone pump (own queue
+            // and world time), then the unified grass/random
+            // `tick_world` inside the controller loop below. The three
+            // queues stay separate by design.
+            self.redstone_runtime.accumulate(dt);
+            while self.redstone_runtime.ticks_due() > 0 {
+                if let Err(error) = self.tick_redstone() {
+                    log_warn!("viewer.redstone", "redstone tick paused: {error}");
+                    self.redstone_runtime.clear_clock();
+                    break;
+                }
+            }
             let furnace_position = self.furnace_screen.position();
             let player_position = self.controller.state.position;
             let block_scene = &self.block_scene;
@@ -5304,8 +5532,9 @@ impl App {
                 self.tick_dropped_items();
                 self.tick_mobs();
                 // World-tick order in this 20 Hz loop: the untouched fluid
-                // steps above, then (future redstone) here, then this
-                // unified tick — scheduled pump first, random pass second.
+                // steps above, then the separate redstone pump (its own
+                // 50 ms clock, REDSTONE-001-A03), then this unified tick —
+                // scheduled pump first, random pass second.
                 if let Err(error) = self.tick_world() {
                     log_warn!("viewer.ticks", "world tick paused: {error}");
                 }
