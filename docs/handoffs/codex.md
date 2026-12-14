@@ -1,5 +1,88 @@
 # Отчёт Codex
 
+## PRESENT-001-C01 — native texture-animation frame oracle, fixtures и guard-тесты (эта сессия)
+
+- Задача: `PRESENT-001-C01`; ветка `agents/present-c01`, worktree
+  `/home/andrew/173st/present-c01`; модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Rust A01 и интеграция C02 не выполнялись; чужие
+  worktree/refs/status не трогались.
+- **SHA коммита с кодом/фикстурами/тестами/status:
+  `0bdf7f399a36592536a7b74da46983b189497d7e`**
+  (`PRESENT-001-C01: native texture-animation frame oracle, pinned fixtures
+  and guard tests`); этот handoff зафиксирован следующим коммитом, его SHA
+  выводится Git.
+- Прочитаны полностью `docs/tasks/PRESENT-001.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/parity-testing.md`, `docs/handoffs/codex.md`.
+  Сигнатуры и bytecode сверены `javap -p -c` по `aw, ji, in, uu, cg, if, hs,
+  sd, vs, oh` и `net.minecraft.client.Minecraft.k()`. JAR SHA до/после:
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c` (1465375 байт).
+- Файлы: `tools/oracle/src/TextureAnimationOracle.java`,
+  `tools/oracle/texture_animation_audit.py`,
+  `tests/python/test_texture_animation_audit.py`,
+  `tests/fixtures/texture_animation/{native.tsv,frames.tsv,audit.json,provenance.md}`,
+  `docs/tasks/status/codex.json`, этот handoff.
+- Реализация: oracle вызывает только настоящие классы закреплённого JAR через
+  reflection. Сначала проверяются JAR SHA и SHA каждого из 10 классов плюс
+  CodeSource, затем force-init `uu`, `in` и шести animation-классов с
+  подавлением stdout (bootstrap 28 байт, SHA-256
+  `0b280c253ec80f2690447bfc42cadac3ed78f1d388bdbe2d10b340c76daacc4e`,
+  `16 achievements\n151 recipes\n`). Для каждого (type, seed): seed
+  `java.util.Random` за `Math.random()` через
+  `java.lang.Math$RandomNumberGeneratorHolder.randomNumberGenerator`,
+  `setSeed`, затем сверка внутреннего `seed` и gaussian-флага со свежим
+  `new Random(seed)`; при этом `--add-opens java.base/java.lang=ALL-UNNAMED`
+  нужен для holder-поля, а `--add-opens java.base/java.util=ALL-UNNAMED` — для
+  приватных полей `Random`. Без флагов oracle печатает документированную ошибку
+  и завершается ненулевым кодом (проверено тестом), а не молча проходит.
+  Далее создаётся fresh instance (`sd(0)` для flame; Java проверяет icon 31),
+  и 64 раза вызывается `aw.a()`, после каждого — SHA-256 1024-байтного `aw.a`.
+  `hs` использует собственный `new Random(100L)` и не зависит от seed (тест
+  требует одинаковых кадров для всех трёх seed). `aw.a(Lji;)V` не исполняется
+  (нужен LWJGL/OpenGL), факты драйвера `ji.a()V` раз в кадр и `aw.c = kv.g`
+  зафиксированы из bytecode в `audit.json`.
+- Counts: **1152 native-строки = 6 types × 3 seeds (0,1,1234) × 64 frames**,
+  **10 полных кадров** в `frames.tsv`; pinned icons: cg 237, if 238, hs 14,
+  sd 31, vs 205, oh 206.
+- SHA-256 фикстур: `native.tsv`
+  `c752a143eb2f7efb1bc6a2dd76bb184a1d0afcd87d7ea471d44f92c471a4c058`,
+  `frames.tsv`
+  `19720acdb2ec2a0680512262bf3922ffbde7a12654f35e15ba1d4c3ef2759bea`,
+  `audit.json`
+  `1616a80969aa526d201499ad6f4464532bd382817b9309e041a7ff5b76cece27`;
+  oracle stdout
+  `5a7ee32f0d68952d5873959c43d379f28ac41e6397b62bf3e592d7a9c92e7f0f`;
+  источник `TextureAnimationOracle.java`
+  `17d71ea2d53acc6bce69fc267797af8f27db6bfdcd5c429e1dc990eff85bd5ac`.
+- Точные команды и результаты (exit 0 при PASS):
+  - `python3 tools/oracle/texture_animation_audit.py --jar ../.local/minecraft/client-b1.7.3.jar --write`
+    → PASS: два независимых JVM-прогона побайтово совпали (stdout и audit
+    stderr), записаны фикстуры;
+  - `python3 tools/oracle/texture_animation_audit.py --jar ../.local/minecraft/client-b1.7.3.jar`
+    → PASS: повторный живой capture совпал с `native.tsv`, `frames.tsv` и
+    `audit.json`;
+  - `python3 -m unittest tests.python.test_texture_animation_audit -v`
+    → **PASS: 16 тестов** (пины JAR/классов/SourceFile/манифеста, hs
+    seed-independence, malformed header, missing/extra/duplicate/reordered
+    rows, bad SHA/hex, unknown type, seed/frame вне сценария, icon mismatch,
+    мутации fixture-файлов и audit.json, mocked недетерминированный второй
+    прогон, отсутствие `--add-opens` как документированная ошибка);
+  - `git diff --check` → PASS. Полный `python3 tools/check.py` намеренно не
+    запускался для C01.
+- Что доказано: эталон — настоящий frame math шести оригинальных классов
+  закреплённого клиента, а не переписанная формула; два JVM-прогона
+  идентичны; Math.random replay действительно управляет последовательностью
+  (внутреннее состояние сверено с `new Random(seed)`); любая мутация
+  fixture/строки/пина отклоняется checker-ом. Ни одна строка не «подогнана».
+- Ограничения: только шесть классов анимации; renderer, atlas upload,
+  визуальный и аудио-паритет не проверялись; seeded replay — протокол oracle,
+  а не порядок случайности в игре; локально JDK 17, серверный JAR не нужен;
+  Rust-сторона (A01) отсутствует, поэтому Rust↔native сравнение ещё не
+  выполнялось.
+- Следующий шаг: координатору принять
+  `0bdf7f399a36592536a7b74da46983b189497d7e`; A01 реализует
+  `crates/beta-viewer/src/texture_animation.rs` и mip-0 atlas update по
+  закреплённым TSV, C02 выполнит интеграцию и приёмку.
+
 ## REDSTONE-001-C02 — строгий parity-runner и review для redstone-наборов (эта сессия)
 
 - Задача: `REDSTONE-001-C02`; ветка `agents/redstone-c02`, worktree
