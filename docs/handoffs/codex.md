@@ -1,5 +1,82 @@
 # Отчёт Codex
 
+## LIGHT-UPDATE-002-C01-EXT (продолжение 2) — проверка гипотезы pause-кадра и защита захвата (эта сессия)
+
+- Задача: продолжение `LIGHT-UPDATE-002-C01-EXT` с `d0cdcee`; ветка
+  `agents/light-c01-ext`, worktree `/home/andrew/173st/light-c01-ext`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. Production viewer и
+  `crates/beta-core` не менялись.
+- **SHA коммита с кодом/тестами: `f024a5af16be9daa11c617ff338272d5fe91c163`**
+  (`LIGHT-UPDATE-002-C01-EXT: pause-screen guard for native world capture`);
+  этот handoff зафиксирован следующим коммитом, его SHA выводится из HEAD.
+- Файлы: `tools/oracle/native_world_frame_capture.py`,
+  `tests/python/test_light_replay_native_pair.py`, этот handoff.
+
+### Гипотеза «native world frame = pause screen»: отклонена по AE
+
+AE (пиксели, `compare -metric AE`) для кадров, использованных в парах:
+
+| native кадр | world-preview vs pause | world-preview vs world-before-debug | world-debug vs pause |
+| --- | --- | --- | --- |
+| saved-pre | 101775 (24.83%) | 611 (0.15%) | 3427.64 (0.84%) |
+| saved-post | 101117 (24.67%) | 566.68 (0.14%) | 3305.68 (0.81%) |
+| pinned-pre | 19951.6 (4.87%) | 181.23 (0.04%) | 2983.26 (0.73%) |
+| pinned-post | 19875.1 (4.85%) | 189.51 (0.05%) | 2791.37 (0.68%) |
+
+`world-preview.png` практически совпадает с in-world кадром перед F3 и
+отличается от pause на 25% (saved) / 4.9% (тёмная pinned-сцена). Pause-экраном
+являлся только `world-debug.png` после попытки F3. Значит, pause-оверлей
+**не** объясняет NCC ≈ 0.
+
+### Что сделано
+
+- В `native_world_frame_capture.py` добавлены `pause_button_counts`,
+  `looks_paused` и `ensure_in_world`: перед финальным захватом проверяются
+  четыре полосы текста кнопок pause-меню (калибровка: pause `[0,349,300,475]`,
+  world `<= 22`). Если экран распознан как pause, выполняется клик по
+  «Back to game» (native `oz.b()`: `(width/2-100, height/4+24-16)`, 200x20) и
+  повторная проверка (до 3 раз). История `pause_check` пишется в
+  `native-report.json`. Новый тест
+  `test_pause_detector_requires_text_in_the_lower_button_bands`.
+- Native saved pre/post пересняты без F3 (Rust saved кадры не менялись, их
+  входы те же):
+  `native-saved-pre` → `1e586b34…beb7`, `native-saved-post` →
+  `a2934ae2…f84b`; в обоих `pause_check=[{'button_text_counts': [14,9,0,4],
+  'paused': False}]`.
+
+### Pair check после пересъёмки (пороги те же: |dx|,|dy| <= 4, NCC >= 0.6)
+
+| пара | best shift | best NCC | NCC(0,0) | accepted |
+| --- | --- | --- | --- | --- |
+| saved/pre | [-16, -16] | 0.0289 | -0.0021 | нет |
+| saved/post | [-16, -16] | 0.0287 | -0.0021 | нет |
+| pinned/pre | [11, 10] | 0.0449 | -0.0017 | нет |
+| pinned/post | [4, 10] | 0.0472 | -0.0019 | нет |
+
+### Вердикт
+
+Выровненных пар нет → Rust-only тёмные кластеры (0 на всех парах) не
+являются доказательством; пользовательский кадр не воспроизведён.
+Pause-гипотеза закрыта: native world-кадры детерминированно сняты в игре.
+Остаётся расхождение изображения при уже совпадающих eye/rotation (saved):
+это camera pitch/render state или проекция в `main.rs`, вне моих файлов.
+Самопроверка метрики: NCC изображения с собой = 1.0.
+
+### Ограничения
+
+- Translation-only выравнивание; HUD/рука/toast/crosshair исключены маской.
+- Native физика по-прежнему вне scope; standing-поза у native на блок ниже.
+- F3 overlay недоступен под Xvfb; `world-debug.png` — pause-экран и для позы
+  не используется.
+- GPU-публикация проверяется только итоговым кадром.
+
+### Следующий шаг
+
+Координатору/A01: разобрать применение pitch/rotation и render state в
+`main.rs` (saved-поза уже совпадает по Pos/Rotation). До этого C01 закрывать с
+формулировкой «user frame not reproduced; native world capture works, but the
+paired views do not correlate».
+
 ## LIGHT-UPDATE-002-C01-EXT (продолжение) — исправление источника позы и повтор пар (эта сессия)
 
 - Задача: продолжение `LIGHT-UPDATE-002-C01-EXT` с `c3624fa`; ветка
