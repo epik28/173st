@@ -1034,6 +1034,16 @@
         "GUI pixel smoke unavailable in this environment; no screenshot parity claimed. Lava, drowning, multiplayer and client keyboard scheduling remain outside scope.",
         "Wayland session play smoke reached the loaded viewer; stderr repeatedly showed water travel TooManyColliders (prior cap 128). Increased bounded local-collider cap to 512; regression accepts 129 colliders and atomically rejects 513. Full tools/check.py passes. Post-fix GUI retest remains outstanding."
       ]
+    },
+    "NET-001-C01": {
+      "state": "done",
+      "summary": "Native Beta 1.7.3 packet registry and codec oracle: 57 registry rows (36 clientbound-only, 7 serverbound-only, 14 bidirectional), 42 input cases (33 codec, 2 stream, 6 reject, 1 truncated), pinned fixtures, guard tests and the beta-protocol crate skeleton; Rust packet/registry/codec (A01), the connection loop (A02) and the runner (C02) are not implemented.",
+      "checks": [
+        "python3 tools/oracle/network_codec_corpus.py --live --write -> PASS: two independent JVM captures byte-identical; input.tsv/native.tsv/registry.tsv/provenance.json/audit.json frozen in tests/fixtures/network/",
+        "python3 tools/oracle/network_codec_corpus.py -> PASS: strict fixture check (registry 57 rows, 36/7/14; input 42 cases: 33 codec, 2 stream, 6 reject, 1 truncated)",
+        "python3 -m unittest tests.python.test_network_codec_corpus -v -> PASS: 14 tests",
+        "cargo build --locked --offline -p beta-protocol -> PASS; cargo fmt --all -- --check; git diff --check -> PASS"
+      ]
     }
   }
 }

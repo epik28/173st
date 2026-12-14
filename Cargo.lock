@@ -125,6 +125,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "beta-protocol"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+]
+
+[[package]]
 name = "beta-view"
 version = "0.1.0"
 dependencies = [

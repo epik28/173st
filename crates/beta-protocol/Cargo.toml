@@ -1,0 +1,14 @@
+[package]
+name = "beta-protocol"
+description = "Minecraft Beta 1.7.3 network protocol (packet registry, codec, client connection)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+flate2.workspace = true
+
+[lints]
+workspace = true
