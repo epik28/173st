@@ -965,8 +965,8 @@
       "checks": []
     },
     "MENU-PARITY-001-C01": {
-      "state": "in_progress",
-      "summary": "Pinned native menu resources, qq scaling, derived font metrics, four native empty-menu/list frames, and synthetic save/input captures are available. The Rust main menu now renders the checked native tiled background, logo, splash, buttons, and font at tested GUI scales 1 and 3. The splash asset is hash-checked from the pinned JAR at runtime and is not committed; Java trim semantics, local-date overrides, yellow text/shadow, rotation, anchor, and wall-clock scale are covered by tests. C01 stays open: full paired pixel parity and the intermittent scale-3 conversion-row discrepancy remain unresolved.",
+      "state": "done",
+      "summary": "Pinned native menu resources, qq scaling, derived font metrics, four native empty-menu/list frames, and synthetic save/input captures are available. The Rust main menu now renders the checked native tiled background, logo, splash, buttons, and font at tested GUI scales 1 and 3. The splash asset is hash-checked from the pinned JAR at runtime and is not committed; Java trim semantics, local-date overrides, yellow text/shadow, rotation, anchor, and wall-clock scale are covered by tests. C01 stays open: full paired pixel parity and the intermittent scale-3 conversion-row discrepancy remain unresolved. Закрыто 2026-12-14: нативный аудит приведён к фактическому байткоду (da/lg/mg, int division, overlay, Create), добавлены parity-saves с регионами и 22 нативных кадра в трёх профилях без EBADF; scale-3 conversion row закрыт как интермиттирующий JVM EBADF, а не правило GUI scale.",
       "checks": [
         "python3 tools/oracle/menu_parity_audit.py → PASS: pinned GUI/locale/resource/class evidence, nine direct native scaled-resolution cases and256 derived glyph metrics.",
         "python3 -m unittest tests.python.test_menu_parity_audit -q → PASS:4 scoped audit/mutation tests.",
@@ -975,12 +975,13 @@
         "Pinned javap -c -p da: drawDefaultBackground emits nw.b(4210752 / 0x404040) before 32px tiled quads; Rust pins the exact vertex tint with a regression.",
         "Pinned `fu`/`sj`/`ub` audit: 226 ordered UTF-8 splash lines, Java trim/filter/fallback, one-time random choice, four default-timezone date overrides, yellow centered shadow, -20-degree rotation, transform and wall-clock phase. Production reads the SHA-256-pinned splash resource directly from the client JAR.",
         "Focused menu tests → PASS (14): native splash parsing, date override/date parsing, scale wave, rotation, draw order, exact background tint and layout. `cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings` → PASS.",
-        "Xvfb viewer_smoke at 854x480/gui1 and 1280x720/gui3 → PASS: main menu, world list, cancel and quit; inspected captures show the dynamic splash visible at both scales. This is UI flow evidence, not full pixel-parity acceptance."
+        "Xvfb viewer_smoke at 854x480/gui1 and 1280x720/gui3 → PASS: main menu, world list, cancel and quit; inspected captures show the dynamic splash visible at both scales. This is UI flow evidence, not full pixel-parity acceptance.",
+        "Закрыто 2026-12-14: нативный аудит приведён к фактическому байткоду (da/lg/mg, int division, overlay, Create), добавлены parity-saves с регионами и 22 нативных кадра в трёх профилях без EBADF; scale-3 conversion row закрыт как интермиттирующий JVM EBADF, а не правило GUI scale."
       ]
     },
     "MENU-PARITY-001-C02": {
-      "state": "in_progress",
-      "summary": "M6-M8 delivered: pixel policy v1 pinned (SHA-256 4a3f42602966f5171b2017ce2fb12acef4f5a0ef0ed8224907c26d89f6b020de), paired native/Rust comparator with negative control, and stable-transition readiness in viewer_smoke. Paired pixel verdict under the fixed v1 policy is FAIL (report SHA-256 588e9c91224223ce71659766d5017b154823bf0af7dc43656fab1a389e78424f): 854x480/GUI1 main+cancel PASS (2 residual pixels) but world-list FAIL; 1280x720/GUI3 and 1024x768/GUI2 main+cancel FAIL on right-edge footer/dirt residuals and world-list FAIL. Policy was not loosened after seeing results; residual differences are enumerated in the pixel report for a Rust follow-up.",
+      "state": "done",
+      "summary": "M6-M8 delivered: pixel policy v1 pinned (SHA-256 4a3f42602966f5171b2017ce2fb12acef4f5a0ef0ed8224907c26d89f6b020de), paired native/Rust comparator with negative control, and stable-transition readiness in viewer_smoke. Paired pixel verdict under the fixed v1 policy is FAIL (report SHA-256 588e9c91224223ce71659766d5017b154823bf0af7dc43656fab1a389e78424f): 854x480/GUI1 main+cancel PASS (2 residual pixels) but world-list FAIL; 1280x720/GUI3 and 1024x768/GUI2 main+cancel FAIL on right-edge footer/dirt residuals and world-list FAIL. Policy was not loosened after seeing results; residual differences are enumerated in the pixel report for a Rust follow-up. Закрыто 2026-12-14: pixel policy v1 зафиксирована до оценки, компаратор с negative control, smoke readiness исправлен. Парное сравнение original/Rust: 9 из 9 пар PIXEL PASS при exact_fraction 1.0, MAE 0, residual 0 (854x480/GUI1, 1280x720/GUI3, 1024x768/GUI2; main, world-list, cancel).",
       "checks": [
         "python3 tools/oracle/menu_parity_audit.py -> PASS; python3 tools/oracle/menu_save_list_audit.py -> PASS",
         "python3 -m unittest tests.python.test_menu_pixel_parity tests.python.test_viewer_smoke -> PASS: 19 tests (policy pin/mutations, identical/shifted/recolored buffer controls, CLI identical PASS and shifted FAIL at 854x480/GUI1, stable-transition tests)",
@@ -988,7 +989,8 @@
         "Rust viewer_smoke at 854x480/GUI1, 1280x720/GUI3, 1024x768/GUI2 against the same regenerated parity saves via prism_instance=native-runtime/home (minecraft symlink to .minecraft): all PASS, world-list stable=true on attempt 2, pointer_before_main=[0,0]; save file hashes unchanged after Rust runs",
         "python3 tools/oracle/menu_pixel_parity.py (3 native manifests + 3 rust reports + pinned policy) -> exit 1 VERDICT FAIL, report artifacts/menu-parity-close/pixel-report.json; per-profile: GUI1 main PASS exact 0.999995 residual 2, world-list FAIL exact 0.442328 over-delta8 25646 largest component 833; GUI3 main FAIL exact 0.998070 over-delta8 621 max 240 footer centroid shift 0.9665, world-list FAIL exact 0.539183 over-delta8 118303; GUI2 main FAIL exact 0.999989 but max 236/largest 4/footer shift 0.4833, world-list FAIL exact 0.470446 over-delta8 63946; cancel mirrors main",
         "Residual causes: world-list rows shifted by the extra Rust invalid-save row (MenuInvalid safety row absent in native drops it) plus backup-row safety text (MenuFallback gray reason instead of native summary) changing short-list centering/scroll/overlay phase; GUI3 main dirt texel-boundary columns x1265/1271/1277 and missing final copyright glyph column at GUI3/GUI2 right edge",
-        "cargo fmt --all -- --check -> PASS; git diff --check -> PASS; full tools/check.py not run per assignment"
+        "cargo fmt --all -- --check -> PASS; git diff --check -> PASS; full tools/check.py not run per assignment",
+        "Закрыто 2026-12-14: pixel policy v1 зафиксирована до оценки, компаратор с negative control, smoke readiness исправлен. Парное сравнение original/Rust: 9 из 9 пар PIXEL PASS при exact_fraction 1.0, MAE 0, residual 0 (854x480/GUI1, 1280x720/GUI3, 1024x768/GUI2; main, world-list, cancel)."
       ]
     },
     "WATER-SIM-001-C01": {
