@@ -15,12 +15,14 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import light_replay_pose_check as pose
 import native_menu_capture as menu
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -50,9 +52,74 @@ def stage_save(context, world):
             raise ValueError(f'unsafe or missing region copy: {name}')
         shutil.copyfile(path, save / 'region' / name)
     return {
+        'save_directory': str(save),
         'level_dat_sha256': menu.digest(save / 'level.dat'),
         'region_sha256': {name: menu.digest(save / 'region' / name) for name in REGIONS},
     }
+
+
+def debug_overlay(x11, window_id, output, profile):
+    """Toggle F3, capture the overlay and OCR x/y/z from its top-left text."""
+    before = menu.capture_record(window_id, output / 'world-before-debug.png', profile)
+    # XK_F3 is 0xffc0; the card's 0xffc5 is XK_F8 (verified in keysymdef.h).
+    x11.focus_and_press_key(window_id, 0xFFC0)
+    time.sleep(0.8)
+    record = menu.capture_record(window_id, output / 'world-debug.png', profile)
+    crop = output / 'world-debug-crop.png'
+    subprocess.run(['convert', str(output / 'world-debug.png'),
+                    '-crop', '520x180+0+0', '+repage', '-resize', '300%',
+                    '-colorspace', 'Gray', '-threshold', '60%', str(crop)],
+                   check=True, timeout=30)
+    ocr = subprocess.run(['tesseract', str(crop), 'stdout', '--psm', '6'],
+                         capture_output=True, text=True, timeout=60)
+    text = ocr.stdout
+    parsed = {}
+    for axis in ('x', 'y', 'z'):
+        match = re.search(rf'\b{axis}\s*:\s*(-?\d+(?:\.\d+)?)', text)
+        if match:
+            parsed[axis] = float(match.group(1))
+    return {
+        'sha256': record['sha256'],
+        'before_sha256': before['sha256'],
+        'dimensions': record['dimensions'],
+        'ocr_text': text.splitlines(),
+        'parsed': parsed,
+        'note': ('OCR is advisory; the level.dat readback after Save and quit is exact.'
+                 if not parsed else 'OCR parsed x/y/z; level.dat readback remains exact.'),
+    }
+
+
+def save_and_quit_readback(x11, window_id, output, staged, profile):
+    """Escape -> click 'Save and quit to title' -> read the written level.dat."""
+    save = Path(staged['save_directory'])
+    before_sha = menu.digest(save / 'level.dat')
+    before_mtime = (save / 'level.dat').stat().st_mtime_ns
+    x11.focus_and_press_key(window_id, 0xFF1B)  # XK_Escape
+    time.sleep(0.8)
+    pause = menu.capture_record(window_id, output / 'pause.png', profile)
+    # native oz.b(): first button at (width/2-100, height/4+120-16), size 200x20.
+    point = (profile['width'] // 2, profile['height'] // 4 + 120 - 16 + 10)
+    x11.focus_and_click(window_id, *point)
+    deadline = time.monotonic() + 25
+    changed = False
+    while time.monotonic() < deadline:
+        time.sleep(0.5)
+        current = (save / 'level.dat').stat().st_mtime_ns
+        if current != before_mtime or menu.digest(save / 'level.dat') != before_sha:
+            changed = True
+            break
+    result = {
+        'pause_sha256': pause['sha256'],
+        'save_and_quit_click': list(point),
+        'level_dat_changed': changed,
+        'level_dat_before_sha256': before_sha,
+    }
+    if changed:
+        result['level_dat_sha256'] = menu.digest(save / 'level.dat')
+        rotation, position = pose.player_values(save)
+        result['rotation'] = list(rotation)
+        result['position'] = list(position)
+    return result
 
 
 def launch(context, output, log):
@@ -87,7 +154,7 @@ def image_diff(a, b):
     return int(float(metric.split()[0]))
 
 
-def capture_world(context, output, log):
+def capture_world(context, output, log, staged, debug=False):
     stream = None
     process = None
     try:
@@ -95,25 +162,45 @@ def capture_world(context, output, log):
         window = menu.await_window(process, 40, log)
         time.sleep(6.0)  # let the first screen frame initialize (matches the proven menu harness)
         menu.set_window_size(window, PROFILE['width'], PROFILE['height'])
+        details = {}
         with menu.XSession() as x11:
+            window_id = int(window['id'], 16)
             for key, (x, y) in CLICKS.items():
                 if key == 'first_row':
                     time.sleep(4.0)
                 if key == 'play':
                     time.sleep(0.6)
-                x11.focus_and_click(int(window['id'], 16), x, y)
-        menu.capture_record(window['id'], output / 'world-list.png', PROFILE)
-        # The title stays constant; wait until in-world pixels replace the list.
-        deadline = time.monotonic() + 25
-        while True:
-            time.sleep(2.0)
-            menu.capture_window(window['id'], output / 'world-preview.png')
-            if image_diff(output / 'world-list.png', output / 'world-preview.png') > 10000:
-                break
-            if time.monotonic() >= deadline:
-                raise TimeoutError('in-world frame did not replace the world list')
-        time.sleep(3.0)  # let the remaining chunk/light queue settle
-        preview = menu.capture_record(window['id'], output / 'world-preview.png', PROFILE)
+                x11.focus_and_click(window_id, x, y)
+            menu.capture_record(window['id'], output / 'world-list.png', PROFILE)
+            # The title stays constant; wait until in-world pixels replace the list.
+            deadline = time.monotonic() + 25
+            while True:
+                time.sleep(2.0)
+                menu.capture_window(window['id'], output / 'world-preview.png')
+                if image_diff(output / 'world-list.png', output / 'world-preview.png') > 10000:
+                    break
+                if time.monotonic() >= deadline:
+                    raise TimeoutError('in-world frame did not replace the world list')
+            time.sleep(3.0)  # let the remaining chunk/light queue settle
+            preview = menu.capture_record(window['id'], output / 'world-preview.png', PROFILE)
+            if debug:
+                details['debug_overlay'] = debug_overlay(x11, window_id, output, PROFILE)
+                details['pose_readback'] = save_and_quit_readback(
+                    x11, window_id, output, staged, PROFILE)
+                # Under Xvfb without a window manager the synthetic key focus can
+                # leave LWJGL Display.isActive() false; the client then shows the
+                # pause menu instead of the F3 overlay. Record that honestly.
+                try:
+                    pause_ae = image_diff(output / 'world-debug.png', output / 'pause.png')
+                except (ValueError, OSError):
+                    pause_ae = None
+                details['debug_overlay']['pause_ae'] = pause_ae
+                details['debug_overlay']['screen_matches_pause'] = (
+                    pause_ae is not None and pause_ae < 5000)
+                if details['debug_overlay']['screen_matches_pause']:
+                    details['debug_overlay']['note'] = (
+                        'world-debug.png matches the pause screen: F3 overlay was not '
+                        'delivered under this display; level.dat readback is the pose authority.')
         return {
             'argv': argv,
             'window': window,
@@ -122,6 +209,7 @@ def capture_world(context, output, log):
             'world_preview_mean': subprocess.run(
                 ['identify', '-format', '%[fx:mean]', str(output / 'world-preview.png')],
                 check=True, stdout=subprocess.PIPE, text=True).stdout.strip(),
+            **details,
         }
     finally:
         if process is not None and process.poll() is None:
@@ -142,6 +230,8 @@ def main():
     parser.add_argument('--runtime', type=Path,
                         default=ARTIFACTS / 'native-replay-capture/runtime')
     parser.add_argument('--jar', type=Path, default=menu.DEFAULT_JAR)
+    parser.add_argument('--debug-overlay', action='store_true',
+                        help='press F3, keep world-debug.png, then Save and quit for an exact level.dat pose')
     args = parser.parse_args()
     if os.environ.get('WAYLAND_DISPLAY'):
         raise ValueError('unset WAYLAND_DISPLAY and run under an isolated X11 display')
@@ -150,14 +240,17 @@ def main():
     context = menu.prepare(args.runtime, args.jar, 'empty')
     menu.write_options(context['game_home'], PROFILE['gui_scale'])
     staged = stage_save(context, args.world)
-    result = capture_world(context, output, output / 'native.log')
+    result = capture_world(context, output, output / 'native.log', staged,
+                           debug=args.debug_overlay)
     report = {
         'scope': 'Original Beta 1.7.3 in-world frame on a disposable replay save',
         'client_sha256': context['client_sha256'],
         'java': context['java_version'],
+        'world': str(args.world.resolve()),
         'staged_save': staged,
         'profile': PROFILE,
         'clicks': CLICKS,
+        'debug_overlay_requested': args.debug_overlay,
         **result,
     }
     (output / 'native-report.json').write_text(json.dumps(report, indent=2) + '\n')

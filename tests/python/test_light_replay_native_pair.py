@@ -21,6 +21,41 @@ native = load('native_world_frame_capture',
 pair = load('light_replay_pair_check',
             ROOT / 'tools/oracle/light_replay_pair_check.py')
 
+try:
+    import numpy as NP
+except ImportError:  # pragma: no cover - environment dependent
+    NP = None
+
+
+@unittest.skipUnless(NP is not None, 'numpy is not installed')
+class PairAlignmentTests(unittest.TestCase):
+    def test_world_mask_excludes_hud_hand_toast_and_crosshair(self):
+        mask = pair.world_mask(854, 480)
+        for point in ((10, 470), (700, 400), (800, 20), (427, 240)):
+            self.assertFalse(mask[point[1], point[0]], point)
+        self.assertTrue(mask[100, 100])
+        self.assertTrue(0.5 < mask.mean() < 0.9)
+
+    def test_align_recovers_a_pure_translation(self):
+        rng = NP.random.default_rng(7)
+        native = rng.random((120, 160))
+        native[20:60, 30:90] += 1.0
+        mask = NP.ones((120, 160), dtype=bool)
+        dx, dy = 5, -3
+        rust = NP.roll(native, shift=(-dy, -dx), axis=(0, 1))
+        result = pair.align(native, rust, mask)
+        self.assertEqual(result['best_shift'], [dx, dy])
+        self.assertGreater(result['best_ncc'], 0.9)
+
+    def test_clusters_filter_area_and_report_bbox(self):
+        dark = NP.zeros((40, 50), dtype=bool)
+        dark[5:15, 10:20] = True
+        dark[30:33, 40:43] = True
+        found = pair.clusters(dark, 64)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]['area'], 100)
+        self.assertEqual(found[0]['bbox'], [10, 5, 20, 15])
+
 
 @unittest.skipUnless(
     (ROOT / 'artifacts/light-replay/native.tsv').is_file(),
@@ -42,11 +77,16 @@ class NativePairTests(unittest.TestCase):
                 returncode=1, stderr='85217.1', stdout='')):
             assert native.image_diff(Path('a'), Path('b')) == 85217
 
-    def test_pair_manifest_binds_four_frames(self):
-        report = json.loads(pair.REPORT.read_text())
-        assert len(report['frames']) == 4
-        assert report['pinned_level_dat_sha256'] == report['frames']['native_pre']['level_dat_sha256']
-        assert 'NOT a pixel-parity claim' in report['scope']
+    def test_pair_report_records_thresholds_before_the_run(self):
+        path = pair.BASE / 'pair-report-saved.json'
+        if not path.is_file():
+            self.skipTest('paired saved report has not been generated yet')
+        report = json.loads(path.read_text())
+        assert report['thresholds'] == pair.THRESHOLDS
+        assert report['mask']['exclusions'] == [list(rect) for rect in pair.MASK_EXCLUSIONS]
+        assert set(report['pairs']) == {'pre', 'post'}
+        assert 'not a pixel-parity claim' in report['scope'].lower()
+        assert report['build_sha256'] is None
 
 
 if __name__ == '__main__':

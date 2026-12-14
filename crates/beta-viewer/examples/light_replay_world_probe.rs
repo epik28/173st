@@ -4,18 +4,44 @@
 //! This verifies that a world written by the pinned original client's own
 //! serializers is consumable by the Rust viewer path and carries the expected
 //! post-edit blocks and light. No screenshot, GPU frame or user save is used.
+//!
+//! `--surface X Z` additionally prints, for one column, the highest non-air
+//! block (`top`), its id and the eye height `top + 1.62` used by the paired-pose
+//! experiment. It is a diagnostic read of the same loaded scene only.
 
 use beta_viewer::loader::{PreviewSourcePin, load_scene_for_selected_world_with_edit_data};
 use std::{fs, path::Path, process::ExitCode};
 
+fn usage() -> ExitCode {
+    eprintln!("usage: light_replay_world_probe WORLD_DIR TERRAIN_PNG [--surface X Z]...");
+    ExitCode::from(2)
+}
+
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() != 2 {
-        eprintln!("usage: light_replay_world_probe WORLD_DIR TERRAIN_PNG");
-        return ExitCode::from(2);
+    let mut positional = Vec::new();
+    let mut surfaces = Vec::new();
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--surface" {
+            let parsed = args
+                .next()
+                .and_then(|value| value.parse::<i32>().ok())
+                .zip(args.next().and_then(|value| value.parse::<i32>().ok()));
+            match parsed {
+                Some(cell) => surfaces.push(cell),
+                None => return usage(),
+            }
+        } else if arg.starts_with("--") {
+            return usage();
+        } else {
+            positional.push(arg);
+        }
     }
-    let input = Path::new(&args[0]);
-    let terrain = Path::new(&args[1]);
+    if positional.len() != 2 {
+        return usage();
+    }
+    let input = Path::new(&positional[0]);
+    let terrain = Path::new(&positional[1]);
     let manifest = match fs::read_to_string(input.join(".preview-source-hashes.tsv")) {
         Ok(text) => text,
         Err(error) => {
@@ -68,6 +94,27 @@ fn main() -> ExitCode {
                         return ExitCode::FAILURE;
                     }
                 }
+            }
+            for (x, z) in surfaces {
+                let mut top: Option<(i32, u8)> = None;
+                for y in (0..128).rev() {
+                    match scene.block_at(x, y, z) {
+                        Ok(block) if block.id != 0 => {
+                            top = Some((y, block.id));
+                            break;
+                        }
+                        Ok(_) => {}
+                        Err(error) => {
+                            eprintln!("light_replay_world_probe: surface ({x},{z}): {error}");
+                            return ExitCode::FAILURE;
+                        }
+                    }
+                }
+                let (top_y, id) = top.unwrap_or((-1, 0));
+                println!(
+                    "surface ({x},{z}): top={top_y} id={id} eye_y={:.2}",
+                    f64::from(top_y) + 1.62
+                );
             }
             ExitCode::SUCCESS
         }
