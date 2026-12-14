@@ -1,5 +1,121 @@
 # Отчёт Gemini / agy
 
+## NET-001-A01 — Rust реестр пакетов, codec и network_probe (эта сессия)
+
+- Задача: `NET-001-A01` только (A02 connection loop и C02 runner не
+  выполнялись). Worktree `/home/andrew/173st/net-a01`, ветка
+  `agents/net-a01`; модель Muse Ember 1.1 Free (opencode), без
+  делегирования. Предпосылка `NET-001-C01` принята и не переоткрывалась:
+  ancestor `28e318f` (fixtures + скелет крейта) + handoff `95a6ecb`;
+  замороженные фикстуры не изменялись (SHA-256 сверены после работы:
+  input `d04580fc…751a`, native `c744230b…88e`, registry
+  `ed098325…68ed`, provenance `01aefeb9…f151`, audit `c66ed709…1d85` —
+  совпадают с пинами C01), `Cargo.toml`/`lib.rs`/`connection.rs` не
+  трогались. Чужие worktree/refs не трогались; в
+  `docs/tasks/status/agy.json` записи `NET` нет, и она не выдумывалась.
+- **SHA коммита с кодом: `b3ab599ce10ff6746863f61386900147ab6d145f`**
+  (`NET-001-A01: Rust packet registry, codec and network probe`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git
+  и сообщён координатору в отчёте.
+- Прочитаны полностью раздел A01 `docs/tasks/NET-001.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/handoffs/codex.md`/`agy.md`,
+  `tests/fixtures/network/{input.tsv,registry.tsv,provenance.json}`,
+  `tools/oracle/network_codec_corpus.py` и
+  `tools/oracle/src/NetworkCodecOracle.java`. `native.tsv` при реализации
+  не читался (probe его тоже не читает); сравнение выполнено внешним
+  `cmp` после реализации. Семантика сверена javap-байткодом `ki`
+  (сторона/`Bad packet id`/EOF→null, строка), `ef` (dims `read()+1`,
+  capacity `d*e*f*5/2`, один `Inflater.inflate`, `write(g,0,h)`),
+  `wu` (цикл по `f`, массивы целиком), `ig/eu/mn/jv/af/vh` (типы
+  чтения/записи) закреплённого JAR (только чтение).
+- Файлы: `crates/beta-protocol/src/packet.rs`, `registry.rs`,
+  `codec.rs`, новый `crates/beta-protocol/examples/network_probe.rs`,
+  этот handoff. `connection.rs`, `Cargo.toml`, `lib.rs`, fixtures и
+  tools не изменялись (`git status` по ним пуст).
+- Что сделано:
+  - `packet.rs`: `Packet` для 21 пакета; поля хранят нативные Java-типы
+    (`i32` там, где клиент пишет `writeShort`/`writeByte`/`write(int)` —
+    `0x05/0x08(eu i16 по байткоду)/0x10/0x0E/0x35/0x65`, `i8` для
+    byte-полей `nz.d`/`ox.a`); `JavaString` — `Vec<u16>` UTF-16 code
+    units без валидации surrogate (пары и одиночные сохраняются).
+  - `registry.rs`: все 57 записей с направлениями; `render_tsv_line`
+    побайтово равен строкам `registry.tsv` (unit-тест сверяет весь файл
+    `include_str!`); `lookup`/`validate` возвращают типизированные
+    `UnknownPacketId`/`WrongSide`, не паники.
+  - `codec.rs`: big-endian примитивы через `Reader`, `bool8`
+    (запись 0/1, чтение «ненулевой = true»), raw-bit `f32`/`f64` с
+    native NaN-канонизацией при записи (`0x7fc00000`/`0x7ff8…`),
+    `JavaString` с per-packet max (16/32/119/100) и отказом при
+    отрицательной длине до чтения данных, точные усечения
+    (`0x12345 -> 0x2345`, `65535 -> -1`, `300 -> 44` для `0x65`),
+    `0x34` — `f` как i16, пишется только первые `f` позиций, массивы
+    `d`/`e` целиком, читается `f = readShort() & 0xffff`,
+    `0x33` — zlib inflate через `flate2::Decompress` в предвыделенный
+    буфер capacity `d*e*f*5/2` с zero-pad (один вызов как native
+    `Inflater.inflate`; обрезанный stream даёт частичный результат,
+    битый — `InflateFailed`), сохранение несогласованности `h`/`g`:
+    запись пишет `g[0..h]`, при `h > g.len()` — типизированная
+    `ChunkLengthExceedsData`, при `h < 0` — `InvalidChunkLength`.
+    `decode_next` повторяет `ki.a(dis, side)`: конец потока и обрезанный
+    payload → `None`, неизвестный id/неверная сторона — ошибка,
+    зарегистрированный вне-scope id — `UnsupportedPacketId`.
+  - `network_probe.rs`: строгая валидация входа (ASCII/LF/финальный LF,
+    канонические десятичные, hex только lowercase, диапазоны по тегам,
+    byte-i8 только `-128..127`, строки ≤ max пакета, лимиты корпуса
+    `ef` dims 1..16/`h` ≤ 4096/`h == |g|`, `wu f` ≤ 8 с
+    `|c|=|d|=|e|=f`, ≤2 stream, ≤8 reject+truncated, стороны по
+    реестру, stream-refs только codec-кейсы), вывод группируется как
+    native capture (codec → stream → reject/truncated), весь вывод
+    собирается в памяти — поздняя ошибка даёт пустой stdout, stderr и
+    exit 2 (проверено подпроцессом).
+- Точные команды и результаты на чистой `b3ab599`:
+  - `cargo run --quiet --locked --offline -p beta-protocol --example
+    network_probe < tests/fixtures/network/input.tsv >
+    /tmp/opencode/network-rust.tsv` + `cmp
+    /tmp/opencode/network-rust.tsv tests/fixtures/network/native.tsv`
+    → **PASS: байтово идентично**, exit 0, 28259 байт, SHA-256 обеих
+    сторон `c744230b1c5f2067e155e31ff41b831f5faf59f4cd9fd28ab1c872efa50aa88e`;
+    первого расхождения нет; 42 кейса (33 codec, 2 stream, 6 reject,
+    1 truncated);
+  - `cargo test --locked --offline -p beta-protocol` → **PASS: 18 lib
+    тестов, 0 failed** (реестр побайтово по фикстуре, усечения,
+    surrogate-строки, NaN/`-0.0`, `bool8`, stream-до-None, `0x34`
+    whole-arrays, `0x33` inflate/h-g/bad-zlib/отрицательный h,
+    неизвестный id/сторона/unsupported без паник);
+  - `cargo test --locked --offline -p beta-protocol --example
+    network_probe` → **PASS: 9 тестов** (точные строки keepalive/
+    truncate/stream/reject/truncated/bad-zlib, строгая валидация
+    ×14, подпроцесс: валидный вход → точный stdout, поздняя ошибка →
+    exit ≠ 0 и пустой stdout); `--all-targets` → те же 18 + 9;
+  - `cargo clippy --locked --offline -p beta-protocol --all-targets --
+    -D warnings` → PASS (после фикса `manual_is_multiple_of` ×3 и
+    `collapsible_if`); `cargo fmt --all -- --check` → PASS;
+    `git diff --check` → PASS;
+  - полный `python3 tools/check.py` намеренно не запускался
+    (запрещён назначением; его выполняет координатор в C03).
+- Что доказано: все 42 frozen-кейса воспроизводятся настоящим
+  probe-выводом побайтово, включая усечения `0x05/0x08/0x0E/0x10/0x35/
+  0x65`, канонизацию NaN при записи (`7fc00001 -> 7fc00000`),
+  surrogate-строку `pe`, stream без length-prefix, reject-строки
+  (`error:IOException` для wrong-side/unknown/over-max/negative/
+  bad-zlib) и `ok:null` для обрезанного payload. Реестр из 57 записей
+  побайтово равен `registry.tsv` уже в unit-тесте. Unit-тесты сами по
+  себе приёмкой не являются — доказательство выше именно byte-comparison.
+- Ограничения: codec покрывает только 21 из 57 пакетов (остальные при
+  декодировании — `UnsupportedPacketId`; reject-строка с таким id даёт
+  ошибку probe вместо native-статуса, в корпусе таких кейсов нет).
+  Сжатие `0x33` при записи не выполняется (compressed bytes opaque,
+  как в карточке); обрезанный посредине `ig` payload даёт `None`,
+  хотя native `read()` вернул бы `-1` → `true` (в корпусе не пинится).
+  Probe зеркалит лимиты корпуса C01 для входа (≤2 stream, ≤8 reject,
+  `ef`/`wu` границы) и не требует полного покрытия 21 пакета.
+  Connection loop (A02), strict runner (C02) и серверная сторона
+  отсутствуют (Server JAR нет).
+- Следующий шаг: координатору принять `b3ab599…`; C02 создаёт strict
+  runner `tools/parity/network_run.py` (probe уже байт-идентичен),
+  A02 реализует `connection.rs` поверх `Packet`/`decode_next`/
+  `encode_packet` этого коммита.
+
 ## REDSTONE-001-A03 — viewer runtime: отдельная redstone-очередь, клики и публикация (эта сессия)
 
 - Задача: `REDSTONE-001-A03` только (C02 strict runner и C03 не
