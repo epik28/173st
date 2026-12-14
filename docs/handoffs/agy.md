@@ -1,5 +1,111 @@
 # Отчёт Gemini / agy
 
+## DIMENSIONS-002-A01 — погода/время и портал в viewer (эта сессия)
+
+- Задача: `DIMENSIONS-002-A01` только (C02 acceptance не выполнялся).
+  Worktree `/home/andrew/173st/dimensions-a02`, ветка `agents/dimensions-a02`;
+  модель SubQ Savant 1.4 Free (opencode), без делегирования. Исходная
+  ревизия `96ff4b3`. Предпосылка `DIMENSIONS-001` (core portal/travel/
+  transport/weather + Rust core) принята и не переоткрывалась: принятые
+  `crates/beta-core/src/weather.rs`, `light.rs`, `world.rs`, `motion.rs`,
+  `dimensions.rs` и их fixtures не изменялись (`git diff` по ним пуст).
+  Чужие worktree/refs/status не трогались; `docs/tasks/status/agy.json`
+  не изменялся (владение карточки не включает его в этой сессии).
+- **SHA коммита с кодом: `417e5e13933b65020335a6da12f098d354439147`**
+  (`DIMENSIONS-002-A01: viewer weather clock and translucent portal pass`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью `docs/tasks/DIMENSIONS-002.md`, `AGENTS.md`,
+  `docs/workflow.md`, обе handoff-цепочки, `docs/tasks/DIMENSIONS-001.md`,
+  принятые `weather.rs`/`light.rs`/`dimensions.rs`, `tests/fixtures/dimensions/
+  provenance.json`; байткод `ak`, `jp`, `uu`, `cv`, `dc`, `fd` сверен
+  `javap -p -c -constants` по закреплённому JAR
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`
+  (только чтение; JAR не изменялся).
+- Файлы: новые `crates/beta-view/src/portal.rs`,
+  `crates/beta-viewer/src/portal_runtime.rs`,
+  `crates/beta-viewer/src/weather_runtime.rs`; правки
+  `crates/beta-view/src/lib.rs` (аддитивно: `pub mod portal`,
+  `ViewError::UnsupportedPortal`, `Scene::portal_mesh_chunks`, пропуск id 90
+  в opaque-меше, один scene-тест) и `crates/beta-viewer/src/main.rs`
+  (регистрация модулей, поля `App`/`Gpu`, тики, отдельный portal draw,
+  clear color, тест); этот handoff.
+- Что сделано:
+  - **Погода/время.** `WeatherRuntime` строит принятый
+    `WeatherState::from_level_data(rain_time, raining, thunder_time,
+    thundering)` из `WorldMetadata` и тикает его в том же 20 Hz цикле
+    controller’а (без второго аккумулятора). За игровой тик:
+    `state.tick(weather_enabled, &mut rng)` (Nether-провайдер выходит до
+    таймеров/RNG), затем `world_time = wrapping_add(1)` — порядок как в
+    `fd.l()` (`m()`, затем `ei.f()+1`). Нативный `fd.r` — незасеянный
+    `Random`, поэтому viewer пинит его seed’ом мира ради
+    детерминированного replay. Смена rain/thunder пишется в лог.
+  - **Небо.** Каждый кадр `celestial_angle(world_time, partial, dim)` +
+    `sky_subtraction(...)` (принятый `light.rs`) дают `SkySample`;
+    clear color масштабируется `daylight_factor = 1 - sub/11` с полом
+    0.15. Это скалярное затемнение фона, не рендер неба.
+  - **Портал (блок 90).** `portal::mesh` строит плиту по нативным
+    `ak.a(xp,III)` границам: при портале в X±1 — тонкая по Z
+    `0.375..=0.625`, иначе тонкая по X `0.375..=0.625`. Карточка говорит
+    «0.125..0.875», но байткод закреплённого JAR однозначен:
+    `f5=0.5, f6=0.125`, границы `0.5-f5 .. 0.5+f5` и `0.5-f6 .. 0.5+f6`;
+    реализована нативная истина, расхождение карточки отмечено здесь.
+    Шесть граней с нативным face-shade, светом из прилегающей клетки,
+    minimum-light 11 (`uu` emission) и тайлом 14 (тот же `hs`-аниматор,
+    что уже принят PRESENT-001). UV: `u/v` берутся из границ плиты с
+    нативным инсетом 0.01; у больших граней обе оси 0..1, поэтому UV
+    точно равен полному тайлу в принятой full-cube разметке, у тонких
+    торцов — поддиапазон тайла по той же формуле. Рендер идёт отдельной
+    blended-отрисовкой (`fs_fluid`, depth write off, LessEqual) сразу
+    после воды и до HUD, со своим pipeline и буфером. Геометрия
+    кешируется по чанкам и пересканируется только для dirty-чанков.
+  - **Контакт.** `PortalRuntime` повторяет нативный `dc`: при контакте
+    `timeInPortal += 0.0125`, кламп 1.0, событие `portal.trigger` при
+    старте с нуля, `portal.travel` при пересечении 1.0 (логируется один
+    раз за пересечение — нативный переход измерения не выполняется);
+    без контакта `-= 0.05`, кламп 0. Контакт = пересечение AABB игрока с
+    единичным кубом клетки 90 через `BlockScene`. Ошибка запроса блока
+    отбрасывает весь результат (`PortalContactError`), без частичного
+    списка.
+  - Только in-memory disposable состояние: в сохранение ничего не
+    пишется (save-путь не менялся).
+- Точные команды и результаты на чистой `417e5e1`:
+  - `cargo test --locked --offline -p beta-viewer --all-targets` →
+    **PASS: 469 passed, 0 failed, 3 ignored** по всем целям; новые:
+    6 `portal_runtime`, 7 `weather_runtime`, 1 `sky_clear_color`;
+  - `cargo test --locked --offline -p beta-view` → **PASS: 80 passed,
+    0 failed** (включая 8 новых portal-тестов);
+  - `cargo clippy --locked --offline -p beta-viewer --all-targets --
+    -D warnings` → PASS, exit 0; `cargo clippy ... -p beta-view --all-targets
+    -- -D warnings` → PASS;
+  - `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS;
+  - полный `python3 tools/check.py` намеренно не запускался (запрещён
+    назначением; его выполняет C02); Xvfb smoke не выполнялся (C02).
+- Что доказано: unit-тесты компонента — не приёмка. Покрыты: wiring
+  погоды побайтово повторяет принятую модель `WeatherState` на 2000 тиков,
+  детерминированный pin на 24000 тиков, Nether не двигает таймеры и не
+  тратит world RNG, wrap `i64`; скаляр неба монотонен и 0/11 в полдень/
+  полночь, NaN partial отклоняется без изменения состояния; границы
+  портала по обеим осям, полный тайл у больших граней, culling,
+  minimum-light 11, атомарные ошибки лимитов/неверного блока; контакт
+  накапливается/спадает/клампится, trigger/travel однократны, bbox-скан и
+  атомарная ошибка. Визуальный паритет не доказан.
+- Ограничения: нет перехода между измерениями (только события в лог);
+  нет пиксельного паритета неба (clear color — скалярная аппроксимация с
+  полом, без дождя/облаков/частиц); статичные terrain-меши сохраняют
+  загрузочный `sky_subtraction` (динамического relight нет); UV торцов
+  выведен из той же байткодной формулы, но C01 portal-render oracle
+  отсутствует, поэтому UV не оракульно проверен; геометрия портала
+  статична (портал нельзя ставить/ломать в viewer), правки соседнего
+  чанка на границе не пересобираются (недостижимо); block light 11 как
+  динамическое обновление не заявляется; зеркальность/порядок полупрозрачных
+  граней не сортируется по глубине.
+- Следующий шаг: координатору принять
+  `417e5e13933b65020335a6da12f098d354439147` и handoff-коммит; C02
+  выполняет приёмку (`cargo test -p beta-viewer --all-targets`,
+  `cargo test -p beta-view`, `python3 tools/check.py`, clippy, Xvfb smoke).
+  Если нужен точный нативный UV портала — C01 portal-render oracle
+  остаётся за Codex.
+
 ## PRESENT-001-A01 — Rust texture-animation math и mip-0 atlas update в viewer (эта сессия)
 
 - Задача: `PRESENT-001-A01` только (C02 acceptance не выполнялся).
