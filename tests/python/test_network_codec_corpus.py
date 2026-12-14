@@ -223,14 +223,14 @@ class NetworkCodecCorpusTests(unittest.TestCase):
             self.assertNotIn(forbidden, source)
         self.assertNotIn("Reached end of stream", source)
 
-    def test_crate_skeleton_only(self):
+    def test_crate_wiring_and_manifest(self):
+        # The C01 skeleton guard ("no implementation before A01") was retired
+        # after NET-001-A01 landed the real registry, codec and packet types;
+        # the module wiring and manifest pins still have to hold.
         crate = ROOT / "crates/beta-protocol"
         lib = (crate / "src/lib.rs").read_text(encoding="utf-8")
         for module in ("codec", "connection", "packet", "registry"):
             self.assertIn("pub mod %s;" % module, lib)
-            body = (crate / ("src/%s.rs" % module)).read_text(encoding="utf-8")
-            for forbidden in ("pub struct", "pub enum", "pub fn", "impl "):
-                self.assertNotIn(forbidden, body)
         manifest = (crate / "Cargo.toml").read_text(encoding="utf-8")
         self.assertIn("flate2.workspace = true", manifest)
         root_manifest = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
