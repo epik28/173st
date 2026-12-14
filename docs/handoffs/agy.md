@@ -1,5 +1,139 @@
 # Отчёт Gemini / agy
 
+## LIGHT-UPDATE-002-A01 — native light queue в production relight (эта сессия)
+
+- Задача: `LIGHT-UPDATE-002-A01` по приложению «контракт LIGHT-UPDATE-002-A01»
+  из `docs/tasks/LIGHT-UPDATE-002-C01-EXT.md`. C01-EXT (парные кадры) и C02
+  не выполнялись. Worktree `/home/andrew/173st/light-a01`, ветка
+  `agents/light-a01`; модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Чужие worktree/refs/status не трогались;
+  `docs/tasks/status/agy.json` не изменялся (владение этой сессии его не
+  включает).
+- **SHA коммита с кодом: `015c07fbbd0e7484f0b07eff35e37c9d948b3963`**
+  (`LIGHT-UPDATE-002-A01: port the native light queue into relight`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью `docs/tasks/LIGHT-UPDATE-002.md`,
+  `docs/tasks/LIGHT-UPDATE-002-C01-EXT.md`, `AGENTS.md`, `docs/tasks/AGY.md`,
+  `docs/workflow.md`, обе handoff-цепочки, `crates/beta-core/src/block.rs`
+  (relight и вызовы), `light.rs`, `chunk.rs`, `light_queue_model.rs`, probes
+  `light_snapshot_probe`/`light_sparse_probe`/`light_saved_sequence_probe`/
+  `light_replay_sample_probe`/`light_replay_dirty_probe`/`relight_bench`,
+  fixtures `light_material`, `light_update`, `light_roof_hole`,
+  `light_sparse`, `light_replay`, `light_queue_model`, `light_queue_trace`,
+  и oracle-скрипты приёмки. Байткод сверен `javap -p -c -constants` по
+  закреплённому JAR
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`
+  (только чтение): `st.a(fd)`/`st.a(IIIIII)`, `fd.a(eb,...)`/`fd.a(eb,x,y,z,level)`/
+  `fd.j`/`fd.b(eb,...)`/`fd.a(eb,x,y,z)`/`fd.o`/`fd.i`/`fd.d`, `lm.a(IIIII)`,
+  `lm.g`, `lm.c(II)`/`lm.c(III)`, `lm.h`, `eb.c`.
+- Файлы: `crates/beta-core/src/block.rs` (только `BlockScene::relight` и новый
+  внутренний `RelightEngine`), `crates/beta-core/src/light_queue_model.rs`
+  (test-only модель стала общей: `Region`/`Queue` с прежним native fixture
+  тестом и новыми unit-тестами merge), `crates/beta-core/src/lib.rs`
+  (одна строка: снят `#[cfg(test)]` с `mod light_queue_model;` — необходимое
+  условие промоушена), этот handoff. Fixtures, tools, viewer, `fluids.rs`,
+  `water.rs`, `entities.rs` и прочие принятые модули не изменялись.
+- Семантика очереди, реализованная в `relight`:
+  - `Queue` = `fd.C`: LIFO (`pop` с конца), `fd.j` обрабатывает 499 регионов
+    за вызов (`NATIVE_REGIONS_PER_CALL`), `drain` повторяет вызовы до пустой
+    очереди.
+  - `fd.a(eb,bounds,merge)`: слияние с пятью последними регионами того же
+    типа по `st.a(IIIIII)` — containment без изменения границ, иначе union
+    в пределах ±1 по каждой оси и рост difference-volume <= 2; все объёмы и
+    координаты — wrapping `i32`, как Java.
+  - Перед колонкой `st.a` проверяет `fd.b(x,0,z,1)` (все чанки footprint
+    x-1..x+1, z-1..z+1). При отказе колонка целиком пропускается: ни одна
+    клетка не читается и не перезаписывается (прежний код обнулял свет).
+  - Для клетки: opacity (`max(1)`), emission, direct-sky через height map,
+    максимум шести соседей минус attenuation с клампом в 0; запись и
+    follow-up точечные регионы `fd.a(eb,x,y,z,level)` только при отличии
+    ожидаемого значения от сохранённого: −x, −y, −z всегда, +x/+y/+z только
+    на дальней границе региона. Sky и block идут одной очередью, но в
+    раздельных nibble-полях; размер региона > 32768 пропускается, y
+    клампится 0..127, чтение света тоже клампит y; незагруженный чанк/сосед
+    читается как 0.
+  - Height-map эквивалент (`lm.h`) поддерживается по opacity блоков;
+    воспроизведены `lm.g` (прямая перезапись колонки для edited-колонки,
+    регион колонки и 3x3-регион), `lm.c` для четырёх соседних колонок и
+    settle-регион 3x3x3 драйвера захвата.
+  - `RelightResult.light_updates` содержит каждую изменённую клетку (включая
+    прямые записи `lm.g`), отсортированную; dirty-чанки выводятся из него,
+    `unloaded_neighbors` сохраняется.
+  - Атомарность: работа идёт на клоне `BlockScene`; `QueueLimitExceeded`,
+    `InvalidMaterial` и `Scene` возвращаются до публикации, view-store/GPU
+    получают новое состояние только после успеха.
+- Точные команды и результаты на чистом `015c07f`:
+  - `python3 tools/oracle/light_queue_model_check.py` → **PASS**: 1500
+    native queue operations reproduce fixture in two JVMs, exit 0;
+  - `python3 tools/oracle/light_queue_trace_check.py` → **PASS**: native
+    queue traces and final states match for roof and sparse (two runs each),
+    exit 0;
+  - `python3 tools/oracle/light_roof_hole_check.py` → **PASS**, обе фазы:
+    close-hole 294912 клеток, light/id/metadata mismatches 0/0/0; reopen-hole
+    0/0/0; exit 0 (было 2405 и 2145 light mismatches);
+  - `python3 tools/oracle/light_sparse_check.py` → **PASS**, exit 0:
+    sky_sha256 native=rust=`23a86a48e9413e0293566a449dccec287cf82e5c05898057b6de2473e6f39e21`,
+    negative_nonzero 26880/26880, nonnegative_nonzero 26880/26880,
+    minus1_64_5 15/15, zero_64_5 15/15 (было 1152/0);
+  - `python3 tools/oracle/light_roof_integrated_check.py` → **PASS**, обе
+    фазы `queue_match=true`, operations 3408/534, sky/block/id/metadata/
+    height mismatches 0;
+  - `python3 tools/oracle/light_replay_check.py` → **PASS**: production Rust
+    block/sky-light и block IDs совпадают с native после всех 23 правок
+    (native capture SHA-256 `8c2422d8dd16eb05967800b337df4eb56e70b56199e7c5e5828b08d97d2e0da5`);
+    известное отличие metadata на edit 22 (101 клетка, native leaf bit8
+    lifecycle вне light-only контракта); exit 0;
+  - `python3 tools/oracle/light_replay_sample_check.py` → **PASS**: Rust
+    sampled light/ID совпали со всеми 5750 native samples на 23 правках;
+    известное metadata-отличие edit 22; exit 0;
+  - `python3 tools/oracle/light_replay_dirty_check.py` → **PASS**: Rust dirty
+    set покрывает все native light-changed чанки, 0 пропущенных на 23
+    правках; exit 0;
+  - `cargo run --locked --offline -p beta-core --example light_snapshot_probe
+    < tests/fixtures/light_material/native_edits_settled_v1.tsv` → все 8
+    строк по 294912 клеток с **0 light mismatches**; 12 metadata mismatches в
+    `canopy-log-sequence/after-remove` (известный leaf bit8 lifecycle), probe
+    завершается exit 1 из-за metadata-счётчика;
+  - `cargo test --locked --offline -p beta-core` → **PASS**: 31 target,
+    418 passed, 0 failed (lib 290, включая queue-model fixture и merge-тесты);
+  - `cargo test --locked --offline -p beta-viewer --all-targets` → **PASS**:
+    30 targets, 473 passed, 0 failed (3 ignored в bin);
+  - `cargo clippy --locked --offline -p beta-core -p beta-viewer
+    --all-targets -- -D warnings` → PASS, exit 0;
+  - `cargo fmt --all -- --check` → PASS, exit 0;
+  - `cargo run --locked --offline --release -p beta-core --example relight_bench`
+    → PASS (все 19 material и 63 update native samples), exit 0.
+  - Дополнительно: `light_grass_row_check.py`, `light_grass_check.py`,
+    `light_grass_stone_check.py` → PASS; `light_update_fixture` (5 тестов,
+    включая полный glowstone edge place/remove и skip диагонального
+    footprint) и `light_material_fixture` → PASS.
+- Производительность (`relight_bench`, release, эта машина): **до** (старая
+  реализация из HEAD в временной копии) p50 280–289 µs на material-сценарии,
+  p90 289–454 µs, max 674 µs; **после** p50 160–168 µs, p90 170–247 µs,
+  max 450 µs по всем 7 повторам. Контракт предлагает p50 <= 4 ms и
+  p99 <= 10 ms (база ~0.64 ms с другой машины; здесь база ~0.28 ms). Bench
+  печатает p50/p90/min/max, не p99; max (верхняя граница p99) < 1 ms.
+  Полный rebuild не использовался.
+- Ограничения: edit-путь реконструируется по пост-edit сцене, поэтому старый
+  блок/высота выводятся косвенно. Для opaque replacement, где колонка
+  заканчивалась на этой клетке, native не вызывает `lm.g`, а порт может
+  выполнить перезапись колонки; ни одна текущая fixture такого случая не
+  содержит. Начальный height-scan `lm.c` в native не смотрит y=127, поэтому
+  pre-existing блок на y=127 мог бы дать иной height-map; фикстурами не
+  покрыто. 499-регионовый вызов и лимит очереди 1e6 внутренние: при
+  превышении возвращается `QueueLimitExceeded`, а не native silent clear.
+  Известные metadata bit8-отличия листвы остаются (12 клеток settled corpus,
+  101 клетка edit 22 replay) — вне light-only контракта. Артефакты для
+  replay-проверок (`artifacts/light-replay/native.tsv` 447558497 байт и копия
+  мира) взяты из ignored `artifacts` main worktree; fixture-пины (capture
+  SHA-256) их проверили. Полный `python3 tools/check.py` намеренно не
+  запускался (запрещён назначением A01; его выполняет C02). GPU/визуальная
+  приёмка и парные кадры C01-EXT не выполнялись.
+- Следующий шаг: координатору принять `015c07f…` и этот handoff; C02
+  выполняет полный `tools/check.py`, визуальную приёмку и парные кадры. Если
+  неоднозначность opaque replacement важна для реального мира, C01 должен
+  добавить fixture с заменой блока на вершине колонки.
+
 ## ENTITIES-003-A01/A02 — бой мобов, смерть и дропы в viewer (эта сессия)
 
 - Задача: `ENTITIES-003` A01+A02 только (C02 acceptance не выполнялся).
