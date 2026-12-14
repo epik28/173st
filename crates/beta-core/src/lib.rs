@@ -53,6 +53,7 @@ pub mod motion;
 pub mod mushroom_tick;
 pub mod nbt;
 pub mod noise;
+pub mod particles;
 pub mod peaceful_regen;
 pub mod random_block_runtime;
 pub mod random_chunk_tick;
