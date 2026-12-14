@@ -43,6 +43,7 @@ mod placement_runtime;
 mod redstone_runtime;
 mod saved_player;
 mod seed_runtime;
+mod texture_animation;
 #[allow(dead_code)]
 mod tick_runtime;
 
@@ -318,6 +319,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         mob_textures,
         drop_rng: beta_core::java_random::JavaRandom::new(metadata.seed),
         drop_visual_rng: beta_core::java_random::JavaRandom::new(metadata.seed.wrapping_add(1)),
+        texture_animation: texture_animation::TextureAnimations::new(metadata.seed.wrapping_add(2)),
         inventory: debug_inventory::choose(
             saved_inventory.inventory,
             std::env::var_os("BETA_DEBUG_INVENTORY").is_some_and(|value| value == "1"),
@@ -1627,6 +1629,9 @@ struct App {
     mob_textures: [image::RgbaImage; 4],
     drop_rng: beta_core::java_random::JavaRandom,
     drop_visual_rng: beta_core::java_random::JavaRandom,
+    /// Native `ji` animation list: one shared `Math.random()` sequence and
+    /// six `aw` instances ticked once per rendered frame.
+    texture_animation: texture_animation::TextureAnimations,
     saved_health: i16,
     fall_health: Option<armor_runtime::ArmorRuntime>,
     difficulty: u8,
@@ -1679,6 +1684,8 @@ struct Gpu {
     fluid_index_count: u32,
     depth: wgpu::TextureView,
     bind: wgpu::BindGroup,
+    /// Terrain atlas kept alive for the per-frame mip-0 animation writes.
+    terrain_texture: wgpu::Texture,
     mob_binds: [wgpu::BindGroup; 4],
     gui_bind: wgpu::BindGroup,
     icons_bind: wgpu::BindGroup,
@@ -5451,6 +5458,7 @@ impl App {
             fluid_index_count: 0,
             depth: dep,
             bind,
+            terrain_texture: tex,
             mob_binds,
             gui_bind,
             icons_bind,
@@ -5754,6 +5762,35 @@ impl App {
             );
         }
         let Some(g) = self.gpu.as_mut() else { return };
+        // Native `ji.a()V` runs once per rendered frame: tick every `aw`,
+        // then upload its tile block to mip 0 (`aw.a(ji)V`). The viewer
+        // sampler clamps LOD to 0, so no mip is regenerated. `aw.c` stays
+        // false: the viewer has no fancy-graphics setting.
+        for tile in self.texture_animation.tick_frame(&mut self.atlas) {
+            g.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &g.terrain_texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: tile.x,
+                        y: tile.y,
+                        z: 0,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &tile.image,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(16 * 4),
+                    rows_per_image: Some(16),
+                },
+                wgpu::Extent3d {
+                    width: 16,
+                    height: 16,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
         let dropped_buffer = (!dropped_vertices.is_empty()).then(|| {
             g.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
