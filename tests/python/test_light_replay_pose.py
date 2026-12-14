@@ -114,6 +114,19 @@ class StandingPoseTests(unittest.TestCase):
             self.assertEqual(saved.read_bytes(), gzip.compress(
                 gzip.decompress((world / 'level.dat').read_bytes()), mtime=0))
 
+    def test_force_open_box_clears_only_the_player_box(self):
+        with tempfile.TemporaryDirectory() as local:
+            world = Path(local) / 'world'
+            write_world(world, {(0, 63, 0): 1, (0, 64, 0): 12, (0, 65, 0): 12,
+                                (0, 66, 0): 12, (0, 67, 0): 12})
+            cleared = tool.force_open_box(world, (0.5, 66.0, 0.5))
+            self.assertEqual(cleared, [(0, 64, 0), (0, 65, 0), (0, 66, 0)])
+            reader = tool.WorldReader(world)
+            self.assertEqual(reader.block(0, 63, 0), 1)
+            self.assertEqual(reader.block(0, 64, 0), 0)
+            self.assertEqual(reader.block(0, 66, 0), 0)
+            self.assertEqual(reader.block(0, 67, 0), 12)
+
     def test_region_reader_uses_beta_block_index(self):
         with tempfile.TemporaryDirectory() as local:
             world = Path(local) / 'world'

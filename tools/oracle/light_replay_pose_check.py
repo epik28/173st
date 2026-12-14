@@ -25,10 +25,12 @@ readback capture is the authority on where the client actually settles.
 import argparse
 import gzip
 import hashlib
+import math
 from pathlib import Path
 import shutil
 import struct
 import sys
+import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 ARTIFACTS = (ROOT / 'artifacts').resolve()
@@ -247,6 +249,102 @@ def standing_pose(world):
     }, position
 
 
+def _rewrite_region(path, mutate):
+    """Rewrite every MCR record in place, keeping slot order and timestamps."""
+    data = path.read_bytes()
+    if len(data) < 8192 or len(data) % 4096:
+        raise ValueError(f'region size/alignment: {path}')
+    locations = [int.from_bytes(data[i * 4:i * 4 + 4], 'big') for i in range(1024)]
+    timestamps = [int.from_bytes(data[4096 + i * 4:4100 + i * 4], 'big') for i in range(1024)]
+    records = {}
+    for slot, location in enumerate(locations):
+        if not location:
+            continue
+        offset, count = location >> 8, location & 255
+        if offset < 2 or count == 0:
+            raise ValueError(f'region slot {slot}: invalid header')
+        length = int.from_bytes(data[offset * 4096:offset * 4096 + 4], 'big')
+        compression = data[offset * 4096 + 4]
+        payload = data[offset * 4096 + 5:offset * 4096 + 4 + length]
+        if compression == 1:
+            raw = gzip.decompress(payload)
+        elif compression == 2:
+            raw = zlib.decompress(payload)
+        else:
+            raise ValueError(f'region slot {slot}: unsupported compression {compression}')
+        records[slot] = (timestamps[slot], mutate(slot, raw))
+    header = bytearray(8192)
+    body = bytearray()
+    next_sector = 2
+    for slot in sorted(records):
+        timestamp, raw = records[slot]
+        compressed = zlib.compress(raw, 6)
+        record = struct.pack('>I', len(compressed) + 1) + b'\x02' + compressed
+        sectors = (len(record) + 4095) // 4096
+        header[slot * 4:slot * 4 + 4] = struct.pack('>I', (next_sector << 8) | sectors)
+        header[4096 + slot * 4:4096 + slot * 4 + 4] = struct.pack('>I', timestamp)
+        body.extend(record)
+        body.extend(bytes(sectors * 4096 - len(record)))
+        next_sector += sectors
+    path.write_bytes(bytes(header) + bytes(body))
+
+
+def force_open_box(world, position):
+    """DIAGNOSTIC ONLY: clear Blocks in the 0.6x1.8 player box of `position`.
+
+    The production viewer refuses a saved pose whose box intersects a block.
+    This makes disposable C01 copies accept the exact native readback pose; it
+    is never used by production and it deliberately changes the scene.
+    """
+    # Mirror saved_player.rs exactly: f64::from(0.6_f32 / 2.0) and f64::from(1.62_f32).
+    radius = struct.unpack('>f', struct.pack('>f', 0.6))[0] / 2.0
+    feet = position[1] - struct.unpack('>f', struct.pack('>f', EYE_HEIGHT))[0]
+    xs = range(math.floor(position[0] - radius), math.floor(position[0] + radius) + 1)
+    zs = range(math.floor(position[2] - radius), math.floor(position[2] + radius) + 1)
+    ys = range(math.floor(feet), math.floor(feet + 1.8) + 1)
+    wanted = {(x, y, z) for x in xs for y in ys for z in zs}
+    cleared = set()
+    blocks_tag = b'\x07\x00\x06Blocks'
+
+    def blocks_start(raw):
+        """Offset of the 32768-byte Blocks payload (the tag pattern can repeat)."""
+        search = 0
+        while True:
+            at = raw.find(blocks_tag, search)
+            if at < 0:
+                return None
+            if struct.unpack_from('>i', raw, at + len(blocks_tag))[0] == 32768:
+                return at + len(blocks_tag) + 4
+            search = at + 1
+
+    for path in sorted(world.glob('r.*.mcr')):
+        region_x, region_z = (int(part) for part in path.stem.split('.')[1:3])
+
+        def mutate(slot, raw, region_x=region_x, region_z=region_z):
+            start = blocks_start(raw)
+            if start is None:
+                return raw
+            chunk_x = region_x * 32 + (slot & 31)
+            chunk_z = region_z * 32 + (slot >> 5)
+            patched = bytearray(raw)
+            # Walk the chunk's own index space and map each cell to world
+            # coordinates, so no bit-twiddling assumption can skip a cell.
+            for local_x in range(16):
+                for local_z in range(16):
+                    for y in range(128):
+                        cell = (chunk_x * 16 + local_x, y, chunk_z * 16 + local_z)
+                        if cell not in wanted:
+                            continue
+                        index = (local_x << 11) | (local_z << 7) | y
+                        if patched[start + index]:
+                            patched[start + index] = 0
+                            cleared.add(cell)
+            return bytes(patched)
+
+        _rewrite_region(path, mutate)
+    return sorted(cleared)
+
+
 def prepare(source, output, **patch):
     source = Path(source)
     if output.exists():
@@ -268,7 +366,36 @@ def main():
                       help='pin the safe-spawn cell at floor_top + 1.62')
     mode.add_argument('--saved', action='store_true',
                       help='keep the saved user camera (do not patch Pos/Rotation)')
+    parser.add_argument('--rotation', nargs=2, type=float, metavar=('YAW', 'PITCH'),
+                        help='diagnostic: patch Rotation into --output')
+    parser.add_argument('--position', nargs=3, type=float, metavar=('X', 'Y', 'Z'),
+                        help='diagnostic: patch Pos into --output (combine with --rotation)')
+    parser.add_argument('--output', type=Path,
+                        help='diagnostic output directory under artifacts')
+    parser.add_argument('--force-open-box', action='store_true',
+                        help='DIAGNOSTIC ONLY: clear Blocks in the 0.6x1.8 player box '
+                             '(with --position) so the production viewer accepts the pose')
     args = parser.parse_args()
+    if args.rotation is not None or args.position is not None:
+        if args.output is None:
+            parser.error('--rotation/--position require --output')
+        if args.force_open_box and args.position is None:
+            parser.error('--force-open-box requires --position')
+        output = args.output.resolve()
+        if not output.is_relative_to(ARTIFACTS) or output == ARTIFACTS:
+            parser.error('--output must be a directory under artifacts')
+        rotation = struct.pack('>ff', *args.rotation) if args.rotation else None
+        position = struct.pack('>ddd', *args.position) if args.position else None
+        old = prepare(PRE_SOURCE, output, position=position, rotation=rotation)
+        print(f'rotation {args.rotation} position {args.position} applied over {old}')
+        print(f'level.dat {digest(output / "level.dat")}')
+        if args.force_open_box:
+            cleared = force_open_box(output, struct.unpack('>ddd', position))
+            print(f'DIAGNOSTIC forced open box: {len(cleared)} blocks cleared')
+            print('cleared cells:', cleared)
+        return 0
+    if args.output is not None:
+        parser.error('--output is only valid with --rotation/--position')
     if not POST_SOURCE.is_dir():
         raise ValueError('run light_replay_save_check.py first')
     if player_values(PRE_SOURCE) != player_values(POST_SOURCE):
