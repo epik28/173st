@@ -1,0 +1,257 @@
+{
+  "audit_line_sha256": "b2905ceebad7fcd587e362e73d7cd5ddc1f04edf99fe60a4e9f3607e08508f9e",
+  "bootstrap": {
+    "base64": "MTYgYWNoaWV2ZW1lbnRzCjE1MSByZWNpcGVzCg==",
+    "bytes": 28,
+    "sha256": "0b280c253ec80f2690447bfc42cadac3ed78f1d388bdbe2d10b340c76daacc4e"
+  },
+  "capture_command": "python3 tools/oracle/particles_audit.py --jar ../.local/minecraft/client-b1.7.3.jar --write",
+  "class_sha256": {
+    "ae": "76bccc9d8b1c2d197c3871410b12f9f4a7e5275b86b962b201c3e989ae1c3f4e",
+    "cr": "5cfe32eed7b1ffe5d021a0701c18c6a5405a68f5eaf27ea317bc852136d37a6b",
+    "dn": "a4992db8f7765066458ef19fd471933a0ac5af61257bd1dbe08f67a5be69b57d",
+    "em": "8d371ce4895cd4ac78246dc35292abc00e660a4293afa5115956af72320a82bb",
+    "fd": "b91d4726c43ed2dad1a72fd8d925eaded8a7c365af5d9f37c3ad101b957a4100",
+    "fg": "78bd263ec9e975d472a207dd248764afe041deed96fd43f5835a0663ab0b7f26",
+    "gl": "caca6e6898d3f4b0f503ca50ba63e3661457f934aea3c9f3416f652648c4d8d7",
+    "gy": "6b6ce8d23dcd625b3fa604a1ac8ff8b086e627f71192960bbc910438c42bd570",
+    "im": "4f1463ce1390b1f73718b6d5a4624b6bde1135ba6d91c1cba45faa41c721da96",
+    "in": "8693f3179fb0ff1df382e1d3388d23ab688ad3e26415454655da88f10b054f63",
+    "ji": "12e7e22d5555a4bc0d433a7c2203ace664c3fdae6e73dc2ae736ee4da6a7b86a",
+    "kc": "569f7d8594f5d96e1b18cc45a5e9cb58faaa5d0cc91bf2cf3272a5df7fb0c9aa",
+    "mu": "71b70b3229d0e7f88159e9d1b14f5be5737e23f98f3d761d6b8edab3e41729fd",
+    "n": "d3f85a1136da30d4590b16f7bd5db44d0db3e73f6d42e1f0b018426542da0c16",
+    "nw": "2facc45feb91d0fea0c5888ac6793a87ffa6e4cdf5b0cc4e418c6c162ca8bf33",
+    "op": "56f2f796a3c4349d49a96d21e4093a166ccbbcf7dc277f41e8e127bdbc2d3217",
+    "pb": "93e109f5f58b65d1484f9490502bf5428a2b46f852df95a28e2c3e53e6202e86",
+    "pm": "5447b004c64a52011e825ef19046a149b543c95d53984b864dbb12abb09785a1",
+    "qm": "eb4efb99661c8dc4aa057b80ca2115c209298233d71f67b934d37f84c6d4a4c3",
+    "qu": "4f576bb3060bf81a93f372cd8322edad1b4a6c4f77f8a699de3807f19868baad",
+    "sn": "b53107a5bdd5ff92637582aaed4fd49366443a11cba96cef0a6ad719e197b7be",
+    "sy": "a4a35a5a0674bb9d3b5840dea96414f6a73b217d832735bff26fd2baf0dae464",
+    "uu": "caeaf354357d66fc168c7f03bf62bb6c6a1fe459e9be6b537d4d5d1efabd0845",
+    "xd": "f37eb5b4e26694efdf33235b68578a0da8040afdb56870888875e5f1e47dc2af",
+    "xn": "e6cd80511288e1c0273075c17eb90d034476ef671c0118ce9d101097853c586e",
+    "xw": "7e9afa52cea67da5e456e68e36df4a1ad674ab2da53e9208accb921c7df9bf44"
+  },
+  "driver_facts": {
+    "dn_layer_mapping": "dn.a(sn,F) renders layers 0..2: 0=/particles.png, 1=/terrain.png, 2=/gui/items.png; dn.b(sn,F) renders layer 3 with no texture bind",
+    "dn_spawn_loop": "dn.a(IIIII): 4x4x4 nested loop (loop bound 4), position = block + (i+0.5)/4, motion = position - block - 0.5",
+    "dn_spawn_texture_variation": "dn.d.nextInt(6) stored into qm.o; qm.a(III) multiplies rgb by uu.b(world,x,y,z)",
+    "qm_layer": "qm.c_() returns 1",
+    "sn_bs_descriptor": "Ljava/util/Random;",
+    "sn_init_b_call": "invokevirtual sn.b()V at sn.<init> offset 228, after sn.bs exists and before xw.<init> consumes it",
+    "sn_init_bs": "new java/util/Random at sn.<init> offset 123, Random.<init> at 127, putfield sn.bs at 130",
+    "tick_semantics": "xw.w_(): aJ/aK/aL = aM/aN/aO; e++; if e>=f then K() sets be=true and execution continues; aQ -= 0.04*h; b(aP,aQ,aR); motion *= 0.98; if aX then motion.x *= 0.7 and motion.z *= 0.7. dn.a() ticks every layer then removes particles whose be is true.",
+    "xw_b_hook": "xw.b()V is an empty native method (return at offset 0); the probe overrides it only to assign sn.bs"
+  },
+  "exclusions": {
+    "spawn": [
+      "max_age",
+      "c",
+      "d",
+      "g"
+    ]
+  },
+  "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+  "jar_size": 1465375,
+  "jar_source": "../.local/minecraft/client-b1.7.3.jar",
+  "java_runtime": {
+    "platform": "Linux/amd64",
+    "vendor": "Arch Linux",
+    "version": "17.0.21.1",
+    "vm": "OpenJDK 64-Bit Server VM"
+  },
+  "jvm": {
+    "add_opens": [
+      "java.base/java.lang=ALL-UNNAMED",
+      "java.base/java.util=ALL-UNNAMED"
+    ],
+    "outputs_identical": true,
+    "runs": 2,
+    "timeout_seconds": 60
+  },
+  "native_tsv_sha256": "636d1627a6a13b67523e249e2b0e07c1d1a803df6697202469037cd4254056e5",
+  "oracle_source_sha256": "37d12dbf4742b4258ec3ccc63d418544c298cc095d8f26d4886ad354615e68e2",
+  "output_sha256": "6fb0d49ff0ceffe576bd5ab1b988019350c4201ab5d480402f142cbff1be3519",
+  "render_tsv_sha256": "b89e72e8e2878f38b320a2a8fa917418b6860f0b4d77bdf6cfb4549f87041310",
+  "row_counts": {
+    "native": 808,
+    "render": 8,
+    "scenarios": 8,
+    "spawn": 192,
+    "ticks_per_instance": 100
+  },
+  "scenario": {
+    "motion_hex": [
+      "3fb999999999999a",
+      "3fc999999999999a",
+      "3fd3333333333333"
+    ],
+    "position_hex": [
+      "3fe0000000000000",
+      "4050200000000000",
+      "3fe0000000000000"
+    ],
+    "qm_block_id": 1,
+    "qm_gravity_hex": "3f800000",
+    "qm_meta": 0,
+    "qm_texture": 0,
+    "render_int_count": 48,
+    "render_lmn_hex": [
+      "4029000000000000",
+      "4050500000000000",
+      "c00e000000000000"
+    ],
+    "render_partial_hex": "3f000000",
+    "render_rotations_hex": [
+      "3e800000",
+      "3f000000",
+      "3f400000",
+      "3f000000",
+      "3e800000"
+    ],
+    "render_ticks": [
+      0,
+      5
+    ],
+    "render_types": [
+      "xn",
+      "qu",
+      "gy",
+      "qm"
+    ],
+    "render_vertices": 6,
+    "seeds": [
+      0,
+      1234
+    ],
+    "spawn_blocks": [
+      1,
+      4,
+      79
+    ],
+    "spawn_layer": 1,
+    "spawn_origin": [
+      4,
+      64,
+      4
+    ],
+    "spawn_per_block": 64,
+    "ticks_per_instance": 100,
+    "types": [
+      "xn",
+      "qu",
+      "gy",
+      "qm"
+    ],
+    "vertex_words": 8
+  },
+  "schema_version": 1,
+  "seeding_recipe": {
+    "dn_random": {
+      "field": "dn.d",
+      "seeding": "reflection with new java.util.Random(0) for every block-destroy scenario"
+    },
+    "math_random": {
+      "holder": "java.lang.Math$RandomNumberGeneratorHolder.randomNumberGenerator",
+      "scope": "replay control only; not a claim about the game's unseeded random order",
+      "seed_states": {
+        "0": "0005deece66d",
+        "1234": "0005deece2bf"
+      },
+      "steps": [
+        "read the static java.util.Random behind Math.random() (--add-opens java.base/java.lang)",
+        "call Random.setSeed(seed) with the scenario seed",
+        "read java.util.Random.seed and haveNextNextGaussian (--add-opens java.base/java.util)",
+        "compare both with a fresh new Random(seed) and reject a mismatch"
+      ],
+      "verified_state": "(seed ^ 0x5DEECE66D) & ((1 << 48) - 1)"
+    },
+    "particle_random": {
+      "descriptor": "Ljava/util/Random;",
+      "field": "sn.bs",
+      "hook": "the probe subclass overrides the native empty xw.b()V, called by sn.<init> right after bs exists, and assigns bs = new java.util.Random(seed)",
+      "seed_states": {
+        "0": "0005deece66d",
+        "1234": "0005deece2bf"
+      },
+      "why_not_reflection": "sn.<init> consumes bs inside xw.<init> before the constructor returns; post-construction canonicalisation is rejected"
+    }
+  },
+  "source_file": "SourceFile",
+  "spawn_tsv_sha256": "80c9ab6934b610927e9934fb147186fd90d4f50754f8707d85a1bfafdde67243",
+  "stub_overrides": [
+    "java.util.List a(sn, eq) -> empty list",
+    "int a(int, int, int) -> 0",
+    "ln f(int, int, int) -> ln.a",
+    "int e(int, int, int) -> 0",
+    "boolean a(int, int, int, int, int, int) -> true",
+    "boolean i(int, int, int) -> true",
+    "float c(int, int, int) -> 1.0",
+    "float a(int, int, int, int) -> 1.0"
+  ],
+  "subclass_inventory": {
+    "direct": {
+      "ae": [
+        "(Lfd;DDDDDD)V",
+        "(Lfd;DDDDDDF)V"
+      ],
+      "cr": [
+        "(Lfd;DDDDDD)V"
+      ],
+      "em": [
+        "(Lfd;Lsn;Lsn;F)V"
+      ],
+      "fg": [
+        "(Lfd;DDD)V"
+      ],
+      "gl": [
+        "(Lji;Lfd;DDD)V"
+      ],
+      "gy": [
+        "(Lfd;DDDDDD)V"
+      ],
+      "im": [
+        "(Lfd;DDDFFF)V",
+        "(Lfd;DDDFFFF)V"
+      ],
+      "kc": [
+        "(Lfd;DDDDDD)V",
+        "(Lfd;DDDDDDF)V"
+      ],
+      "mu": [
+        "(Lfd;DDDDDD)V",
+        "(Lfd;DDDDDDF)V"
+      ],
+      "op": [
+        "(Lfd;DDDDDD)V"
+      ],
+      "pb": [
+        "(Lfd;DDDLgm;)V"
+      ],
+      "qm": [
+        "(Lfd;DDDDDDLuu;II)V"
+      ],
+      "qu": [
+        "(Lfd;DDDDDD)V"
+      ],
+      "xd": [
+        "(Lfd;DDD)V"
+      ],
+      "xn": [
+        "(Lfd;DDDDDD)V",
+        "(Lfd;DDDDDDF)V"
+      ]
+    },
+    "indirect": {
+      "sy": {
+        "constructors": [
+          "(Lfd;DDDDDD)V"
+        ],
+        "extends": "xd"
+      }
+    }
+  },
+  "suite": "particles"
+}
