@@ -1,5 +1,90 @@
 # Отчёт Codex
 
+## REDSTONE-001-C02 — строгий parity-runner и review для redstone-наборов (эта сессия)
+
+- Задача: `REDSTONE-001-C02`; ветка `agents/redstone-c02`, worktree
+  `/home/andrew/173st/redstone-c02`; модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Предпосылки приняты и не переоткрывались: `REDSTONE-001-C01`
+  (oracle + core/extended fixtures), A01 (signal core) и A02
+  (piston/dispenser); `crates/beta-core/examples/redstone_probe.rs` совпадает с
+  обоими fixtures побайтово. Чужие worktree/refs/status не трогались.
+- **SHA коммита с кодом/тестами: `61c5e5382728784d1e4d0e1c53343b5e573c4b42`**
+  (`REDSTONE-001-C02: strict redstone parity runner and retained-evidence review`);
+  этот handoff и status-запись REDSTONE-001-C02 зафиксированы следующим коммитом,
+  его SHA выводится Git.
+- Файлы: `tools/parity/redstone_run.py` (new),
+  `tools/parity/redstone_review.py` (new),
+  `tests/python/test_redstone_runner.py` (new), `docs/tasks/status/codex.json`,
+  этот handoff. `tools/parity/run.py` не менялся (регистрация группы — C03);
+  fixtures, oracle, Rust и probe не трогались.
+- Реализация runner: протокол как у `ticks_queue_run.py`, но на два набора.
+  Вход — `tests/fixtures/redstone/input.tsv` (core) и
+  `tests/fixtures/redstone_extended/input.tsv` (extended) в stdin
+  `redstone_probe`. Expected — полный native-поток из `native.tsv`: header,
+  setup/methods/bounds, `case/place/tileinv/step/act`,
+  `event/power/state/tiles/queue/identities/summary`, `#case_end`, `#totals`.
+  Сравнение строгое побайтовое и упорядоченное, без нормализации и допусков.
+  Перед сравнением `redstone_corpus.fixture_check(suite)` проверяет audit, JAR,
+  хеши классов и исходника oracle, а `fixture_reference` — что байты в worktree
+  совпадают с закреплённым C01 capture. Зонд собирается
+  `cargo build --quiet --locked --offline -p beta-core --example redstone_probe`
+  и исполняется дважды на каждый набор; два вывода обязаны совпасть между собой
+  и с native побайтово. Отчёт на набор хранит JAR/probe/fixture/input/source
+  hashes, case/step/event counts, case names, event-kind counts,
+  comparison policy, executions, `mismatch_count`/`first_mismatch`
+  (line + native/rust text + byte offset), `duration_ms`, rust
+  revision/dirty, binary/output/repeat hashes.
+- `--strict`: pass возможен только при реальном исполнении обеих сторон;
+  отсутствие probe даёт `not_implemented` и ненулевой код (guard-тест), а не
+  успех.
+- `redstone_review.py` проверяет сохранённый отчёт: схему/scenario, JAR и
+  audit-пины, fixture/input/audit hashes, counts, source snapshot до/после и
+  против текущих входов, наличие probe, retained binary/input/expected/оба
+  stdout по SHA, пересчитывает `compare` и сверяет status/mismatch/first
+  mismatch; для pass требуются два исполнения и детерминированные выходы.
+  `--protocol` дополнительно прогоняет синтетические мутации и требует отказа
+  каждой: **77 отклонено (38 core + 39 extended)**. Это мутации report-полей
+  (status, mismatch, first mismatch, все хеши, executions, probe presence,
+  revision, counts, case names, suite, source hashes, comparison policy,
+  escape/missing log), сохранённых артефактов (подмена/удаление stdout,
+  усечение probe binary, подмена expected/input) и семантические мутации
+  потока: перестановка notify, due ±1, withheld schedule, мета провода ±1,
+  burnout 8→7 (перенос fizz-evidence на один off-transition раньше плюс
+  source-pin мутация `BURNOUT_LIMIT 8→7` в source_hashes отчёта; Rust-порог не
+  менялся).
+- Точные команды и результаты на чистой `61c5e53`:
+  - `python3 tools/parity/redstone_run.py --strict` → **PASS, exit 0**:
+    core 9 кейсов/47 шагов/653 события, extended 13/72/921, mismatch=0,
+    `rust_dirty=false`; отчёты
+    `artifacts/parity/redstone/run-gard23sy/{core,extended}/report.json`;
+  - `python3 tools/parity/redstone_review.py artifacts/parity/redstone/run-gard23sy --protocol`
+    → **PASS, exit 0**, 77 мутаций отклонено;
+  - `python3 -m unittest tests.python.test_redstone_runner -v` → **8 PASS**;
+  - `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS.
+    Полный `python3 tools/check.py` намеренно не запускался (C03).
+- Хеши: JAR `af1fa04b…db4c`; native/expected core
+  `271ef0d2138161b928a19dfea4a7c24d4aa0d414e7f3beb0b7170802192faef7`,
+  extended `a69a567c52c1aba06d46e65cbb39dd2b12c4b33e2404e993901ebe93e35a5e10`;
+  input core `9f14213e…b4880`, extended `d6d29847…cab5`; Rust probe stdout
+  равен native SHA в обоих наборах; probe binary
+  `562f4d2b0344f1b5f327eabe069a8c700e2e6eb632a93e923d8cb0c2eadf8222`;
+  report SHA-256 core `4e02da0633edb756c9f372f27d5243ecbed5e54e021ce3f959e89c84aca2acc0`,
+  extended `e344642ee6b8b2435c5c10719057632ea4b9415de827dfbd4e31e6fd7cc4a3e1`.
+- Что доказано: native-сторона — замороженный C01 capture, проверенный по
+  audit/JAR/классам/исходнику oracle; Rust-сторона реально исполнена дважды на
+  каждый набор и побайтово воспроизвела весь поток. Любая мутация ожидаемого
+  потока, отчёта или сохранённых артефактов отклоняется, а pass невозможен без
+  реального исполнения зонда.
+- Ограничения: native-сторона в C02 не перезапускалась live (это C01-инструмент;
+  сравнение идёт с закреплённым native capture); покрыты только закреплённые
+  core/extended кейсы; burnout 8→7 проверяется на уровне source-pin и
+  stream-представления, Rust-порог не менялся (вне владения C02). Регистрация
+  группы в `run.py` и приёмка в main — C03.
+- Следующий шаг: координатору (C03) принять `61c5e53…` и handoff-коммит,
+  добавить группу `redstone` в `tools/parity/run.py`, выполнить
+  `python3 tools/parity/run.py redstone --strict`, review и полный
+  `python3 tools/check.py`.
+
 ## NET-001-C01 — native packet registry и codec oracle, закреплённые fixtures и skeleton крейта (эта сессия)
 
 - Задача: `NET-001-C01`; ветка `agents/net-c01`, worktree `/home/andrew/173st/net-c01`; модель Flint 1.1 Free (opencode), без делегирования; чужие worktree/refs не трогались.

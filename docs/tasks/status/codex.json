@@ -1044,6 +1044,16 @@
         "python3 -m unittest tests.python.test_network_codec_corpus -v -> PASS: 14 tests",
         "cargo build --locked --offline -p beta-protocol -> PASS; cargo fmt --all -- --check; git diff --check -> PASS"
       ]
+    },
+    "REDSTONE-001-C02": {
+      "state": "done",
+      "summary": "Strict redstone parity runner for both pinned suites (core 9 cases/47 steps/653 events, extended 13/72/921): the Rust redstone_probe output is compared byte-for-byte with the complete native stream (no normalization), the retained report binds JAR/probe/fixture/source hashes, and the review rejects every synthetic mutation. Group registration in tools/parity/run.py is C03 and was not touched.",
+      "checks": [
+        "python3 tools/parity/redstone_run.py --strict -> PASS: core and extended reproduce the complete native stream exactly; reports artifacts/parity/redstone/run-gard23sy/{core,extended}/report.json",
+        "python3 tools/parity/redstone_review.py artifacts/parity/redstone/run-gard23sy --protocol -> PASS: 77 mutations rejected (38 core + 39 extended), including swapped notify, due +/-1, withheld schedule, wire meta +/-1, burnout 8->7, report/artifact tampering",
+        "python3 -m unittest tests.python.test_redstone_runner -v -> PASS: 8 tests",
+        "cargo fmt --all -- --check -> PASS; git diff --check -> PASS; full tools/check.py not run (C03)"
+      ]
     }
   }
 }
