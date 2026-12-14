@@ -1,5 +1,109 @@
 # Отчёт Gemini / agy
 
+## NET-001-A02 — клиентский connection loop: TCP, mp/nz handshake, 20-тиковый lz (эта сессия)
+
+- Задача: `NET-001-A02` только (C02 strict runner не выполнялся). Worktree
+  `/home/andrew/173st/net-a02`, ветка `agents/net-a02`; модель SubQ Savant
+  1.4 Free (opencode), без делегирования. Предпосылка `NET-001-A01`
+  принята и не переоткрывалась: `packet.rs`, `registry.rs`, `codec.rs`,
+  `network_probe.rs`, `Cargo.toml`, `lib.rs` и fixtures не изменялись
+  (`git diff` по ним пуст; SHA-256 fixtures после работы совпадают с
+  пинами C01: input `d04580fc…751a`, native `c744230b…88e`, registry
+  `ed098325…68ed`, provenance `01aefeb9…f151`, audit `c66ed709…1d85`).
+  Чужие worktree/refs не трогались; в `docs/tasks/status/agy.json`
+  записи `NET` нет, и она не выдумывалась.
+- **SHA коммита с кодом: `0264ae67706ea823122d534985d6dee126d6a959`**
+  (`NET-001-A02: client connection loop with native mp/nz/lz handshake`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью раздел A02 `docs/tasks/NET-001.md`, `AGENTS.md`,
+  `docs/workflow.md`, обе handoff-цепочки; байткод `wz.run`, `nb`, `nz`,
+  `gg.a`, `pf`, `xj`, `xl` сверен `javap -p -c` по закреплённому JAR
+  (SHA `af1fa04b…db4c`; native клиент не исполнялся).
+- Файлы: `crates/beta-protocol/src/connection.rs` (заполнена заглушка),
+  новый `crates/beta-protocol/examples/client_probe.rs`, новый
+  `crates/beta-protocol/tests/connection_loop.rs`, этот handoff.
+- Что сделано:
+  - `connection.rs`: `ConnectionState::{Connecting,Handshaking,LoggingIn,
+    Playing,Closed}`. `connect` открывает TCP (Connecting), ставит
+    `set_read_timeout(30 s)` (native `setSoTimeout(30000)`), запускает
+    reader/writer потоки (native `pf` read/write threads) и ставит в
+    очередь `mp(username)` → Handshaking. Ответ `mp` ровно `"-"` (один
+    code unit `0x2d`) → очередь `nz(username, 14)` → LoggingIn; иначе
+    `OnlineModeUnsupported`. Ответ `nz` сохраняет entity id, seed,
+    dimension, сбрасывает позу и счётчик keepalive, включает
+    `terrain_loading` → Playing. `0xFF` принимается в любом состоянии.
+  - Reader декодирует поток A01-кодеком `decode_next(Side::Clientbound)`
+    (id + payload, без length-prefix) из буфера накопления с лимитом
+    (default 1 MiB, аналог native overflow-порога `x > 1048576`) в
+    **bounded** `sync_channel(incoming_capacity)`: при заполнении очереди
+    reader блокируется (backpressure), а не растит память. SO_TIMEOUT
+    (`WouldBlock`/`TimedOut`) → `ReadTimeout` (native read thread
+    отключается по `SocketTimeoutException`), EOF → `EndOfStream`,
+    кодек-ошибка → типизированный `Codec`.
+  - Writer дренит **bounded** `sync_channel(outgoing_capacity)`; публичный
+    `send` использует `try_send` → `OutgoingBufferFull` при заполнении,
+    очередь не растёт безгранично. `tick()` разбирает ≤100 пакетов за тик
+    (native `pf.b`), применяет `0x0A–0x0D` к `PlayerState` (позиция/
+    rotation/on_ground), `0x01` к login, `0xFF` к disconnect, и отдаёт
+    `ClientEvent::{LoggedIn, Packet, Disconnect, EndOfStream,
+    KeepAliveSent}`; 0x32–0x35/0x05/0x65 приходят `Packet`-событиями, `0x33`
+    несёт только распакованные bytes в `Packet::Chunk` (без мира/рендера).
+  - `gg.a()`-таймер: каждые 20 тиков, пока `terrain_loading`, `tick()`
+    ставит в очередь `lz` и отдаёт `KeepAliveSent`;
+    `finish_terrain_loading()` останавливает таймер (в native экран
+    загрузки закрывается после скачивания мира).
+  - `client_probe.rs`: CLI `<host:port> [username] [max-ticks]`, тикает
+    подключение с 50 мс и печатает события.
+- Точные команды и результаты на чистой `0264ae6`:
+  - `cargo test --locked --offline -p beta-protocol` → **PASS: 21 lib
+    тест + 4 integration (`connection_loop`) + 0 doc, 0 failed**;
+  - `cargo test --locked --offline -p beta-protocol --all-targets` →
+    **PASS** (21 lib, 4 connection_loop, 9 network_probe example,
+    0 client_probe);
+  - `cargo clippy --locked --offline -p beta-protocol --all-targets --
+    -D warnings` → PASS (после замены `% 20 == 0` на
+    `is_multiple_of(20)` по `manual_is_multiple_of`);
+  - `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS;
+  - A01-регрессия: `cargo run --quiet --locked --offline -p beta-protocol
+    --example network_probe < tests/fixtures/network/input.tsv >
+    /tmp/opencode/network-rust-a02.tsv` + `cmp … tests/fixtures/network/
+    native.tsv` → **PASS: байтово идентично**, SHA-256 обеих сторон
+    `c744230b…88e`;
+  - полный `python3 tools/check.py` намеренно не запускался (запрещён
+    назначением; его выполняет координатор в C03).
+- Что доказывает `connection_loop.rs` (локальный scripted server,
+  только `std::net`): сервер принимает `mp` и сверяет его с native
+  `mp-prelogin` (`0200070050006c00610079006500720031`), отвечает `"-"`,
+  принимает `nz` и сверяет с native `nz(username,14)` по байткоду
+  (`010000000e0007…0000…00`), затем отдаёт native-поток из C01
+  (`nz-login`, `stream-clientbound`, `af`, `vh`, `ev`, `ig`,
+  `ef-chunk-tiny`, `s-equipment`, `mn`) и `yr-disconnect`; клиент обязан
+  отдать `lz` (`00`) ровно на 20-м Playing-тике (19 тиков — ни одного
+  `KeepAliveSent`). Тест также проверяет применённую позу (`ev`/`ig`),
+  login (entity 123456, seed −42, dimension −1), inflate 0x33
+  (`g = 01 02`), события `hg/rc/se/s/mn` и disconnect. Отдельные тесты:
+  hash ≠ `"-"` → `OnlineModeUnsupported`; read timeout 50 мс (default
+  30 с) → `ReadTimeout`; лимит буфера 16 байт → `ReadBufferOverflow`;
+  unit: bounded outgoing-канал отклоняет третий пакет при capacity 2,
+  закрытый канал → `Closed`.
+- Ограничения: серверной стороны нет (Server JAR отсутствует),
+  online-mode/session auth не реализованы (явная ошибка), шифрования в
+  Beta 1.7.3 нет. Codec покрывает 21 из 57 пакетов: зарегистрированный
+  вне-scope пакет от сервера обрывает соединение `UnsupportedPacketId`
+  (пропустить его без length-prefix нельзя). Мир и рендер не
+  интегрированы: 0x33 отдаёт только bytes, 0x32–0x35/0x05/0x65 только
+  события; `0x03/0x04/0x06/0x08/0x09` тоже приходят `Packet`-событиями,
+  но в игровое состояние не применяются (применяются только login и
+  поза 0x0A–0x0D). `terrain_loading` очищает вызывающий код, а не
+  автоматический счётчик чанков world downloader. Тики 20 TPS должен
+  вызывать вызывающий `tick()`; пример подключается только к реальному
+  серверу. Unit/integration тесты сами по себе не являются приёмкой;
+  native клиент не исполнялся, порядок handshake подтверждён байткодом.
+- Следующий шаг: координатору принять `0264ae6…` и этот handoff-коммит;
+  C02 создаёт strict network runner (`tools/parity/network_run.py`) по
+  замороженному C01-корпусу (probe A01 байт-идентичен), viewer-интеграция
+  соединения (мир/рендер) остаётся отдельной задачей.
+
 ## NET-001-A01 — Rust реестр пакетов, codec и network_probe (эта сессия)
 
 - Задача: `NET-001-A01` только (A02 connection loop и C02 runner не
