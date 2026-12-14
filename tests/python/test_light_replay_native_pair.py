@@ -2,6 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -25,6 +26,22 @@ try:
     import numpy as NP
 except ImportError:  # pragma: no cover - environment dependent
     NP = None
+
+
+class PauseDetectionTests(unittest.TestCase):
+    def test_pause_detector_requires_text_in_the_lower_button_bands(self):
+        with tempfile.TemporaryDirectory() as local:
+            frame = Path(local) / 'frame.png'
+            subprocess.run(['convert', '-size', '854x480', 'xc:black', str(frame)],
+                           check=True, capture_output=True)
+            self.assertFalse(native.looks_paused(frame, native.PROFILE))
+            draw = []
+            for offset in native.PAUSE_BAND_OFFSETS[1:]:
+                y = 480 // 4 + offset - 16
+                draw += ['-draw', f'rectangle 327,{y} 526,{y + 17}']
+            subprocess.run(['convert', str(frame), '-fill', 'white', *draw, str(frame)],
+                           check=True, capture_output=True)
+            self.assertTrue(native.looks_paused(frame, native.PROFILE))
 
 
 @unittest.skipUnless(NP is not None, 'numpy is not installed')

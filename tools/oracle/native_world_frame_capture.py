@@ -58,6 +58,41 @@ def stage_save(context, world):
     }
 
 
+PAUSE_BAND_OFFSETS = (120, 24, 96, 48)  # native oz.b() button y offsets
+
+
+def pause_button_counts(frame, profile):
+    """Bright text pixels in the four pause-menu button bands (854x480/gui1)."""
+    return [
+        menu.bright_pixels_in_band(frame, profile, profile['width'] // 2 - 100,
+                                   profile['height'] // 4 + offset - 16, 200, 18)
+        for offset in PAUSE_BAND_OFFSETS
+    ]
+
+
+def looks_paused(frame, profile):
+    """Pause is the only screen with text in all three lower button bands."""
+    counts = pause_button_counts(frame, profile)
+    return all(count > 50 for count in counts[1:])
+
+
+def ensure_in_world(x11, window_id, output, profile, attempts=3):
+    """Capture the world frame, resuming via 'Back to game' if the pause is shown."""
+    history = []
+    for _ in range(attempts):
+        menu.capture_window(window_id, output / 'world-preview.png')
+        counts = pause_button_counts(output / 'world-preview.png', profile)
+        paused = all(count > 50 for count in counts[1:])
+        history.append({'button_text_counts': counts, 'paused': paused})
+        if not paused:
+            return history
+        # native oz.b(): 'Back to game' at (width/2-100, height/4+24-16), 200x20.
+        x11.focus_and_click(window_id, profile['width'] // 2,
+                            profile['height'] // 4 + 24 - 16 + 10)
+        time.sleep(1.0)
+    raise TimeoutError(f'native client stayed on the pause screen: {history}')
+
+
 def debug_overlay(x11, window_id, output, profile):
     """Toggle F3, capture the overlay and OCR x/y/z from its top-left text."""
     before = menu.capture_record(window_id, output / 'world-before-debug.png', profile)
@@ -182,6 +217,8 @@ def capture_world(context, output, log, staged, debug=False):
                 if time.monotonic() >= deadline:
                     raise TimeoutError('in-world frame did not replace the world list')
             time.sleep(3.0)  # let the remaining chunk/light queue settle
+            details['pause_check'] = ensure_in_world(
+                x11, window_id, output, PROFILE)
             preview = menu.capture_record(window['id'], output / 'world-preview.png', PROFILE)
             if debug:
                 details['debug_overlay'] = debug_overlay(x11, window_id, output, PROFILE)
