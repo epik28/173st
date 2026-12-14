@@ -182,11 +182,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .any(|chunk| chunk.x == x && chunk.z == z)
         },
         |x, y, z| {
-            interaction
-                .block(x, y, z)
-                .ok()
-                .flatten()
-                .is_some_and(|block| block.id == 0)
+            // Native collision, not `id == 0`: non-solid blocks (tall grass)
+            // do not block the saved pose. `true` means the cell has a shape.
+            scene
+                .colliders_in(beta_core::geometry::Aabb::new(
+                    [x as f64, y as f64, z as f64],
+                    [x as f64 + 1.0, y as f64 + 1.0, z as f64 + 1.0],
+                ))
+                .map_or(true, |colliders| !colliders.is_empty())
         },
     )
     .unwrap_or(safe_spawn);

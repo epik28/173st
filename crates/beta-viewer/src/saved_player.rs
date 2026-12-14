@@ -10,11 +10,13 @@ use beta_core::{
 /// Native `sn.d(nu)` writes Y as entity position plus ySize. The player's
 /// bounding box bottom is that value minus its 1.62f yOffset. Require every
 /// chunk touched by the player box to be loaded; otherwise callers use their
-/// existing safe spawn. Every intersected cell must be air; motion is not restored.
+/// existing safe spawn. Every intersected cell must be free of collision
+/// shapes (native `fd.a` semantics): non-solid blocks such as tall grass do
+/// not block the saved pose, while solid/full blocks do. Motion is not restored.
 pub fn position_from_player(
     player: Option<&Tag>,
     mut chunk_loaded: impl FnMut(i32, i32) -> bool,
-    mut block_is_air: impl FnMut(i32, i32, i32) -> bool,
+    mut block_collides: impl FnMut(i32, i32, i32) -> bool,
 ) -> Option<[f64; 3]> {
     let Tag::Compound(fields) = player? else {
         return None;
@@ -67,7 +69,7 @@ pub fn position_from_player(
     for x in block(position[0] - radius)?..=block(position[0] + radius)? {
         for y in block(position[1])?..=block(position[1] + f64::from(1.8_f32))? {
             for z in block(position[2] - radius)?..=block(position[2] + radius)? {
-                if !block_is_air(x, y, z) {
+                if block_collides(x, y, z) {
                     return None;
                 }
             }
@@ -82,7 +84,10 @@ pub fn position_from_player(
 /// as two floats. Malformed, non-finite or out-of-domain values are rejected so
 /// a corrupt save cannot produce an arbitrary camera. The yaw is deliberately
 /// not normalised: the original accepts unwrapped values, and camera maths is
-/// periodic in 360 degrees.
+/// periodic in 360 degrees. Native normalises the yaw when it writes the save
+/// (-449.3998 becomes -89.3998); Rust keeps the unwrapped value and produces
+/// the same camera direction, which `unwrapped_and_normalised_yaw_share_one_camera_direction`
+/// pins.
 pub fn rotation_from_player(player: Option<&Tag>) -> Option<[f32; 2]> {
     let Tag::Compound(fields) = player? else {
         return None;
@@ -306,12 +311,12 @@ mod tests {
             position_from_player(
                 Some(&player),
                 |x, z| (-1..=0).contains(&x) && (0..=1).contains(&z),
-                |_, _, _| true
+                |_, _, _| false
             ),
             Some([-0.1, 65.0 - f64::from(1.62_f32), 16.1])
         );
         assert_eq!(
-            position_from_player(Some(&player), |x, z| x == -1 && z == 1, |_, _, _| true),
+            position_from_player(Some(&player), |x, z| x == -1 && z == 1, |_, _, _| false),
             None
         );
     }
@@ -327,13 +332,13 @@ mod tests {
             .map(|s| f64::from_bits(u64::from_str_radix(s, 16).unwrap()))
             .collect();
         let player = player_pos(words[..3].iter().copied().map(Tag::Double).collect());
-        let position = position_from_player(Some(&player), |_, _| true, |_, _, _| true).unwrap();
+        let position = position_from_player(Some(&player), |_, _| true, |_, _, _| false).unwrap();
         assert_eq!(position[1].to_bits(), words[3].to_bits());
         assert_eq!(
             position_from_player(
                 Some(&player),
                 |_, _| true,
-                |x, y, z| (x, y, z) != (-1, 64, 16)
+                |x, y, z| (x, y, z) == (-1, 64, 16)
             ),
             None
         );
@@ -342,7 +347,7 @@ mod tests {
     #[test]
     fn saved_position_rejects_malformed_nonfinite_and_out_of_world_values() {
         assert_eq!(
-            position_from_player(None, |_, _| true, |_, _, _| true),
+            position_from_player(None, |_, _| true, |_, _, _| false),
             None
         );
         for values in [
@@ -354,10 +359,61 @@ mod tests {
             vec![Tag::Double(0.0), Tag::Double(128.0), Tag::Double(0.0)],
         ] {
             assert_eq!(
-                position_from_player(Some(&player_pos(values)), |_, _| true, |_, _, _| true),
+                position_from_player(Some(&player_pos(values)), |_, _| true, |_, _, _| false),
                 None
             );
         }
+    }
+
+    #[test]
+    fn saved_position_ignores_non_solid_blocks_but_rejects_solid_ones() {
+        let player = player_pos(vec![
+            Tag::Double(-2.039_413_916_356_021),
+            Tag::Double(68.620_000_004_768_37),
+            Tag::Double(0.229_060_593_603_284_18),
+        ]);
+        let expected = [
+            -2.039_413_916_356_021,
+            68.620_000_004_768_37 - f64::from(1.62_f32),
+            0.229_060_593_603_284_18,
+        ];
+        // The only non-air cell in this box is tall grass at (-2,67,-1).
+        // Native `fd.a` ignores it, so a non-colliding query keeps the pose.
+        assert_eq!(
+            position_from_player(Some(&player), |_, _| true, |_, _, _| false),
+            Some(expected)
+        );
+        // A cell with a collision shape at the same place rejects the pose.
+        assert_eq!(
+            position_from_player(
+                Some(&player),
+                |_, _| true,
+                |x, y, z| (x, y, z) == (-2, 67, -1)
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn unwrapped_and_normalised_yaw_share_one_camera_direction() {
+        let pitch = -64.350_05_f32.to_radians();
+        let camera = |yaw: f32| {
+            beta_view::Camera::new(
+                glam::Vec3::ZERO,
+                -yaw.to_radians(),
+                pitch,
+                70.0,
+                0.05,
+                128.0,
+            )
+            .unwrap()
+        };
+        // Native writes the normalised -89.3998 while the in-memory value is
+        // -449.3998; the difference is exactly 360 degrees.
+        let unwrapped = camera(-449.399_84);
+        let normalised = camera(-89.399_84);
+        let delta = (unwrapped.forward() - normalised.forward()).length();
+        assert!(delta < 1e-5, "yaw modulo 360 changed the camera: {delta}");
     }
 
     fn stack(slot: i8, id: i16, count: i8, damage: i16) -> Tag {

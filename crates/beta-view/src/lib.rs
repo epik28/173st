@@ -684,7 +684,13 @@ impl Scene {
         Ok(cells)
     }
 
-    /// Finds a nearby column with a confirmed solid floor and two clear blocks.
+    /// Finds a nearby cell with a confirmed solid floor and two clear blocks.
+    ///
+    /// The 0.6 x 1.8 player box footprint is checked, not only the centre
+    /// column. The returned Y is the highest floor block under the confirmed
+    /// clearance (not the first air cell), so `eye = Y + 1.62` matches the pose
+    /// the pinned original client settles on: for a floor block at 64 that is
+    /// 65.62. Native falling physics is not simulated here.
     pub fn safe_spawn_near(&self, spawn: [i32; 3]) -> Result<[f64; 3], ViewError> {
         let min_x = i64::from(self.bounds.min_chunk_x) * 16;
         let min_z = i64::from(self.bounds.min_chunk_z) * 16;
@@ -692,6 +698,9 @@ impl Scene {
         let max_z = min_z + i64::from(self.bounds.depth) * 16 - 1;
         let center_x = i64::from(spawn[0]).clamp(min_x, max_x);
         let center_z = i64::from(spawn[2]).clamp(min_z, max_z);
+        let start_y = spawn[1].clamp(1, WORLD_HEIGHT as i32 - 3);
+        // Native player width is 0.6 (half 0.3) and height is 1.8.
+        const HALF_WIDTH: f64 = 0.3;
         for radius in 0_i32..=16 {
             for dx in -radius..=radius {
                 let dz_abs = radius - dx.abs();
@@ -705,22 +714,39 @@ impl Scene {
                     if x < min_x || x > max_x || z < min_z || z > max_z {
                         continue;
                     }
-                    let start_y = spawn[1].clamp(1, WORLD_HEIGHT as i32 - 3);
+                    let (x, z) = (x as i32, z as i32);
+                    let center = [x as f64 + 0.5, z as f64 + 0.5];
+                    let fx0 = (center[0] - HALF_WIDTH).floor() as i32;
+                    let fx1 = (center[0] + HALF_WIDTH).floor() as i32;
+                    let fz0 = (center[1] - HALF_WIDTH).floor() as i32;
+                    let fz1 = (center[1] + HALF_WIDTH).floor() as i32;
                     for y in (1..=start_y)
                         .rev()
                         .chain(start_y + 1..WORLD_HEIGHT as i32 - 2)
                     {
-                        let floor = self.block(x as i32, y - 1, z as i32)?;
-                        if floor.id == 0 {
-                            continue;
-                        }
-                        let above = self.block(x as i32, y, z as i32)?;
-                        let head = self.block(x as i32, y + 1, z as i32)?;
-                        if above.id == 0 && head.id == 0 {
-                            let floor_above = above.id;
-                            if self.is_collision_cube(floor.id, floor.metadata, floor_above) {
-                                return Ok([x as f64 + 0.5, y as f64, z as f64 + 0.5]);
+                        let mut floor_y = i32::MIN;
+                        let mut supported = true;
+                        'footprint: for bx in fx0..=fx1 {
+                            for bz in fz0..=fz1 {
+                                let floor = self.block(bx, y - 1, bz)?;
+                                if floor.id == 0 {
+                                    supported = false;
+                                    break 'footprint;
+                                }
+                                let above = self.block(bx, y, bz)?;
+                                let head = self.block(bx, y + 1, bz)?;
+                                if above.id != 0
+                                    || head.id != 0
+                                    || !self.is_collision_cube(floor.id, floor.metadata, above.id)
+                                {
+                                    supported = false;
+                                    break 'footprint;
+                                }
+                                floor_y = floor_y.max(y - 1);
                             }
+                        }
+                        if supported {
+                            return Ok([x as f64 + 0.5, f64::from(floor_y), z as f64 + 0.5]);
                         }
                     }
                 }
@@ -3131,7 +3157,9 @@ mod tests {
         scene.enable_fancy_leaves();
         let unit = Aabb::new([0.0, 1.0, 0.0], [1.0, 2.0, 1.0]);
         assert_eq!(scene.colliders_in(unit).unwrap(), vec![unit]);
-        assert_eq!(scene.safe_spawn_near([0, 2, 0]).unwrap(), [0.5, 2.0, 0.5]);
+        // The floor block is at Y=1 and the confirmed clearance starts at Y=2,
+        // so the native-style pose level is the floor itself (eye = 1 + 1.62).
+        assert_eq!(scene.safe_spawn_near([0, 2, 0]).unwrap(), [0.5, 1.0, 0.5]);
         assert_eq!(
             scene
                 .surface_below(Aabb::new([0.2, 2.0, 0.2], [0.8, 3.8, 0.8]))
@@ -3149,7 +3177,7 @@ mod tests {
                 .unwrap(),
             vec![Aabb::new([0.0, 1.0, 0.0], [1.0, 2.0, 1.0])]
         );
-        assert_eq!(scene.safe_spawn_near([0, 2, 0]).unwrap(), [0.5, 2.0, 0.5]);
+        assert_eq!(scene.safe_spawn_near([0, 2, 0]).unwrap(), [0.5, 1.0, 0.5]);
         assert!(
             scene
                 .colliders_in(Aabb::new([0.0, 0.0, 0.0], [1.0, 33.0, 1.0]))
@@ -3161,6 +3189,17 @@ mod tests {
                 .safe_spawn_near([0, 64, 0])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn safe_spawn_moves_off_a_blocked_column_and_reports_the_floor_level() {
+        let mut blocks = Vec::new();
+        for y in 1..128u8 {
+            blocks.push((0, y, 0, 1, 0));
+        }
+        blocks.push((1, 1, 0, 1, 0));
+        let scene = blocks_scene(&blocks, vec![mapping(1)]);
+        assert_eq!(scene.safe_spawn_near([0, 2, 0]).unwrap(), [1.5, 1.0, 0.5]);
     }
 
     #[test]
