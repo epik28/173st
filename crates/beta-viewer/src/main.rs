@@ -39,6 +39,7 @@ mod mining_runtime;
 mod mob_render;
 mod mob_runtime;
 mod placement_runtime;
+mod portal_runtime;
 #[allow(dead_code)]
 mod redstone_runtime;
 mod saved_player;
@@ -46,6 +47,7 @@ mod seed_runtime;
 mod texture_animation;
 #[allow(dead_code)]
 mod tick_runtime;
+mod weather_runtime;
 
 use beta_core::{
     biome::{Climate, ClimateSampler, foliage_color, grass_color},
@@ -149,6 +151,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         dimension => return Err(format!("unsupported saved light dimension {dimension}").into()),
     };
     let sky_subtraction = sky_subtraction(metadata.time, 1.0, light_dimension)?;
+    let chunk_portal_meshes = build_portal_mesh_cache(&scene)?;
+    let portal_vertices =
+        join_portal_cache(&chunk_portal_meshes, sky_subtraction, light_dimension)?;
     let scene_bounds = scene.bounds();
     let interaction = BlockScene::new(
         BlockSceneBounds::new(
@@ -246,9 +251,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let loaded_chunks = scene.loaded_chunks();
     log_info!(
         "viewer.scene",
-        "chunks={loaded_chunks} opaque_vertices={} water_vertices={}",
+        "chunks={loaded_chunks} opaque_vertices={} water_vertices={} portal_vertices={}",
         section_mesh_vertex_count(&section_meshes),
-        fluid_mesh.vertices.len()
+        fluid_mesh.vertices.len(),
+        portal_vertices.len()
     );
     // REDSTONE-001-A03: the separate redstone runtime keeps its own
     // queue/time; the adapter's normal-cube table is built from the
@@ -266,8 +272,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         visible_faces,
         unsupported_blocks,
         fluid_mesh,
+        portal_vertices,
+        chunk_portal_meshes,
         section_meshes,
         chunk_fluid_meshes,
+        weather_runtime: weather_runtime::WeatherRuntime::from_level_data(
+            metadata.seed,
+            metadata.time,
+            metadata.rain_time,
+            metadata.raining,
+            metadata.thunder_time,
+            metadata.thundering,
+            metadata.dimension,
+        ),
+        portal_runtime: portal_runtime::PortalRuntime::new(),
         light_dimension,
         sky_subtraction,
         loaded_chunks,
@@ -539,6 +557,99 @@ fn fluid_cache_changed(
             }
             _ => true,
         })
+}
+
+type ChunkPortalMeshCache = BTreeMap<(i32, i32), Mesh>;
+
+/// Fully prepared portal pass state; published only after the edit succeeds.
+struct PreparedPortal {
+    cache: ChunkPortalMeshCache,
+    vertices: Vec<[f32; 8]>,
+    gpu: Option<(wgpu::Buffer, u32)>,
+}
+
+fn build_portal_mesh_cache(
+    scene: &Scene,
+) -> Result<ChunkPortalMeshCache, Box<dyn std::error::Error>> {
+    let mut portals = BTreeMap::new();
+    let bounds = scene.bounds();
+    for z in bounds.min_chunk_z..bounds.min_chunk_z + i32::from(bounds.depth) {
+        for x in bounds.min_chunk_x..bounds.min_chunk_x + i32::from(bounds.width) {
+            let mesh = scene.portal_mesh_chunks(beta_view::MeshLimits::default(), &[(x, z)])?;
+            if !mesh.vertices.is_empty() {
+                portals.insert((x, z), mesh);
+            }
+        }
+    }
+    Ok(portals)
+}
+
+/// Expands the indexed portal quads into the water-compatible vertex layout
+/// consumed by the blended `fs_fluid` pipeline.
+fn pack_portal_mesh(
+    mesh: &Mesh,
+    sky_subtraction: u8,
+    dimension: LightDimension,
+) -> Result<Vec<[f32; 8]>, Box<dyn std::error::Error>> {
+    mesh.indices
+        .iter()
+        .map(|&index| {
+            let vertex = mesh
+                .vertices
+                .get(index as usize)
+                .ok_or("portal mesh index out of range")?;
+            let brightness = saved_vertex_brightness(vertex, sky_subtraction, dimension)?;
+            let color = native_packed_vertex_color(vertex, brightness);
+            Ok([
+                vertex.position[0],
+                vertex.position[1],
+                vertex.position[2],
+                vertex.uv[0],
+                vertex.uv[1],
+                color[0],
+                color[1],
+                color[2],
+            ])
+        })
+        .collect()
+}
+
+fn join_portal_cache(
+    cache: &ChunkPortalMeshCache,
+    sky_subtraction: u8,
+    dimension: LightDimension,
+) -> Result<Vec<[f32; 8]>, Box<dyn std::error::Error>> {
+    let mut vertices = Vec::new();
+    for (_, mesh) in ordered_chunk_meshes(cache) {
+        vertices.extend(pack_portal_mesh(mesh, sky_subtraction, dimension)?);
+    }
+    Ok(vertices)
+}
+
+fn prepare_portal_gpu_buffer(
+    device: &wgpu::Device,
+    vertices: &[[f32; 8]],
+) -> Result<(wgpu::Buffer, u32), Box<dyn std::error::Error>> {
+    let vertex_bytes = vertices
+        .len()
+        .checked_mul(std::mem::size_of::<[f32; 8]>())
+        .ok_or("portal vertex buffer size overflow")?;
+    if vertex_bytes > 128 * 1024 * 1024 {
+        return Err("portal GPU buffer exceeds viewer buffer limits".into());
+    }
+    let vertex_count =
+        u32::try_from(vertices.len()).map_err(|_| "portal mesh exceeds u32 draw range")?;
+    let contents = if vertices.is_empty() {
+        bytemuck::cast_slice(&[[0.0_f32; 8]])
+    } else {
+        bytemuck::cast_slice(vertices)
+    };
+    let vertex = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("translucent portal vertices"),
+        contents,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+    });
+    Ok((vertex, vertex_count))
 }
 
 fn ordered_chunk_meshes<T>(cache: &BTreeMap<(i32, i32), T>) -> Vec<(&(i32, i32), &T)> {
@@ -1587,8 +1698,18 @@ struct App {
     visible_faces: usize,
     unsupported_blocks: usize,
     fluid_mesh: FluidMesh,
+    /// Packed portal-block quads for the separate translucent pass after
+    /// water. Kept per chunk so an edit only rescans dirty chunks.
+    portal_vertices: Vec<[f32; 8]>,
+    chunk_portal_meshes: BTreeMap<(i32, i32), Mesh>,
     section_meshes: SectionMeshCache,
     chunk_fluid_meshes: ChunkFluidMeshCache,
+    /// 20 Hz world clock and Overworld weather, driven by the same game-tick
+    /// loop as the controller.
+    weather_runtime: weather_runtime::WeatherRuntime,
+    /// Native `dc.timeInPortal` contact timer; logs portal sounds, never
+    /// switches dimension.
+    portal_runtime: portal_runtime::PortalRuntime,
     light_dimension: LightDimension,
     sky_subtraction: u8,
     scene: Scene,
@@ -1670,6 +1791,9 @@ struct Gpu {
     crack_pipeline: wgpu::RenderPipeline,
     crack_vertex: wgpu::Buffer,
     fluid_pipeline: wgpu::RenderPipeline,
+    /// Same blended, depth-read-only state as water, submitted as its own
+    /// portal draw pass immediately after the water draw.
+    portal_pipeline: wgpu::RenderPipeline,
     hud_pipeline: wgpu::RenderPipeline,
     hud_cube_pipeline: wgpu::RenderPipeline,
     hud_shadow_pipeline: wgpu::RenderPipeline,
@@ -1682,6 +1806,8 @@ struct Gpu {
     fluid_vertex_count: u32,
     fluid_index: wgpu::Buffer,
     fluid_index_count: u32,
+    portal_vertex: wgpu::Buffer,
+    portal_vertex_count: u32,
     depth: wgpu::TextureView,
     bind: wgpu::BindGroup,
     /// Terrain atlas kept alive for the per-frame mip-0 animation writes.
@@ -1717,6 +1843,20 @@ struct GpuChunkMesh {
     vertex: wgpu::Buffer,
     index: wgpu::Buffer,
     index_count: u32,
+}
+
+/// Scalar day/night darkening of the clear color. This is deliberately not a
+/// native sky renderer: it only scales the fixed blue background by the
+/// accepted clear-weather sky subtraction, with a small floor so the world
+/// stays visible at night. Rain particles and cloud layers are out of scope.
+fn sky_clear_color(sky_subtraction: u8) -> wgpu::Color {
+    let daylight = 0.15 + 0.85 * f64::from(weather_runtime::daylight_factor(sky_subtraction));
+    wgpu::Color {
+        r: 0.46 * daylight,
+        g: 0.66 * daylight,
+        b: 0.9 * daylight,
+        a: 1.0,
+    }
 }
 
 fn preferred_surface_format(formats: &[wgpu::TextureFormat]) -> Option<wgpu::TextureFormat> {
@@ -3043,6 +3183,66 @@ impl App {
         }
     }
 
+    /// One 20 Hz weather and world-clock tick. The accepted
+    /// `WeatherState::tick` is driven from persisted level fields; a
+    /// transition is logged once, and nothing is written to the save.
+    fn tick_weather(&mut self) {
+        let before = *self.weather_runtime.state();
+        let after = self.weather_runtime.tick();
+        let world_time = self.weather_runtime.world_time();
+        if before.raining != after.weather.raining {
+            log_info!(
+                "viewer.weather",
+                "rain {} at world_time={world_time}",
+                if after.weather.raining {
+                    "started"
+                } else {
+                    "stopped"
+                }
+            );
+        }
+        if before.thundering != after.weather.thundering {
+            log_info!(
+                "viewer.weather",
+                "thunder {} at world_time={world_time}",
+                if after.weather.thundering {
+                    "started"
+                } else {
+                    "stopped"
+                }
+            );
+        }
+    }
+
+    /// One client-player portal contact tick: native `timeInPortal`
+    /// accumulation/decay, with `portal.trigger`/`portal.travel` logged as
+    /// events. There is no dimension switch.
+    fn tick_portal_contact(&mut self) {
+        let bbox = self.controller.state.bbox;
+        let contact = {
+            let block_scene = &self.block_scene;
+            portal_runtime::in_portal_contact(bbox, |x, y, z| {
+                block_scene
+                    .block(x, y, z)
+                    .map(|block| block.map(|block| block.id))
+            })
+        };
+        match contact {
+            Ok(in_portal) => {
+                let tick = self.portal_runtime.tick(in_portal);
+                let time_in_portal = self.portal_runtime.time_in_portal();
+                for event in tick.events {
+                    log_info!(
+                        "viewer.portal",
+                        "{} time_in_portal={time_in_portal}",
+                        event.native_name()
+                    );
+                }
+            }
+            Err(error) => log_warn!("viewer.portal", "contact query failed: {error:?}"),
+        }
+    }
+
     /// One viewer world tick through the unified runtime: scheduled pump,
     /// falling entities, then the random pass over the player's ±9 chunk
     /// neighbourhood (explicit caller order, not native HashSet order).
@@ -3807,9 +4007,13 @@ impl App {
                 self.section_meshes.remove(&key);
             }
         }
+        // Prepare the portal pass from the next scene before publishing any
+        // of the edit, so a failure leaves the current state untouched.
+        let prepared_portal = self.prepare_portal_meshes(&next_scene, dirty)?;
         self.scene = next_scene;
         self.scene_chunks = next_scene_chunks;
         self.block_scene = next_block_scene;
+        self.publish_portal_meshes(prepared_portal);
         (self.visible_faces, self.unsupported_blocks) = section_mesh_stats(&self.section_meshes);
         if let Some(mesh) = next_fluid_mesh {
             self.fluid_mesh = mesh;
@@ -3836,6 +4040,60 @@ impl App {
             );
         }
         Ok(())
+    }
+
+    /// Rebuilds portal geometry only for dirty chunks. Portal blocks are
+    /// static in this viewer (no placement/mining path), so cross-chunk
+    /// neighbour edits are not a case that can occur here; the dirty chunk
+    /// itself is rescanned. Returns `None` when nothing changed.
+    fn prepare_portal_meshes(
+        &self,
+        scene: &Scene,
+        dirty: &[(i32, i32)],
+    ) -> Result<Option<PreparedPortal>, Box<dyn std::error::Error>> {
+        let mut cache = self.chunk_portal_meshes.clone();
+        let mut changed = false;
+        for &(x, z) in dirty {
+            let mesh = scene.portal_mesh_chunks(beta_view::MeshLimits::default(), &[(x, z)])?;
+            let replacement = (!mesh.vertices.is_empty()).then_some(mesh);
+            if cache.get(&(x, z)) != replacement.as_ref() {
+                changed = true;
+                if let Some(mesh) = replacement {
+                    cache.insert((x, z), mesh);
+                } else {
+                    cache.remove(&(x, z));
+                }
+            }
+        }
+        if !changed {
+            return Ok(None);
+        }
+        let vertices = join_portal_cache(&cache, self.sky_subtraction, self.light_dimension)?;
+        let gpu = match self.gpu.as_ref() {
+            Some(gpu) => Some(prepare_portal_gpu_buffer(&gpu.device, &vertices)?),
+            None => None,
+        };
+        Ok(Some(PreparedPortal {
+            cache,
+            vertices,
+            gpu,
+        }))
+    }
+
+    fn publish_portal_meshes(&mut self, prepared: Option<PreparedPortal>) {
+        let Some(prepared) = prepared else {
+            return;
+        };
+        self.chunk_portal_meshes = prepared.cache;
+        self.portal_vertices = prepared.vertices;
+        if let Some((vertex, count)) = prepared.gpu {
+            let gpu = self
+                .gpu
+                .as_mut()
+                .expect("portal GPU prepared only when present");
+            gpu.portal_vertex = vertex;
+            gpu.portal_vertex_count = count;
+        }
     }
 
     fn upload_dirty_meshes(
@@ -5049,44 +5307,51 @@ impl App {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let fluid_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("transparent water pipeline"),
-            layout: Some(&pl),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: 32,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x2,2=>Float32x3],
-                })],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_fluid"),
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &output_srgb_constant,
-                    ..Default::default()
+        // Water and portal share the blended, depth-read-only vertex format;
+        // the portal keeps its own pipeline/draw so it is a distinct
+        // translucent pass after water.
+        let translucent_pipeline = |label: &'static str| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pl),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: 32,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x2,2=>Float32x3],
+                    })],
                 },
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: config.format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_fluid"),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &output_srgb_constant,
+                        ..Default::default()
+                    },
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: config.format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: Default::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let fluid_pipeline = translucent_pipeline("transparent water pipeline");
+        let portal_pipeline = translucent_pipeline("translucent portal pipeline");
         let hud_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("screen-space native HUD pipeline"),
             layout: Some(&pl),
@@ -5436,6 +5701,8 @@ impl App {
         }
         let (fluid_vertex, fluid_index, fluid_vertex_count) =
             prepare_fluid_gpu_buffers(&device, &self.fluid_mesh.vertices)?;
+        let (portal_vertex, portal_vertex_count) =
+            prepare_portal_gpu_buffer(&device, &self.portal_vertices)?;
         let dep = depth(&device, w.inner_size());
         self.gpu = Some(Gpu {
             instance,
@@ -5447,6 +5714,7 @@ impl App {
             crack_pipeline,
             crack_vertex,
             fluid_pipeline,
+            portal_pipeline,
             hud_pipeline,
             hud_cube_pipeline,
             hud_shadow_pipeline,
@@ -5456,6 +5724,8 @@ impl App {
             fluid_vertex_count,
             fluid_index,
             fluid_index_count: 0,
+            portal_vertex,
+            portal_vertex_count,
             depth: dep,
             bind,
             terrain_texture: tex,
@@ -5545,6 +5815,7 @@ impl App {
             });
             while self.controller.ticks_due() > 0 {
                 self.entity_ticks = self.entity_ticks.wrapping_add(1);
+                self.tick_weather();
                 self.tick_dropped_items();
                 self.tick_mobs();
                 // World-tick order in this 20 Hz loop: the untouched fluid
@@ -5702,6 +5973,8 @@ impl App {
                         }
                     }
                 }
+                // Contact uses the post-movement player box of this tick.
+                self.tick_portal_contact();
             }
             if self.controller.debug_flight {
                 let p = self.controller.interpolated_flight_position();
@@ -6293,6 +6566,13 @@ impl App {
         } else {
             (0, 0)
         };
+        // The sky clear color follows the 20 Hz weather clock; static terrain
+        // meshes keep their load-time saved-light subtraction.
+        let current_sky_subtraction = self
+            .weather_runtime
+            .sky(self.controller.interpolation() as f32)
+            .map_or(self.sky_subtraction, |sample| sample.subtraction);
+        let clear_color = sky_clear_color(current_sky_subtraction);
         match g.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
@@ -6306,12 +6586,7 @@ impl App {
                             depth_slice: None,
                             resolve_target: None,
                             ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color {
-                                    r: 0.46,
-                                    g: 0.66,
-                                    b: 0.9,
-                                    a: 1.0,
-                                }),
+                                load: wgpu::LoadOp::Clear(clear_color),
                                 store: wgpu::StoreOp::Store,
                             },
                         })],
@@ -6368,6 +6643,14 @@ impl App {
                         p.set_vertex_buffer(0, g.fluid_vertex.slice(..));
                         p.set_index_buffer(g.fluid_index.slice(..), wgpu::IndexFormat::Uint32);
                         p.draw_indexed(0..g.fluid_index_count, 0, 0..1);
+                    }
+                    // Separate translucent portal pass: own pipeline and
+                    // buffer, submitted after water and before the HUD. Depth
+                    // write stays disabled and the scene depth is only read.
+                    if g.portal_vertex_count > 0 {
+                        p.set_pipeline(&g.portal_pipeline);
+                        p.set_vertex_buffer(0, g.portal_vertex.slice(..));
+                        p.draw(0..g.portal_vertex_count, 0..1);
                     }
                     if inventory_open {
                         p.set_pipeline(&g.hud_pipeline);
@@ -8384,6 +8667,20 @@ mod tests {
         assert!(include_str!("shader.wgsl").contains("override OUTPUT_SRGB: u32 = 0u;"));
         assert!(include_str!("shader.wgsl").contains("if OUTPUT_SRGB != 0u {"));
         assert!(include_str!("shader.wgsl").contains("srgb_to_linear(native_rgb)"));
+    }
+
+    #[test]
+    fn sky_clear_color_darkens_monotonically_with_sky_subtraction() {
+        let noon = super::sky_clear_color(0);
+        assert_eq!((noon.r, noon.g, noon.b), (0.46, 0.66, 0.9));
+        let mut previous = noon;
+        for subtraction in 0..=15 {
+            let color = super::sky_clear_color(subtraction);
+            assert!(color.r <= previous.r && color.g <= previous.g && color.b <= previous.b);
+            previous = color;
+        }
+        assert!(super::sky_clear_color(11).r < noon.r);
+        assert_eq!(super::sky_clear_color(11), super::sky_clear_color(15));
     }
 
     #[test]

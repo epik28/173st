@@ -22,6 +22,7 @@ use glam::{Mat4, Vec3, Vec4};
 pub mod fluid;
 pub mod mob;
 mod plant;
+pub mod portal;
 pub use plant::tall_grass_biome_coords;
 mod cactus;
 mod crops;
@@ -162,6 +163,7 @@ pub enum ViewError {
     IndexOverflow,
     InvalidCamera,
     UnsupportedFluid(u8),
+    UnsupportedPortal(u8),
     Chunk(ChunkError),
 }
 
@@ -208,6 +210,7 @@ impl fmt::Display for ViewError {
             Self::IndexOverflow => write!(f, "mesh vertex index exceeds u32"),
             Self::InvalidCamera => write!(f, "camera parameters are invalid"),
             Self::UnsupportedFluid(id) => write!(f, "block {id} is not a supported fluid"),
+            Self::UnsupportedPortal(id) => write!(f, "block {id} is not the portal block 90"),
             Self::Chunk(error) => write!(f, "chunk access: {error}"),
         }
     }
@@ -419,6 +422,104 @@ impl Scene {
                 south_west: cell(-1, 0, 1)?,
             },
         )
+    }
+
+    /// Builds portal block (90) geometry only for selected chunks while
+    /// sampling neighbours, face visibility and saved light from the complete
+    /// scene. The separate translucent portal pass consumes this mesh.
+    pub fn portal_mesh_chunks(
+        &self,
+        limits: MeshLimits,
+        chunks: &[(i32, i32)],
+    ) -> Result<Mesh, ViewError> {
+        let mut mesh = Mesh::default();
+        let vertex_limit = limits.max_vertices.min(MAX_MESH_VERTICES);
+        let index_limit = limits.max_indices.min(MAX_MESH_INDICES);
+        let x0 = self
+            .bounds
+            .min_chunk_x
+            .checked_mul(16)
+            .ok_or(ViewError::InvalidSceneBounds)?;
+        let z0 = self
+            .bounds
+            .min_chunk_z
+            .checked_mul(16)
+            .ok_or(ViewError::InvalidSceneBounds)?;
+        for chunk_z in 0..self.bounds.depth {
+            for chunk_x in 0..self.bounds.width {
+                let cx = self.bounds.min_chunk_x + i32::from(chunk_x);
+                let cz = self.bounds.min_chunk_z + i32::from(chunk_z);
+                if !chunks.contains(&(cx, cz)) {
+                    continue;
+                }
+                let Some(chunk) = self.chunks.get(&(cx, cz)) else {
+                    continue;
+                };
+                let block_ids = chunk.raw_arrays().0;
+                for local_x in 0..16_u8 {
+                    for local_z in 0..16_u8 {
+                        for y in 0..128_u8 {
+                            let block_index = usize::from(y)
+                                + usize::from(local_z) * 128
+                                + usize::from(local_x) * 2048;
+                            if block_ids[block_index] != portal::PORTAL_BLOCK {
+                                continue;
+                            }
+                            let block = chunk.get(local_x, y, local_z)?;
+                            if block.id != portal::PORTAL_BLOCK {
+                                continue;
+                            }
+                            let wx = x0 + i32::from(chunk_x) * 16 + i32::from(local_x);
+                            let wz = z0 + i32::from(chunk_z) * 16 + i32::from(local_z);
+                            let wy = i32::from(y);
+                            let mut faces = [Default::default(); 6];
+                            let mut opaque_faces = [false; 6];
+                            for face in 0..6_u8 {
+                                let (dx, dy, dz) = face_delta(face)?;
+                                let neighbor = self.block(wx + dx, wy + dy, wz + dz)?;
+                                let above = self.block(wx + dx, wy + dy + 1, wz + dz)?.id;
+                                faces[usize::from(face)] = neighbor;
+                                opaque_faces[usize::from(face)] = neighbor.id
+                                    != portal::PORTAL_BLOCK
+                                    && self.is_supported_cube(
+                                        neighbor.id,
+                                        neighbor.metadata,
+                                        above,
+                                    );
+                            }
+                            let cell = portal::mesh(
+                                [wx, wy, wz],
+                                portal::PortalNeighborhood {
+                                    center: block,
+                                    west_id: self.block(wx - 1, wy, wz)?.id,
+                                    east_id: self.block(wx + 1, wy, wz)?.id,
+                                    faces,
+                                    opaque_faces,
+                                },
+                                limits,
+                            )?;
+                            if mesh.vertices.len().saturating_add(cell.vertices.len())
+                                > vertex_limit
+                                || mesh.indices.len().saturating_add(cell.indices.len())
+                                    > index_limit
+                            {
+                                return Err(ViewError::MeshLimitExceeded {
+                                    vertices: mesh.vertices.len() + cell.vertices.len(),
+                                    indices: mesh.indices.len() + cell.indices.len(),
+                                });
+                            }
+                            let base = u32::try_from(mesh.vertices.len())
+                                .map_err(|_| ViewError::IndexOverflow)?;
+                            mesh.indices
+                                .extend(cell.indices.iter().map(|index| base + index));
+                            mesh.vertices.extend(cell.vertices);
+                            mesh.visible_faces += cell.visible_faces;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(mesh)
     }
 
     /// Enables native fancy leaf cube rendering and full-cube leaf collision.
@@ -919,6 +1020,10 @@ impl Scene {
                                     mesh.indices.push((mesh.vertices.len() - 1) as u32);
                                 }
                                 mesh.visible_faces += count / 6;
+                                continue;
+                            }
+                            if block.id == portal::PORTAL_BLOCK {
+                                // Drawn by the separate translucent portal pass.
                                 continue;
                             }
                             if block.id == 65 {
@@ -1901,6 +2006,32 @@ mod tests {
             mappings,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn portal_is_routed_to_the_separate_portal_mesh_only() {
+        let scene = blocks_scene(&[(3, 10, 4, 90, 0), (4, 10, 4, 90, 0)], vec![]);
+        let opaque = scene.mesh(MeshLimits::default()).unwrap();
+        assert!(opaque.vertices.is_empty());
+        assert_eq!(opaque.unsupported_blocks, 0);
+        let portal = scene
+            .portal_mesh_chunks(MeshLimits::default(), &[(0, 0)])
+            .unwrap();
+        // The shared face between the two portal cells is culled.
+        assert_eq!(portal.visible_faces, 10);
+        assert_eq!(portal.vertices.len(), 40);
+        assert_eq!(portal.indices.len(), 60);
+        // The X-adjacent pair is thin in Z.
+        assert!(
+            portal
+                .vertices
+                .iter()
+                .all(|vertex| (4.375..=4.625).contains(&vertex.position[2]))
+        );
+        let elsewhere = scene
+            .portal_mesh_chunks(MeshLimits::default(), &[(1, 0)])
+            .unwrap();
+        assert!(elsewhere.vertices.is_empty());
     }
 
     #[test]
