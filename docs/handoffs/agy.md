@@ -270,6 +270,163 @@
   `RedstoneRuntime` к viewer поверх этого трейта, C02 создаёт
   строгий runner `tools/parity/redstone_run.py` по тем же двумя
   фикстурам (core+extended probe теперь байт-идентичен в обеих).
+## MENU-PARITY-001 residual follow-up (C02 residuals) — парное сравнение PASS по всем трём профилям (эта сессия)
+
+- Задача: Rust-follow-up из C02-handoff (`docs/handoffs/codex.md`, секция
+  MENU-PARITY-001-C02): убрать три residual-расхождения честного FAIL
+  `16693ad…`, не меняя pixel policy v1. Ветка `agents/menu-parity-residuals`,
+  worktree `/home/andrew/173st/menu-parity-residuals`; модель Muse Ember 1.1
+  Free (opencode), без делегирования. Прочитаны полностью
+  `docs/tasks/MENU-PARITY-001.md`, `docs/tasks/MENU-PARITY-001-CLOSE.md`
+  (§2.1 M6–M9, §2.2 R1–R9, §3, §4), секция C02 `docs/handoffs/codex.md`,
+  `AGENTS.md`, `docs/workflow.md`. Чужие worktree/refs/status не трогались;
+  `tools/oracle/`, `tools/viewer_smoke.py`, fixtures и policy не изменялись.
+- **SHA коммита с кодом: `ccca952e678b5190473d1aa332a9a906601677fa`**
+  (`MENU-PARITY-001 follow-up: native world-list rows and right-edge quad
+  clipping`) — `crates/beta-viewer/src/{menu.rs,world_select.rs,main.rs}`.
+  Этот коммит (следующий после `ccca952`) добавляет усиленный unit-тест
+  фона и этот handoff; его SHA выводится из HEAD.
+- Файлы (только разрешённое владение): `crates/beta-viewer/src/menu.rs`,
+  `crates/beta-viewer/src/world_select.rs`, `crates/beta-viewer/src/main.rs`,
+  этот handoff. `crates/beta-viewer/tests/menu_parity_saves.rs` не менялся.
+- **Residual 1 — список миров (все профили).** В `WorldEntry` добавлен
+  `native_visible`: `discover` помечает `false` только каталоги, которые
+  отбрасывает native `hi.b` (ни `level.dat`, ни `level.dat_old` не парсится),
+  и оставляет их в safety-каталоге; `draw_world_list` и `main.rs`
+  (chooser) рисуют/хиттестят только `native_visible`-строки, поэтому
+  центрирование, scroll, фаза overlay и scrollbar совпадают с native (3
+  строки вместо 4). Safety-гейт загрузки (`launch_reason`) сохранён, но
+  перестал быть видимым состоянием UI: строка рисуется native white-именем
+  и native summary, как `mg`. Fallback `level.dat_old` (`tq.b`) даёт
+  `Native Backup` валидной строкой с summary
+  `MenuFallback (11/14/23 10:16 PM, 0.32 MB)`. Thumb не рисуется, пока
+  content помещается в `viewport - 4` (как `lg.a`).
+- **Residual 2 — dirt у правого края GUI3.** `quad_gradient` больше не
+  зажимает вершины в NDC [-1,1]: последняя неполная плитка (logical
+  416..427, UV 5.5 px) и глиф `.` уходят за край, и GPU клиппит их так же,
+  как native GL. Квад-градиент и UV больше не сжимаются, поэтому колонки
+  x=1265/1271/1277 больше не перекрашены.
+- **Residual 3 — финальная точка копирайта (GUI2/GUI3).** Тот же unclamped
+  правый вершина: квад глифа `.` шириной `FONT_GLYPH_DRAW_WIDTH` (7.99)
+  уходит за правый край и клипится, поэтому последняя колонка ink
+  (native 1270–1271 при GUI3, 1017 при GUI2) снова рисуется.
+- Unit-тесты (все в этих файлах):
+  `world_list_hides_native_discarded_rows_and_draws_backup_summary_natively`
+  (лишняя строка не даёт ни одной вершины кадра и не сдвигает центрирование/
+  scrollbar; gated backup рисуется как launchable; для 2 строк thumb нет),
+  `background_tiles_match_one_repeat_quad_at_the_partial_right_tile`
+  (texel последней плитки считается из фактических UV вершин и равен
+  native `floor(logical/2)` для всех колонок 1248..1279, включая
+  1265/1271/1277),
+  `right_edge_quads_keep_unclamped_uv_gradient_for_dirt_and_final_period`
+  (правый вершина плитки и глифа `.` вне NDC, UV-размах не сжат, ink-пиксели
+  1270/1271 и 1016/1017 попадают в texel 0),
+  `discovery_marks_only_parseable_metadata_native_visible`
+  (`world_select.rs`). Мутационная проверка: возврат `.clamp(-1.0,1.0)` в
+  `quad_gradient` валит оба right-edge теста (426.66666 != 427.0), удаление
+  фильтра `native_visible` в `draw_world_list` валит world-list тест
+  (4164 != 3624 вершин) — тесты ловят именно эти баги.
+- **Команды и результаты проверок:**
+  - `cargo test --locked --offline -p beta-viewer --all-targets` → PASS:
+    **438 passed, 0 failed**;
+  - `cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings`
+    → PASS (exit 0);
+  - `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS;
+  - `python3 tools/oracle/menu_parity_audit.py` → PASS (JAR `af1fa04b…db4c`,
+    9 scaled-resolution, 256 glyph metrics);
+    `python3 tools/oracle/menu_save_list_audit.py` → PASS;
+  - `python3 -m unittest tests.python.test_menu_pixel_parity
+    tests.python.test_viewer_smoke tests.python.test_menu_parity_audit
+    tests.python.test_menu_save_list_audit` → **OK** (exit 0; строка
+    `VERDICT: FAIL` в выводе — ожидаемый negative control);
+  - полный `tools/check.py` не запускался по указанию.
+- **Paired native capture (те же команды C02, `--save-set parity`,
+  профили последовательно):**
+  `env -u WAYLAND_DISPLAY TZ=UTC LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+  xvfb-run -a -s '-screen 0 1400x900x24' python3
+  tools/oracle/native_menu_capture.py --runtime
+  artifacts/menu-parity-close/native-runtime --output
+  artifacts/menu-parity-close/native-run/gui{1,3,2} --save-set parity
+  --profile <854x480-gui1|1280x720-gui3|1024x768-gui2>` → все три
+  `capture_complete=true`, `rejected_attempts=[]`, `bad_file_descriptor_in_log=false`,
+  viewport ровно профиль, `pointer_before_main=[0,0]`, проверенные строки
+  GUI1 `[183,149,153]`, GUI3 `[1647,1341,1377]`, GUI2 `[732,596,612]`
+  (совпадают с принятыми C02). SHA native main/list/cancel:
+  GUI1 `7095e2db…/87d0e589…/c64f0273…`, GUI3 `c54ca08b…/05cfde8b…/f933fd95…`,
+  GUI2 `3cb9879b…/aac49be6…/89fd33d9…` (list-SHA побайтно равны кадрам C02,
+  main отличаются только splash).
+  **Хрупкость инструмента (доказана повторами, не предположением):**
+  для GUI3 под `xvfb-run` 3 попытки из 4 падали одной и той же ошибкой
+  `ImageMagick import failed … missing an image filename` (import.c:1304 —
+  это generic-сообщение, когда `XImportImage` вернул NULL без X-ошибки;
+  в `MagickCore/xwindow.c:4104` NULL возвращается молча, когда окно
+  существует, но `map_state != IsViewable`). Дерево окон при этом содержит
+  несколько кандидатов с "Minecraft" в строке, включая не-map-нутое окно
+  `1x1+1+1 "net-minecraft-client-Minecraft"`, а `window_candidates()`
+  берёт окно с максимальной площадью среди них на первом опросе; какое
+  именно окно взяла упавшая попытка, инструмент не логирует (ограничение).
+  4-я попытка теми же командами прошла; отдельная проверка на ручном
+  `Xvfb :77` (тот же скрипт/профиль/окружение) тоже прошла с теми же
+  verified rows — то есть
+  это артефакт захвата, а не кадра. Дополнительно одна попытка на ручном
+  `Xvfb :78` упала иначе (`expected world row 0 has no text pixels` — клик
+  не открыл список); в сравнение вошли только кадры из полностью
+  верифицированных манифестов.
+- **Paired Rust capture (та же команда C02, staging cwd
+  `artifacts/menu-parity-close/rust-cwd`, `prism_instance` →
+  `native-runtime/home`, симлинк `home/minecraft -> .minecraft`
+  сохранён), последовательно:**
+  `env -u WAYLAND_DISPLAY TZ=UTC LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+  BETA_MENU_WINDOW_SIZE=<854x480|1280x720|1024x768>
+  BETA_MENU_GUI_SCALE=<1|3|2> xvfb-run -a -s '-screen 0 1400x900x24'
+  python3 …/tools/viewer_smoke.py --binary …/target/debug/beta-viewer
+  --output …/rust-run/gui{1,3,2}` → все три `result = "list cancel and menu
+  quit passed"`, world-list `stable=true, attempts=2` (включая GUI3),
+  `pointer_before_main=[0,0]`. Перед прогоном сейвы перегенерированы
+  pristine `--prepare-only` в `reprepare2` (21 файл), после всех трёх
+  прогонов SHA всех 21 файла не изменились.
+- **Paired pixel comparison (политика v1 без изменений):**
+  `python3 tools/oracle/menu_pixel_parity.py --native
+  artifacts/menu-parity-close/native-run/gui1/manifest.json --native
+  …/native-run/gui3/manifest.json --native …/native-run/gui2/manifest.json
+  --rust …/rust-run/gui1/report.json --rust …/rust-run/gui3/report.json
+  --rust …/rust-run/gui2/report.json --policy
+  tests/fixtures/menu_parity/pixel_policy.json --report
+  artifacts/menu-parity-close/pixel-report-rerun.json` → **exit 0, VERDICT
+  PASS**, `policy_sha256=4a3f42602966f5171b2017ce2fb12acef4f5a0ef0ed8224907c26d89f6b020de`,
+  `jar_sha256=af1fa04b…db4c`, отчёт SHA-256
+  `754cb6ab3a09b520c73d8ea37a27fcd1219f6147abe451216ad4c491319ee61b`.
+  Независимая перепроверка вне компаратора (numpy/PIL по исходным PNG с
+  масками из отчёта): все 9 пар вне splash-маски **побайтно идентичны**
+  (0 отличающихся пикселей), внутри маски различается только случайный
+  splash.
+- **Вердикт по профилям (main / world-list / cancel):**
+  - **854×480/GUI1: PASS** — main exact 1.000000, world-list 1.000000,
+    cancel 1.000000; MAE 0, p99 0, max 0, pixels>8 = 0, residual = 0,
+    все регионы exact 1.0 и centroid shift 0.
+  - **1280×720/GUI3: PASS** — то же самое по всем трём парам (включая
+    бывшие 621 px в dirt-колонках x=1265/1271/1277 и отсутствующую
+    колонку точки копирайта).
+  - **1024×768/GUI2: PASS** — то же самое (бывшие 8 px финальной точки).
+  - Маски: только splash (bbox записаны в отчёте), hover-маска не
+    применялась; структурные проверки (`logical_rects`/`text_baselines`) —
+    `not_evaluated_by_pixel_tool` со ссылкой на vertex dump + audit
+    fixture принятых C01/A01.
+- **Остаточные расхождения:** в рамках девяти пар политики v1 — нет
+  (residual_pixels пуст во всех парах). Вне scope остались прежние
+  ограничения §7 карточки: splash случаен и маскируется, hover/selected/
+  enter/escape native-кадры в парное сравнение не входили,
+  Options/Multiplayer/Mods и Create/Rename/Delete — presentation-only,
+  safety-гейт Rust (`launch_reason`) по-прежнему есть, но не виден в UI.
+- **Ограничения этого прогона:** только en_US, TZ=UTC и три закреплённых
+  профиля; native capture tool детерминированно-хрупок (см. выше), поэтому
+  упавшие попытки не считаются результатом; `window_candidates()` не
+  логирует выбранный id в manifest, прямого лога упавшей попытки нет;
+  structural parity пикселями не проверялась.
+- Следующий шаг: координатору/C02 принять этот прогон как закрытие
+  residual-различий `16693ad…` и повторить/подтвердить отчёт на своей
+  стороне (статус `MENU-PARITY-001-C02` заполняет только Codex), затем
+  решать амендмент scope по §2.3/§7.
 
 ## REDSTONE-001-A01 — Rust сигнальное ядро redstone (провод/факел/повторитель/рычаг/кнопка/плиты/двери), probe и байт-паритет с C01 core (эта сессия)
 

@@ -513,7 +513,16 @@ pub fn vertices(
 ) -> Vec<Vertex> {
     let mut out = Vec::new();
     let scale = layout.scale as f32;
-    // Native menu background is a 32-pixel quad sampled from the 16x16 tile.
+    // Native `da.b` draws ONE background quad (0,0)-(width,height) with UV
+    // (width/32, height/32) and GL_REPEAT on the standalone 16x16 dirt
+    // texture. The composed 512px atlas is sampled with a clamp-to-edge
+    // sampler, so one atlas quad cannot repeat a 16px sub-rectangle; splitting
+    // at the exact repeat boundaries (multiples of 32 logical px) is
+    // texel-identical to that one quad. The final partial tile keeps the
+    // remaining width and UV width/2 — at GUI3 its right edge is logical
+    // 427*3 = 1281 on a 1280 surface, and `quad_gradient` deliberately does
+    // not clamp that vertex, so the GPU clips it exactly like native GL
+    // instead of compressing the UV gradient across the tile.
     for y in (0..layout.height).step_by(32) {
         for x in (0..layout.width).step_by(32) {
             let tile_width = (layout.width - x).min(32) as f32;
@@ -2060,6 +2069,66 @@ mod tests {
                     "pixel {pixel} must sample ink texel 0"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn background_tiles_match_one_repeat_quad_at_the_partial_right_tile() {
+        // Native one-quad mapping at 1280x720/GUI3: texel =
+        // floor(logical_x / 2) mod 16, logical_x = (pixel + 0.5) / 3.
+        // The Rust tiles split only at 32-logical repeat boundaries, so the
+        // last partial tile (logical x 416, width 11) must carry the same
+        // texels as the one quad — including columns 1265/1271/1277.
+        let assets = MenuAssets::synthetic();
+        let layout = Layout::with_gui_scale(1280, 720, 3);
+        let frame = vertices(
+            (1280, 720),
+            layout,
+            &assets,
+            &[],
+            None,
+            0.0,
+            Page::MainMenu,
+            (0.0, 0.0),
+        );
+        // 14 tiles per row (0, 32, ..., 416); the first row's last tile is
+        // vertices 78..84, tinted with the native background tint.
+        let tile = &frame[78..84];
+        let logical_x = |ndc_x: f32| (ndc_x + 1.0) * 1280.0 / 6.0;
+        assert_eq!(logical_x(tile[0].position[0]), 416.0);
+        assert_eq!(logical_x(tile[1].position[0]), 427.0);
+        assert_eq!(tile[0].uv[0], 0.0);
+        assert_eq!(tile[1].uv[0] - tile[0].uv[0], 5.5 / 512.0);
+        // Derive the sampled texel from the vertices the renderer will
+        // actually interpolate, not from a re-derived formula: the GPU walks
+        // the UV linearly, atlas px = u * SHEET_SIZE, and the dirt tile is
+        // one atlas px per native texel (16 atlas px per 32 logical px), so
+        // the native texel is floor(atlas px). It must equal native's
+        // one-quad texel floor(logical / 2) — 208 texels (416 logical px)
+        // into the row is a whole repeat, so the residues match.
+        let u0 = tile[0].uv[0] as f64;
+        let u1 = tile[1].uv[0] as f64;
+        let sampled_texel = |pixel: u32| -> i64 {
+            let logical = (2.0 * pixel as f64 + 1.0) / 6.0;
+            let fraction = (logical - 416.0) / 11.0;
+            ((u0 + fraction * (u1 - u0)) * SHEET_SIZE as f64).floor() as i64
+        };
+        for pixel in 1248..1280_u32 {
+            assert_eq!(
+                sampled_texel(pixel).rem_euclid(16),
+                (((2 * pixel + 1) / 12) as i64).rem_euclid(16),
+                "physical pixel {pixel}"
+            );
+        }
+        // The three columns the C02 paired report flagged at GUI3: with the
+        // old clamped right vertex these sampled a compressed UV and flipped
+        // to the wrong texel (native ink was there, Rust drew dirt).
+        for (pixel, expected) in [(1265_u32, 2_i64), (1271, 3), (1277, 4)] {
+            assert_eq!(
+                sampled_texel(pixel).rem_euclid(16),
+                expected,
+                "flagged dirt column {pixel}"
+            );
         }
     }
 
