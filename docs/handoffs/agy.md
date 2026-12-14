@@ -1,5 +1,96 @@
 # Отчёт Gemini / agy
 
+## PRESENT-002-A02 — viewer particle billboard mesh builder (эта сессия)
+
+- Задача: `PRESENT-002-A02` только (C02 не выполнялся). Worktree
+  `/home/andrew/173st/present002-a02`, ветка `agents/present002-a02`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. Предпосылки
+  `PRESENT-002-C01` (native particle oracle) и `PRESENT-002-A01`
+  (`crates/beta-core/src/particles.rs`, 808/808 строк) приняты и не
+  переоткрывались: их контракты и fixtures не изменялись. `render.tsv`
+  SHA-256 после работы
+  `b89e72e8e2878f38b320a2a8fa917418b6860f0b4d77bdf6cfb4549f87041310` —
+  совпадает с пином C01; `native.tsv`/`spawn.tsv`/`audit.json` также
+  побитово те же. Чужие worktree/refs/status не трогались;
+  `docs/tasks/status/agy.json` не изменялся (владение этой сессии его не
+  включает).
+- **SHA коммита с кодом: `36beb2b80a7eef5263c843516d68a616d2bd1bdb`**
+  (`PRESENT-002-A02: viewer particle billboard mesh builder`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью раздел A02 `docs/tasks/PRESENT-002.md`, `AGENTS.md`,
+  `docs/workflow.md`, обе handoff-цепочки, `config/local.toml`,
+  `tests/fixtures/particles/{render.tsv,provenance.md}`,
+  `tools/oracle/src/ParticleOracle.java` и принятый
+  `crates/beta-core/src/particles.rs`. Байткод `xw.a(nw,FFFFFF)V`,
+  `nw.a(DDD)V`/`nw.a(DDDDD)V`/`nw.a(FFF)V`/`nw.a(IIII)V`, `sn.a(F)F`,
+  `dn.a(sn,F)V`, `qu.a(nw,...)`, `qm.a(nw,...)` сверен
+  `javap -p -c -constants` по закреплённому JAR
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`
+  (только чтение; JAR не изменялся).
+- Файлы: новый `crates/beta-viewer/src/particle_render.rs`, одна строка
+  `pub mod particle_render;` в `crates/beta-viewer/src/lib.rs`, этот
+  handoff. `main.rs`, принятые viewer-модули, fixtures, зависимости и
+  lockfile не изменялись; новых зависимостей нет.
+- Что сделано:
+  - `pub type Vertex = [f32; 8]` (position 3, uv 2, rgb 3) и
+    `pub fn vertices(state: &ParticleState, partial: f32, rotations: [f32; 5],
+    origin: [f64; 3], brightness: f32) -> Option<Vec<Vertex>>`; `origin` —
+    нативные `xw.l/m/n`, `rotations` — пять аргументов `xw.a(nw,...)` в
+    порядке вызова (`rotationX, rotationZ, rotationYZ, rotationXY,
+    rotationXZ`).
+  - Позиция: `(float)(aJ + (aM - aJ) * (double)partial - l)` и аналогично
+    для y/z: интерполяция в f64, сужение в f32 только в конце, затем
+    вычитание origin (как в байткоде).
+  - Масштаб `0.1f * g`. Для `qu` воспроизведён его override:
+    `g = a * (1 - t*t*0.5)`, `t = (e + partial) / f`; приватное
+    `qu.a` равно `g` на момент конструктора, а A01 `size` никогда не
+    мутирует, поэтому берётся `state.size`.
+  - UV: для `xn/qu/gy` — `xw.a`: `u = (b%16)/16`, `v = (b/16)/16`,
+    `u2 = u + 0.0624375f`, `v2 = v + 0.0624375f`, порядок углов
+    `(u2,v2), (u2,v), (u,v), (u,v2)`. Для `qm` — его override:
+    `u = ((b%16) + c/4)/16`, `v = ((b/16) + d/4)/16`,
+    `+0.015609375f`, порядок углов `(u,v2), (u,v), (u2,v), (u2,v2)`.
+    Цвет: `i/j/k * brightness` (f32), упаковка как `nw.a(FFF)` →
+    `nw.a(IIII)`: `(int)(канал*255.0f)` (f2i), clamp 0..255, alpha 255,
+    little-endian `A<<24|B<<16|G<<8|R`.
+  - Геометрия quad: четыре угла с точным порядком f32-операций
+    `xw.a` (`(x - r3*s) - r6*s` и т.д.), затем нативное разворачивание
+    `nw` quad→triangles: `[0,1,2,0,2,3]` (6 вершин; при 4-й вершине `nw`
+    копирует 0-ю и 2-ю, что подтверждено байткодом и fixture).
+  - `None` возвращается, если любой компонент итоговой вершины не
+    конечен (NaN/Inf); native записал бы такие биты, но viewer отказывается
+    строить такой mesh. Для конечных native-входов всегда `Some`.
+  - Слои: UV-формула не читает layer. Layer 0 (`/particles.png`) и layer 2
+    (`/gui/items.png`) вычисляются и тестируются, но не загружаются; атласа
+    частиц в viewer нет. `qm` (layer 1) использует тот же числовой путь.
+- Точные команды и результаты на чистом `36beb2b`:
+  - `cargo test --locked --offline -p beta-viewer --lib particle` →
+    **PASS: 6 passed, 0 failed** (133 filtered out);
+  - `cargo clippy --locked --offline -p beta-viewer --all-targets --
+    -D warnings` → PASS, exit 0;
+  - `cargo fmt --all -- --check` → PASS, exit 0 (после `cargo fmt --all`);
+  - `git diff --check` → PASS, exit 0;
+  - полный `python3 tools/check.py` намеренно не запускался (запрещён
+    назначением; его выполняет C02).
+- Сравнение с native: **все 8/8 строк `render.tsv` совпали побитово**
+  (4 типа × tick 0/5). Каждая строка pin'ит 48 int-слов (6 вершин × 8):
+  сравнивались все 384 int-слова: 3 f32 позиции, 2 f32 UV и упакованный
+  цвет на вершину, плюс два отключённых native-слова (normal/padding = 0).
+  Никаких допусков нет. Мутационный тест на каждой из 8 строк доказывает,
+  что изменённые rotation, partial tick, texture tile или цвет не
+  совпадают с native-буфером.
+- Ограничения: это только CPU-mesh; атлас частиц не загружается, draw-цикла
+  и источника спавна частиц нет (вне карточки). `xw.a(F)F` (native brightness
+  из мира) не портирован: brightness передаёт вызывающий. Для `qu`
+  предполагается `qu.a == state.size` (верно, пока size не мутируется).
+  Поведение `None` для не-конечных значений — выбор viewer, не native.
+  Только 4 типа `EntityFX`; остальные subclasses и `sy` по-прежнему
+  `not_implemented`. Pixel parity (blend/fog/depth/lighting/атлас) и audio не
+  заявляются. Unit-тесты компонента сами по себе не являются приёмкой.
+- Следующий шаг: координатору принять `36beb2b…` и этот handoff; C02
+  выполняет `python3 tools/check.py` и guarded viewer smoke, затем решает
+  вопрос будущей draw-интеграции и атласа частиц отдельной карточкой.
+
 ## PRESENT-002-A01 — Rust particle state и физика xn/qu/gy/qm (эта сессия)
 
 - Задача: `PRESENT-002-A01` только (A02 billboard renderer и C02 не
