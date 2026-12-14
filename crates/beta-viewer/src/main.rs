@@ -36,6 +36,7 @@ mod logging;
 mod menu;
 mod mining_overlay;
 mod mining_runtime;
+mod mob_combat_runtime;
 mod mob_render;
 mod mob_runtime;
 mod placement_runtime;
@@ -203,6 +204,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "viewer.mob",
         "synthetic mobs spawned={spawned_mobs}/4 start_position={start_position:?} safe_spawn={safe_spawn:?}"
     );
+    // ENTITIES-003: bounded combat entries mirror the synthetic mobs by kind.
+    // Drops use an explicit deterministic RNG stream; nothing is saved.
+    let mut mob_combat = mob_combat_runtime::MobCombatRuntime::new(metadata.seed.wrapping_add(3));
+    for mob in mobs.mobs() {
+        if let Err(error) = mob_combat.register(
+            mob_combat_runtime::MobPose {
+                kind: mob.kind,
+                position: mob.motion.position,
+                bbox: mob.motion.bbox,
+            },
+            mob_combat_runtime::VIEWER_MOB_MAX_HEALTH,
+        ) {
+            log_warn!("viewer.mob", "mob combat registration rejected: {error}");
+        }
+    }
     let saved_inventory = saved_player::inventory_from_player(metadata.player.as_ref());
     let health_nbt =
         beta_viewer::player_health_nbt::read(metadata.player.as_ref()).unwrap_or_else(|| {
@@ -334,6 +350,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         controls: Controls::default(),
         dropped_items: beta_core::item_entities::ItemEntities::default(),
         mobs,
+        mob_combat,
         mob_textures,
         drop_rng: beta_core::java_random::JavaRandom::new(metadata.seed),
         drop_visual_rng: beta_core::java_random::JavaRandom::new(metadata.seed.wrapping_add(1)),
@@ -1747,6 +1764,9 @@ struct App {
     inventory: Inventory,
     dropped_items: beta_core::item_entities::ItemEntities,
     mobs: mob_runtime::MobEntities,
+    /// ENTITIES-003 combat entries for the synthetic mobs; deaths hide the mob
+    /// and publish item drops into `dropped_items` atomically.
+    mob_combat: mob_combat_runtime::MobCombatRuntime,
     mob_textures: [image::RgbaImage; 4],
     drop_rng: beta_core::java_random::JavaRandom,
     drop_visual_rng: beta_core::java_random::JavaRandom,
@@ -5006,6 +5026,66 @@ impl App {
         for event in events {
             log_debug!("viewer.mob", "AI event (counted only): {event}");
         }
+        self.tick_mob_combat();
+    }
+
+    /// One 20 Hz combat tick over the accepted mob runtime poses. Mob melee
+    /// damage goes through the accepted survival path; when that path is
+    /// disabled (unsupported saved armor) the damage is logged, never
+    /// silently weakened.
+    fn tick_mob_combat(&mut self) {
+        let poses: Vec<mob_combat_runtime::MobPose> = self
+            .mobs
+            .mobs()
+            .iter()
+            .map(|mob| mob_combat_runtime::MobPose {
+                kind: mob.kind,
+                position: mob.motion.position,
+                bbox: mob.motion.bbox,
+            })
+            .collect();
+        let tick = match self.mob_combat.tick(
+            &poses,
+            self.controller.state.position,
+            i32::from(self.saved_health),
+        ) {
+            Ok(tick) => tick,
+            Err(error) => {
+                log_warn!("viewer.mob", "combat tick rejected: {error}");
+                return;
+            }
+        };
+        for event in &tick.events {
+            log_debug!("viewer.mob", "combat event: {event}");
+        }
+        if tick.damage <= 0 {
+            return;
+        }
+        let Some(health) = &mut self.fall_health else {
+            log_warn!(
+                "viewer.mob",
+                "mob attack damage {} not applied: health damage disabled (unsupported saved armor)",
+                tick.damage
+            );
+            return;
+        };
+        match health.apply_damage(tick.damage) {
+            Some(applied) => {
+                self.saved_health = health.health.health.clamp(0, 20) as i16;
+                log_info!(
+                    "viewer.mob",
+                    "mob attack raw={} applied={applied} health={} attackers={}",
+                    tick.damage,
+                    self.saved_health,
+                    tick.attackers
+                );
+            }
+            None => log_warn!(
+                "viewer.mob",
+                "mob attack damage {} rejected by the survival path",
+                tick.damage
+            ),
+        }
     }
 
     fn mob_brightness(&self, position: [f64; 3]) -> f32 {
@@ -5034,6 +5114,9 @@ impl App {
     fn mob_vertices(&self) -> (Vec<[f32; 8]>, [u32; 4]) {
         let mut groups: [Vec<[f32; 8]>; 4] = std::array::from_fn(|_| Vec::new());
         for mob in self.mobs.mobs() {
+            if self.mob_combat.is_dead(mob.kind) {
+                continue;
+            }
             let index = beta_core::entities::registry::MobKind::ALL
                 .iter()
                 .position(|kind| *kind == mob.kind)
@@ -5048,6 +5131,93 @@ impl App {
         }
         let counts = std::array::from_fn(|index| groups[index].len() as u32);
         (groups.into_iter().flatten().collect(), counts)
+    }
+
+    /// Native `px.a(float)` entity reach: block reach 5.0f shortened by the
+    /// aimed block distance and capped at 3.0f (no creative controller here).
+    fn entity_attack_reach(&self) -> f32 {
+        let origin = self.camera.position;
+        let direction = self.camera.forward();
+        let start = beta_core::geometry::Vec3::new(
+            f64::from(origin.x),
+            f64::from(origin.y),
+            f64::from(origin.z),
+        );
+        let end = start.add_xyz(
+            f64::from(direction.x) * beta_core::block::BLOCK_REACH,
+            f64::from(direction.y) * beta_core::block::BLOCK_REACH,
+            f64::from(direction.z) * beta_core::block::BLOCK_REACH,
+        );
+        // The accepted block ray supplies the aimed cell; its unit box gives
+        // the native block hit distance along the same eye ray.
+        let block_hit_distance = self.aimed_hit.and_then(|hit| {
+            beta_core::geometry::Aabb::new(
+                [f64::from(hit.x), f64::from(hit.y), f64::from(hit.z)],
+                [
+                    f64::from(hit.x) + 1.0,
+                    f64::from(hit.y) + 1.0,
+                    f64::from(hit.z) + 1.0,
+                ],
+            )
+            .ray_intersect(start, end)
+            .map(|hit| start.distance(hit.position) as f32)
+        });
+        beta_core::entities_combat::entity_reach(
+            beta_core::block::BLOCK_REACH as f32,
+            block_hit_distance,
+            false,
+        )
+        .unwrap_or(0.0)
+    }
+
+    /// Attacks the nearest mob under the crosshair within reach. Returns true
+    /// when a mob was targeted (the click is consumed even if the native hurt
+    /// cooldown blocks the damage).
+    fn try_attack_mob(&mut self) -> bool {
+        let origin = self.camera.position;
+        let direction = self.camera.forward();
+        let Ok(ray) = beta_core::entities_combat::AttackRay::new(
+            [
+                f64::from(origin.x),
+                f64::from(origin.y),
+                f64::from(origin.z),
+            ],
+            [
+                f64::from(direction.x),
+                f64::from(direction.y),
+                f64::from(direction.z),
+            ],
+        ) else {
+            return false;
+        };
+        let reach = self.entity_attack_reach();
+        let held_item = self.inventory.selected_stack().map(|stack| stack.id());
+        let falling = self.controller.state.velocity[1] < 0.0;
+        match self.mob_combat.attack(ray, reach, held_item, falling) {
+            Ok(outcome) if outcome.target.is_some() => {
+                // The pure state committed the death and its drops together;
+                // moving them into the accepted item runtime is infallible.
+                for item in self.mob_combat.take_drops() {
+                    self.dropped_items.spawn(item);
+                }
+                self.target_status = if outcome.died {
+                    format!("mob killed; {} drop(s) published", outcome.drop_ids.len())
+                } else if outcome.hit {
+                    format!(
+                        "mob hit for {} (health {})",
+                        outcome.damage, outcome.health_after
+                    )
+                } else {
+                    "mob attack blocked by hurt cooldown".to_owned()
+                };
+                true
+            }
+            Ok(_) => false,
+            Err(error) => {
+                self.target_status = format!("mob attack rejected: {error}");
+                false
+            }
+        }
     }
 
     fn init(&mut self, el: &ActiveEventLoop) -> Result<(), Box<dyn std::error::Error>> {
@@ -7053,8 +7223,13 @@ impl ApplicationHandler for App {
                     }
                 }
                 if breaking {
-                    self.mining_held = true;
                     self.update_aimed_target();
+                    // Native click priority: an entity under the crosshair is
+                    // attacked before block mining starts.
+                    if self.try_attack_mob() {
+                        return;
+                    }
+                    self.mining_held = true;
                     if self
                         .aimed_hit
                         .and_then(|hit| self.mining_increment(hit))

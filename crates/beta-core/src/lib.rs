@@ -25,6 +25,7 @@ pub mod death;
 pub mod dimensions;
 pub mod drowning;
 pub mod entities;
+pub mod entities_combat;
 pub mod fall_damage;
 pub mod falling_entity_tick;
 pub mod farmland_tick;
