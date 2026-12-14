@@ -918,7 +918,7 @@ def run_region(root=ROOT, timeout=60):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("group", choices=("list", "rng", "rng-extended", "chunk", "nbt", "region", "world", "view", "math", "java", "geometry", "movement", "color", "light", "fluid", "block", "items", "worldgen", "entities", "entities-render", "water-tick", "water-schedule", "fluids-tick", "crafting", "populate", "furnace", "durability", "save", "ticks-queue", "ticks-random", "ticks-fire", "ticks-mushroom", "death-respawn", "dimensions"))
+    parser.add_argument("group", choices=("list", "rng", "rng-extended", "chunk", "nbt", "region", "world", "view", "math", "java", "geometry", "movement", "color", "light", "fluid", "block", "items", "worldgen", "entities", "entities-render", "water-tick", "water-schedule", "fluids-tick", "crafting", "populate", "furnace", "durability", "save", "ticks-queue", "ticks-random", "ticks-fire", "ticks-mushroom", "death-respawn", "dimensions", "redstone"))
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--timeout", type=float, default=60, help="per-process timeout in seconds")
     args = parser.parse_args(argv)
@@ -955,6 +955,7 @@ def main(argv=None):
         print("ticks-queue: TICKS-001-C01 native fd.c/fd.a(Z)/qy scheduled ticks; requires ticks_queue_probe")
         print("ticks-random: TICKS-001-C01 native fd.n() random block ticks; requires ticks_random_probe")
         print("ticks-fire: TICKS-001-C02 native yq.a/yq.b fire block ticks; requires ticks_fire_probe")
+        print("redstone: REDSTONE-001 core+extended native streams; requires redstone_probe")
         print("ticks-mushroom: TICKS-001-C02 native tl.a mushroom ticks; requires ticks_mushroom_probe")
         print("death-respawn: SURVIVAL-001 native damage ordering, death timers/drops and respawn; requires death_probe")
         print("dimensions: DIMENSIONS-001 native portal/travel/transport and weather multi-tick; requires dimensions_probe")
@@ -1034,6 +1035,13 @@ def main(argv=None):
         elif args.group == "ticks-random":
             from ticks_random_run import run_ticks_random
             report, path = run_ticks_random(timeout=args.timeout)
+        elif args.group == "redstone":
+            from redstone_run import run_redstone, exit_code as redstone_exit_code
+            reports, run_dir = run_redstone(timeout=args.timeout)
+            for suite, report in reports.items():
+                print(f"redstone/{suite}: {report['status']}: {report['reason']}")
+                print(f"report: {run_dir / suite / 'report.json'}")
+            return redstone_exit_code(reports.values(), args.strict)
         elif args.group == "ticks-fire":
             from ticks_fire_run import run_ticks_fire
             report, path = run_ticks_fire(timeout=args.timeout)
