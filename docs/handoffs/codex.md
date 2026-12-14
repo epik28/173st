@@ -1,5 +1,146 @@
 # Отчёт Codex
 
+## LIGHT-UPDATE-002-C01-EXT — выровненные парные кадры и выбор корневой причины (эта сессия)
+
+- Задача: `LIGHT-UPDATE-002-C01-EXT`; ветка `agents/light-c01-ext`, worktree
+  `/home/andrew/173st/light-c01-ext`; модель SubQ Savant 1.4 Free (opencode),
+  без делегирования. A01 (очередь света в `crates/beta-core`) не выполнялась;
+  `crates/beta-core/src/block.rs`, production viewer path и чужие
+  worktree/refs/status не трогались.
+- **SHA коммита с кодом/тестами: `c18c1771d1f4ecea15317a1f25ebb2b66921aa40`**
+  (`LIGHT-UPDATE-002-C01-EXT: aligned-frame tooling and pose-source investigation`);
+  этот handoff зафиксирован следующим коммитом, его SHA выводится из HEAD.
+- Файлы: `crates/beta-viewer/examples/light_replay_world_probe.rs`,
+  `tools/oracle/light_replay_pose_check.py`,
+  `tools/oracle/native_world_frame_capture.py`,
+  `tools/oracle/light_replay_frame_capture.py`,
+  `tools/oracle/light_replay_pair_check.py`,
+  `tests/python/test_light_replay_{pose,frame,native_pair}.py`, этот handoff.
+- Прочитаны полностью карточка, `docs/tasks/LIGHT-UPDATE-002.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/handoffs/codex.md`. JAR
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`.
+
+### Восстановление ignored-артефактов (свежий worktree)
+
+`artifacts/` был пуст. Копия мира создана только для чтения исходного
+Prism-сохранения `New World` (mtime 2026-11-08, не изменялась) в
+`artifacts/viewer/world-select-1794414677062889324` с манифестом
+`.preview-source-hashes.tsv` по формату `world_select::snapshot`.
+Доказательство, что копия соответствует прежней: `python3
+tools/oracle/light_replay_check.py --native-only` → два одинаковых native
+захвата, SHA-256
+`8c2422d8dd16eb05967800b337df4eb56e70b56199e7c5e5828b08d97d2e0da5`, что
+совпадает с закреплённым `tests/fixtures/light_replay/summary.json`.
+`python3 tools/oracle/light_replay_save_check.py` → PASS, две независимые
+native-записи post-edit мира; payload регионов `a9a0665e…6ab7`,
+`15d30fd8…a004`, `970cd873…a133`, `8fdc5c92…d3aa`. Дефолтная pinned-поза даёт
+`level.dat` SHA-256
+`bebd04703fc1929f4d8fc3759db6d1d384bdc67e7654e8493e6e0d43f1719dbe`, т.е.
+побайтно прежнюю закреплённую позу.
+
+### Точные команды и результаты
+
+- `cargo run --locked --offline -p beta-viewer --example
+  light_replay_world_probe -- artifacts/viewer/world-select-1794414677062889324
+  ../.local/minecraft/terrain.png --surface -9 -5` → `scene: chunks=25
+  mappings=97 spawn=[-9, 64, -5]`, `surface (-9,-5): top=64 id=12 eye_y=65.62`.
+- `python3 tools/oracle/light_replay_pose_check.py --standing` → safe cell
+  `[-9, 65, -5]`, top 64 (sand), Pos `[-8.5, 65.62, -4.5]`, Rotation `[0,0]`,
+  Motion `[0,0,0]`, OnGround 1; `pose-pre/post-world` level.dat
+  `c9de0969…fd70`.
+- `python3 tools/oracle/light_replay_pose_check.py --saved` → Pos
+  `(-2.039413916356021, 68.62000000476837, 0.22906059360328418)`, Rotation
+  `(-449.39984130859375, -64.35005187988281)` не патчатся; `saved-pre/post-world`
+  level.dat `8c243f2e…8139` (совпадает с исходным).
+- Native-съёмки (каждая под
+  `env -u WAYLAND_DISPLAY xvfb-run -a -s '-screen 0 1400x900x24' python3
+  tools/oracle/native_world_frame_capture.py --world … --output … --debug-overlay`):
+  - `native-saved-pre` → PASS, кадр `5f65d234…8220`, mean 0.326145;
+  - `native-saved-post` → PASS, `1203bc47…7a27`, mean 0.324468;
+  - `native-pinned-pre`/`-post` (standing) → PASS, оба `6ad154ec…3bbc`,
+    mean 0.0481831;
+  - `native-safe-pre` (дефолтная pinned-поза) → PASS, `677afe8d…74d6`,
+    mean 0.330791.
+- `python3 tools/oracle/light_replay_frame_capture.py --tag saved
+  --pre-world artifacts/viewer/world-select-1794414677062889324 --post-world
+  artifacts/light-replay/post-edit-world` → `WARN: pre/post Rust frames are
+  identical; the camera may not see the edits`, оба кадра
+  `de98dab9…d589`, mean 0.439251.
+- `… --tag pinned --pre-world artifacts/light-replay/pose-pre-world
+  --post-world artifacts/light-replay/pose-post-world` (standing) → PASS
+  pre/post различаются, means 0.379 / 0.377.
+- `python3 tools/oracle/light_replay_pair_check.py --tag saved --tag pinned`:
+  | пара | best shift (dx,dy) | best NCC | NCC при (0,0) | accepted |
+  | --- | --- | --- | --- | --- |
+  | saved/pre | [13, -2] | 0.0512 | 0.0468 | нет |
+  | saved/post | [13, -2] | 0.0511 | 0.0466 | нет |
+  | pinned/pre | [10, 0] | 0.0275 | 0.0064 | нет |
+  | pinned/post | [4, -11] | 0.0098 | -0.0133 | нет |
+  Порог зафиксирован до прогона: |dx|,|dy| <= 4 px и NCC >= 0.6; world-only
+  маска исключает HUD снизу, руку справа-снизу, tutorial toast справа-сверху и
+  crosshair. Все пары вне приёмки; списки «Rust-only тёмных» кластеров
+  (saved 51/51, pinned 0/0) помечены `clusters_trusted=false` и не являются
+  доказательством.
+- `python3 -m unittest tests.python.test_light_replay_pose
+  tests.python.test_light_replay_frame tests.python.test_light_replay_native_pair -v`
+  → **17 PASS**. `cargo fmt --all -- --check` → PASS; `cargo clippy --locked
+  --offline -p beta-viewer --example light_replay_world_probe -- -D warnings`
+  → PASS; `git diff --check` → PASS. Полный `python3 tools/check.py` по
+  назначению не запускался.
+
+### Pose readback (level.dat после Escape → Save and quit to title)
+
+- saved: Pos `(-2.039413916356021, 68.62000000476837, 0.22906059360328415)`,
+  Rotation `(-89.39984130859375, -64.35005187988281)`. От pinned
+  `(-2.0394,68.62,0.2291)`/`(-449.3998,-64.3501)` Pos совпадает (<1e-16), pitch
+  совпадает, yaw отличается ровно на 360° (native нормализует) → приёмка PASS по
+  модулю 360. Повторено на pre и post детерминированно.
+- standing: Pos `(-8.300000011920929, 64.62000000476837, -4.5)`, Rotation
+  `(0,0)` против pinned `(-8.5, 65.62, -4.5)` → **FAIL**: Δ=(+0.2, −1.0, 0).
+- дефолтная pinned-поза (safe): Pos `(-7.579735638337611, 65.62000000476837,
+  -4.5)` против pinned `(-8.5, 66.62, -4.5)` → **FAIL**: Δ=(+0.9203, −1.0, 0).
+- Rust: `viewer.start` для saved печатает
+  `position=[-8.5, 65.0, -4.5] saved_rotation=Some([-449.39984, -64.35005])`,
+  `safe_spawn=[-8.5, 65.0, -4.5]`; для standing и safe — то же положение с
+  rotation `[0,0]`.
+
+### Вердикт по кластерам и корневой причине
+
+Ни одной выровненной пары нет, поэтому Rust-only тёмный кластер не
+классифицируется: **пользовательский кадр не воспроизведён; камера и build SHA
+отсутствуют**. Подтверждены расхождения не света, а источника позы (передать
+A01/координатору):
+1. `beta-view::ViewScene::safe_spawn_near` проверяет только центральную
+   колонку; для 0.6-широкого бокса поверхность может быть на 1 блок выше.
+   Native оседает на eye 65.62 (feet 64), Rust safe spawn — feet 65 (eye 66.62).
+2. `beta-viewer::saved_player::position_from_player` требует air во всех клетках
+   бокса. В пользовательской позе единственная не-air клетка —
+   `(-2,67,-1) id=31` (tall grass); native её игнорирует и сохраняет Pos точно,
+   а Rust отбрасывает камеру пользователя и уходит на safe spawn.
+3. Native физика сдвигает pinned-позы на один блок вниз (и по x), Rust движение
+   не симулирует; pin через level.dat не даёт общей позы.
+4. Native нормализует yaw при сохранении (-449.3998 → -89.3998, ровно 360°).
+
+### Ограничения
+
+- F3 overlay не снят: под Xvfb без WM синтетический фокус оставляет клиент в
+  pause-состоянии; `world-debug.png` совпадает с `pause.png` (AE ≈ 2781),
+  OCR пуст, `screen_matches_pause=true`. Точная поза получена через
+  Save and quit → level.dat. Замечание к карточке: `0xffc5` — это XK_F8,
+  XK_F3 = `0xffc0` (проверено по `keysymdef.h`).
+- Одна сцена и позы saved/standing/safe; пользовательская камера момента
+  артефакта неизвестна; HUD/рука/toast/crosshair исключены маской;
+  translation-only выравнивание не доказывает одинаковую проекцию.
+- GPU-публикация судится только по итоговому кадру.
+
+### Следующий шаг
+
+Координатору: закрыть C01 с ограничением «пользовательский кадр не
+воспроизведён» либо выдать A01 карточку на позу (safe_spawn по боксу и
+допустимые non-solid клетки saved-позы), после чего повторить ровно эти команды
+и пороги. A01 также получает подтверждённые расхождения roof-hole, sparse,
+unloaded-column и queue semantics из родительской карточки.
+
 ## NET-001-C02 — strict network runner и protocol review сетевого корпуса (эта сессия)
 
 - Задача: `NET-001-C02`; ветка `agents/net-c02`, worktree
