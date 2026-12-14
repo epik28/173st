@@ -1,5 +1,82 @@
 # Отчёт Codex
 
+## NET-001-C02 — strict network runner и protocol review сетевого корпуса (эта сессия)
+
+- Задача: `NET-001-C02`; ветка `agents/net-c02`, worktree
+  `/home/andrew/173st/net-c02`; модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Предпосылки приняты и не переоткрывались: `NET-001-C01`
+  (native oracle + fixtures) и A01 (Rust codec + `network_probe`, побайтово
+  равный native). Fixtures, oracle, Rust codec/probe не менялись; чужие
+  worktree/refs/status не трогались.
+- **SHA коммита с кодом/тестами: `0dc223913cc9435c39076ccae8c47cbbb0bf77df`**
+  (`NET-001-C02: strict network parity runner and retained-evidence review`);
+  этот handoff зафиксирован следующим коммитом, его SHA выводится из HEAD.
+- Файлы: `tools/parity/network_run.py` (new),
+  `tools/parity/network_review.py` (new),
+  `tests/python/test_network_runner.py` (new), `tools/parity/run.py` (только
+  регистрация группы `network` — карточка NET-001 прямо закрепляет её за C02),
+  этот handoff.
+- Runner: сначала `network_codec_corpus.fixture_check()` перепроверяет весь
+  C01-корпус (registry/provenance/audit, лимиты, 0x33 h/g, 0x34 f, max строк),
+  затем байты `input/native/registry/provenance/audit` под worktree
+  связываются с закреплёнными SHA. Конфигурируемый JAR
+  (`config/local.toml` → `client_jar`) хешируется до и после прогона и должен
+  быть `af1fa04b…db4c`. Probe собирается строго
+  `cargo build --quiet --locked --offline -p beta-protocol --example
+  network_probe`, исполняется дважды на `input.tsv`; оба stdout обязаны
+  совпасть между собой и с `native.tsv` целиком побайтово (без нормализации).
+  Отчёт хранит JAR/probe/fixture/input/output hashes, case counts по типам,
+  registry rows/directions, `mismatch_count`, `first_mismatch` (line +
+  native/rust text + byte offset), build/execution/total durations и пути
+  сохранённых логов, бинаря, входа и ожидаемого потока. Нет probe →
+  `not_implemented` и ненулевой `--strict`; нет/неверный JAR → `error`,
+  никогда не pass.
+- Review: пересчитывает из сохранённых байтов JAR-пин, все fixture-хеши,
+  counts, source snapshot до/после и против текущего дерева, наличие probe,
+  сохранённые бинарь/input/expected/оба stdout, хеши и детерминизм,
+  сравнение и выведенный статус. `--protocol` требует отказа каждой
+  синтетической мутации: **43 отклонено** = 27 report-полей (status, mismatch,
+  first mismatch, все хеши, executions, probe presence, revision, dirty,
+  counts, case kinds, registry rows, policy, duration, escape/missing log,
+  source hashes) + 6 артефактов (подмена/перестановка/удаление stdout,
+  усечение бинаря, подмена expected/input) + 7 семантических мутаций потока
+  (id, сторона, байт payload, поле, порядок пакетов stream, h 0x33, g 0x33;
+  каждая отклоняется независимым парсером, закреплённым fixture-checker и
+  строгим сравнением) + 3 мутации входа (строка сверх max, 0x33 h ≠ |g|,
+  0x34 f ≠ |c|/|d|/|e|; каждая отклоняется общим парсером и сохранённым
+  Rust-probe).
+- Точные команды и результаты на чистой `0dc2239`:
+  - `python3 tools/parity/run.py network --strict` → **pass, exit 0**,
+    mismatch=0, `rust_dirty=false`; отчёт
+    `artifacts/parity/network/run-avwey6me/report.json`;
+  - `python3 tools/parity/network_review.py artifacts/parity/network/run-avwey6me --protocol`
+    → **PASS, exit 0**, 43 мутации отклонено;
+  - `python3 -m unittest tests.python.test_network_runner -v` → **10 PASS**;
+  - `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS.
+    Полный `python3 tools/check.py` намеренно не запускался (C03).
+- Хеши: JAR `af1fa04b…db4c`; fixtures `input` `d04580fc…751a`,
+  `native` `c744230b…a88e`, `registry` `ed098325…68ed`,
+  `provenance` `01aefeb9…f151`, `audit` `c66ed709…1d85`; Rust probe stdout
+  обоих исполнений = native `c744230b…a88e`; probe binary
+  `cc0ea2c3d00eed9a6bd249c161ac7d132820037ec4ae2df8c9447041cc72c1b0`;
+  report SHA-256 `c3c37cff8d1d8699dc90109a28d2ce3ca2ffff700408e147e97e28742577b9f1`,
+  protocol-review `991b850e24d16319ada4e9270463334fe4960f58d84e9cb3f1a75100145cedc3`.
+- Что доказано: Rust-сторона реально исполнена дважды и побайтово
+  воспроизвела все 42 native-строки; native-сторона не перезапускалась в C02,
+  но это закреплённый C01-capture, чей JAR проверен live по SHA, а
+  provenance/audit/registry перепроверены. Любая мутация отчёта, сохранённых
+  артефактов, native-потока или входа отклоняется; pass невозможен без
+  реального исполнения probe и совпадения обоих прогонов.
+- Ограничения: native capture в C02 live не перезапускается (это инструмент
+  C01); codec покрывает 21 из 57 пакетов, серверного JAR нет, сокеты/шифрование
+  и полный multiplayer не проверяются; `tools/parity/verify_report.py` пока не
+  имеет ветки `network` в этом worktree (вне владения C02) — C03 должен
+  вызвать `network_review.py` напрямую либо добавить диспетчеризацию при
+  приёмке; отчёты лежат в игнорируемом локальном `artifacts/`.
+- Следующий шаг: координатору (C03) принять `0dc2239…` и handoff-коммит,
+  выполнить `python3 tools/parity/run.py network --strict`, review
+  `--protocol`, затем полный `python3 tools/check.py`.
+
 ## PRESENT-001-C01 — native texture-animation frame oracle, fixtures и guard-тесты (эта сессия)
 
 - Задача: `PRESENT-001-C01`; ветка `agents/present-c01`, worktree
