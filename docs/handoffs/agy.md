@@ -1,5 +1,109 @@
 # Отчёт Gemini / agy
 
+## PRESENT-003-A01 — Rust sound pool: нормализация, выбор записи и события (эта сессия)
+
+- Задача: `PRESENT-003-A01` только (C02 не выполнялся). Worktree
+  `/home/andrew/173st/present003-a01`, ветка `agents/present003-a01`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. Предпосылка
+  `PRESENT-003-C01` принята и не переоткрывалась: fixtures не изменялись
+  (`native.tsv` SHA-256 после работы
+  `36a144d54c05a5805b55e1a7864e4a4d0e5a17c46afe77a4847d2b15a8f3d7c4`,
+  `audit.json` `682b9ed0ca7176d9be79859bf54e28bf953186e6769b87cbdb6f673b35dab627`,
+  `provenance.md` `d6a623077c2377cc689c61d89b8ed904085a56cd62c5034abe3026ff941fca2d`
+  — совпадают с пинами C01). Чужие worktree/refs/status не трогались;
+  `docs/tasks/status/agy.json` не изменялся (владение этой сессии его не
+  включает).
+- **SHA коммита с кодом: `e954b5c8bf44ea8c5df8d808c469b3e9e9a3165b`**
+  (`PRESENT-003-A01: Rust sound pool normalization, selection and events`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью `docs/tasks/PRESENT-003.md` (раздел A01), `AGENTS.md`,
+  `docs/workflow.md`, `docs/handoffs/codex.md` (отчёт PRESENT-003-C01),
+  `docs/handoffs/agy.md`,
+  `tests/fixtures/sound_pool/{native.tsv,audit.json,provenance.md}`,
+  `tools/oracle/sound_pool_corpus.py`, `tools/oracle/src/SoundPoolOracle.java`.
+  Байткод `hr`, `bh`, `yo`, `kv` сверен `javap -p -c -constants` по
+  закреплённому JAR
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`
+  (только чтение; JAR не изменялся).
+- Файлы: новый `crates/beta-viewer/src/sound_events.rs`, одна строка
+  `pub mod sound_events;` в `crates/beta-viewer/src/lib.rs`, этот handoff.
+  Новых зависимостей нет; `Cargo.toml`, `Cargo.lock` и fixtures не менялись.
+
+### Что сделано
+
+- `normalize_name(name, strip_digits)` повторяет `hr.a(String,File)` на
+  UTF-16 code units, как Java `String.charAt`: срез по первому `.`; при
+  `hr.b=true` цикл срезает последний code unit, который принимает
+  `Character.isDigit(char)` (таблица BMP-диапазонов `Nd` Java 17), а пустой
+  префикс даёт `InvalidName` (native бросает
+  `StringIndexOutOfBoundsException`); затем `/` → `.`; регистр сохраняется.
+  При `b=false` цифры сохраняются (`say9`, `123.ogg` → `123`, `.ogg` → `""`).
+- `SoundPool` хранит записи `SoundEntry { name, key, ordinal }`, map
+  `key -> ordinals в порядке регистрации` (коллизии say1/say2/say3/say12
+  лежат в одной группе по порядку), общий список и собственный `JavaRandom`
+  (`hr.c`). `register` атомарен: невалидное имя не меняет ни списки, ни
+  счётчик, ни RNG.
+- `select(key)`/`select_any()` повторяют `hr.a(String)`/`hr.a()`:
+  отсутствующий ключ/пустой пул возвращают `None` без вызова `nextInt`;
+  иначе `nextInt(size)` и элемент списка.
+- `SoundEvent { name, volume, pitch }` и `ResolvedSound { name, volume, pitch }`;
+  `SoundPool::resolve` валидирует событие до случайного выбора (атомарный
+  отказ), затем выбирает запись, при `volume <= 0` возвращает `Ok(None)`
+  (порядок native: выбор раньше проверки громкости) и клампит громкость до
+  `1.0` как native-источник. Микшера, аудиовыхода и затухания нет.
+
+### Команды и результаты
+
+```text
+cargo test --locked --offline -p beta-viewer --lib sound
+  → PASS: 11 passed, 0 failed (139 filtered out)
+cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+git diff --check
+  → PASS, exit 0
+```
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён
+назначением A01; его выполняет C02).
+
+### Сравнение с native
+
+`native.tsv` читается через `include_str!` и воспроизводится целиком:
+**все 69/69 строк совпали** — 14 norm, 3 reject, 1 no-strip, 3 probe,
+24 select, 24 global. Для каждой строки сверены вход, выход,
+нормализованное имя и ordinal, а также точная последовательность сценария;
+все **48/48 seeded-выборов** (24 select + 24 global) повторены
+`JavaRandom` с нативным seed и порядком. Допусков нет. Mutation-тесты
+доказывают, что неверный seed, ключ, порядок регистрации, флаг срезания
+цифр или порядок списка map/global отвергаются fixtures.
+
+### Ограничения
+
+- Unit-тесты компонента сами по себе не являются приёмкой; native-паритет
+  доказан только по `native.tsv`.
+- Только модель: нет аудиовыхода, микшера, streaming, затухания по
+  расстоянию и музыки. Позиция события, SoundSystem и мастер-громкость
+  настроек не моделируются.
+- Валидация громкости/питча (`finite`, `volume >= 0`, `pitch > 0`) и пустого
+  имени события — политика Rust-слоя: native `yo` эти значения не проверяет
+  (громкость проверяется после выбора).
+- Seeded replay — протокол oracle, а не порядок случайности в игре; порядок
+  итерации `HashMap` не воспроизводится (для выбора он не нужен: native берёт
+  элемент из `ArrayList`).
+- Моделируются только пулы звукового пути `yo.b`/`hr.b` (15 записей,
+  12 ключей); `yo.c`/`yo.d` (музыка/streaming) не входят в карточку.
+- `Character.isDigit` воспроизведён для BMP code units; supplementary
+  цифры `charAt` видит как surrogate и не срезает, как в native.
+
+### Следующий шаг
+
+Координатору принять `e954b5c8bf44ea8c5df8d808c469b3e9e9a3165b` и этот
+handoff; C02 выполняет приёмку (`cargo test -p beta-viewer --all-targets`,
+`python3 tools/check.py`, clippy, fmt) и проверяет SHA, diff и чистоту
+worktree.
+
 ## PRESENT-002-A02 — viewer particle billboard mesh builder (эта сессия)
 
 - Задача: `PRESENT-002-A02` только (C02 не выполнялся). Worktree
