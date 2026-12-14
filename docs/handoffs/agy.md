@@ -1,5 +1,148 @@
 # Отчёт Gemini / agy
 
+## REDSTONE-001-A03 — viewer runtime: отдельная redstone-очередь, клики и публикация (эта сессия)
+
+- Задача: `REDSTONE-001-A03` только (C02 strict runner и C03 не
+  выполнялись). Worktree `/home/andrew/173st/redstone-a03`, ветка
+  `agents/redstone-a03`; модель MiMo-V2.6-Flash Free (opencode), без
+  делегирования. Предпосылки приняты и не переоткрывались:
+  `REDSTONE-001-C01` (oracle + core/extended фикстуры), A01
+  (`crates/beta-core/src/redstone.rs`, трейт `RedstoneWorld` /
+  `RedstoneRuntime`, core fixture байт-идентична), A02
+  (`redstone_piston.rs` / `redstone_dispenser.rs`, extended fixture
+  байт-идентична) — их контракты и фикстуры не менялись: `git diff`
+  по `crates/beta-core`, `tests/fixtures/redstone*`, `tools/oracle`
+  пуст. Чужие worktree/refs/status не трогались;
+  `docs/tasks/status/agy.json` не изменялся (записи `REDSTONE` там
+  нет, она не выдумывалась); отметка `agent_session.py start agy`
+  не ставилась (ветка `agents/redstone-a03` ≠ `agy/development`).
+- **SHA коммита с кодом: `2a50ebd16d4ce77b0d4e51b8b82afba8e279b206`**
+  (`REDSTONE-001-A03: viewer redstone runtime in the frame loop and
+  click path`), родитель `eef02f598e35135f43df63ac47952a344e3d71af`.
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git
+  и сообщён координатору в отчёте.
+- Прочитаны полностью раздел A03 `docs/tasks/REDSTONE-001.md`,
+  `AGENTS.md`, `docs/workflow.md`, обе handoff-цепочки, принятые
+  `crates/beta-core/src/redstone.rs` (трейт, `pump`, `activate`,
+  `notify_neighbors`, `stepped_on`), `redstone_piston.rs` /
+  `redstone_dispenser.rs`, `tick_queue.rs`, существующие viewer
+  runtime (`tick_runtime`, `fluid_runtime`, `grass_runtime`,
+  `door_runtime`, `placement_runtime`) и путь публикации правок в
+  `main.rs` (`interact` → relight → `rebuild_dirty_chunks`,
+  `publish_natural_block`, `tick_world`).
+- Файлы: новый `crates/beta-viewer/src/redstone_runtime.rs`, новый
+  `crates/beta-viewer/tests/redstone_runtime.rs`, правки
+  `crates/beta-viewer/src/main.rs`, этот handoff.
+  `crates/beta-viewer/src/door_runtime.rs`, `placement_runtime.rs`,
+  `beta-core` и все fixtures не изменялись (`git diff` по ним пуст).
+  Два untracked отладочных скретча этой же задачи
+  (`tests/zz_scratch.rs`, `tests/zz_scratch2.rs`) удалены до коммита и
+  в него не входили.
+- Что сделано:
+  - `redstone_runtime.rs`: адаптер `BlockSceneAdapter` поверх клона
+    `BlockScene` — чтение вне `0..128` как native `fd.a` (воздух при
+    загруженном чанке, ошибка при выгруженном), запись id/meta через
+    `apply_block_states` с записью changed-клеток, normal-cube по
+    таблице маппингов viewer с fallback на `opacity_level`, плиты/
+    поршень-тайл/диспенсер-слоты как side-таблицы, `record_*` в
+    side-списки. `ViewerRedstoneRuntime` = принятый
+    `beta_core::redstone::RedstoneRuntime<BlockSceneAdapter>` со
+    **своей** очередью `TickQueue` и **своим** `world_time` плюс
+    50 мс аккумулятор (`REDSTONE_TICK`) и транзакционный слой: клон
+    сцены → операция → публикация `RedstoneOutcome` при успехе, при
+    ошибке — восстановление из снапшота (время, очередь с due,
+    сцена, tile-таблицы; burnout/tracked-RNG не восстанавливаются —
+    пересид, задокументировано в модуле). `tick` = `pump(false)` →
+    `stepped_on` для плит под AABB игрока → `time+1`.
+  - `main.rs`, поле `App.redstone_runtime` (`with_normal_cubes` по
+    маппингам и seed мира); в `frame()` **после** fluid-цикла и
+    **до** controller-цикла с `tick_world`: `accumulate(dt)` +
+    `while ticks_due() > 0 { tick_redstone() }`; порядок
+    «redstone после fluid, до grass» задокументирован комментариями
+    в обоих местах (красная строка в `frame` и в цикле
+    controller'а), очереди три, раздельные по дизайну карточки.
+  - `publish_redstone_outcome`: `outcome.scene` → published
+    `BlockScene`, `sync_edited_blocks`, relight **всех клеток с
+    изменившимся id** (факел 75↔76 emission 0↔7, повторитель
+    93↔94 emission 0↔9 — обязательный relight для 76 из карточки),
+    патч light в `scene_chunks`, `rebuild_dirty_chunks` (существующий
+    dirty/mesh путь); без changed-клеток публикации нет.
+  - Клик в `interact()`: RMB по `64|71|69|77|93|94|23` →
+    `redstone_runtime.activate(...)`; при `handled` —
+    `redstone_click_edit` (публикация + `BlockEdit`). Железная дверь —
+    handled no-op **без** Err (старая ошибка
+    «iron door requires redstone» удалена); деревянная дверь идёт через
+    runtime (`core le.a`), питание приоритетнее клика при следующем
+    neighbour-change. При `handled=false` работает прежний локальный
+    путь (`door_runtime::activate` как fallback, иначе placement),
+    поэтому `door_runtime.rs` не менялся. Уведомление после каждой
+    опубликованной игроком правки: primary-клетка →
+    `notify_neighbors` (как `fd.i` после `lm.a`) — дверь под питанием
+    переоткрывается, провод теряет опору; вторичные клетки той же
+    правки (leaf marks, farmland cover, drops) не уведомляют.
+  - Плиты: токен `player` = AABB игрока (`controller.state.bbox`) ∩
+    `plate_box` (бокс `bv.h` в той же f32-арифметике), опрос каждый
+    тик; каменная плита (запрос мобов `a(ls)`) игроком не нажимается —
+    mob/any в viewer недоступны, честное ограничение, не подмена
+    none-токеном. `placement_runtime` не менялся: размещение
+    redstone-блоков игроком не добавлялось.
+- Точные команды и результаты на чистой `2a50ebd` (рабочее дерево
+  чистое, все пять прогонов на одном дереве):
+  - `cargo test --locked --offline -p beta-viewer --all-targets` →
+    **PASS: 446 passed, 0 failed, 3 ignored** по всем целям, включая
+    новые `tests/redstone_runtime` **12 тестов**: порядок 50 мс
+    (49 мс не даёт тика, click не расходует часы, pump в t=20 до
+    `time++`), рычаг вкл/выкл с затуханием провода и пульс кнопки 20
+    тиков, инверсия факела с задержкой ровно 2 и попадание смены
+    id 76→75 в `changed` для relight, повторитель delay 2 и цикл
+    клика 2→4, деревянная плита press/scheduled release + каменная
+    плита отклоняет игрока, двери (питание важнее клика при следующем
+    notify / железная — handled no-op), piston blockEvent extend и
+    retract с `uk`-таблицей, dispenser spawn стрелы на t=4
+    (позиция, blockfx 1002, слот 2→1), атомарный отказ (время и
+    очередь восстановлены, сцена не тронута, runtime работоспособен),
+    `plate_box` против строгого native-теста;
+  - `cargo test --locked --offline -p beta-core` → **PASS: 407
+    passed, 0 failed**;
+  - `cargo clippy --locked --offline -p beta-viewer --all-targets --
+    -D warnings` → PASS (первый прогон поймал `clippy::map_identity`
+    в `notify_neighbors` адаптера, исправлено, повторный exit 0);
+  - `cargo fmt --all -- --check` → PASS (после `cargo fmt --all`,
+    затронуты только файлы этой задачи); `git diff --check` → PASS;
+  - полный `python3 tools/check.py` намеренно не запускался
+    (запрещён назначением; его выполняет координатор в C03).
+- Что доказано: юнит-тесты компонента — **не приёмка** (байт-паритет
+  остаётся за фикстурами C01 и probe A01/A02). Доказано, что рантайм
+  отделён от fluid/grass очередей и качается строго по 50 мс, что все
+  перечисленные в карточке сценарии идут через адаптер с атомарной
+  публикацией и relight смены id, и что отказ записи ничего не
+  публикует и восстанавливает runtime.
+- Ограничения: рендер и прицеливание провода, рычага, кнопки,
+  повторителя, поршня и диспенсера не входят в A03 (по карточке),
+  поэтому в игре сегодня реально кликабельны в первую очередь двери
+  64/71 (`RayShape::Door`); клики 69/77/93/94/23 маршрутизируются и
+  покрыты тестами, но прицелом станут доступны после рендера этих
+  блоков. Звук/частицы/спавны (`click_sound`, playevent 1003, fizz,
+  spawn стрелы) только записываются в outcome и логируются, не
+  воспроизводятся; spawn-записи диспенсера сущностями не становятся.
+  Изменения мира от fluid/tick рантаймов redstone-очередь не
+  уведомляют — уведомление даётся только для primary-клетки правки
+  игрока. Клик или notify у самой границы окна 5×5 чанков может
+  вернуть unloaded-cell ошибку трейта A01 и быть отклонён (окно не
+  расширялось). Очередь, burnout и tracked-RNG в сохранение не
+  пишутся; восстановление после ошибочной транзакции пересидит RNG и
+  начинает с пустого burnout-списка (успешные операции этим путём не
+  идут). Клик при `handled=false` уходит на прежний локальный путь.
+  Каменная плита всегда unpressed (нет мобов). Размещение
+  redstone-блоков игроком не добавлялось, рендер `uk`-анимации не
+  подключён.
+- Следующий шаг: координатору принять
+  `2a50ebd16d4ce77b0d4e51b8b82afba8e279b206` (и этот
+  handoff-коммит); C02 создаёт строгий runner
+  `tools/parity/redstone_run.py` по двум фикстурам C01 (probe
+  байт-идентичен в обеих), C03 регистрирует группу `redstone`,
+  прогоняет `beta-viewer --all-targets` и общую приёмку.
+
 ## REDSTONE-001-A02 — Rust поршень и диспенсер в ядре, байт-паритет с C01 extended (эта сессия)
 
 - Задача: `REDSTONE-001-A02` только (A03 viewer, C02 runner и C03 не
