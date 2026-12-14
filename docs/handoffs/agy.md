@@ -1,5 +1,125 @@
 # Отчёт Gemini / agy
 
+## ENTITIES-003-A01/A02 — бой мобов, смерть и дропы в viewer (эта сессия)
+
+- Задача: `ENTITIES-003` A01+A02 только (C02 acceptance не выполнялся).
+  Worktree `/home/andrew/173st/entities-003`, ветка `agents/entities-003`;
+  модель SubQ Savant 1.4 Free (opencode), без делегирования.
+  Предпосылки приняты и не переоткрывались: ENTITIES-001 core
+  (`crates/beta-core/src/entities.rs`), ENTITIES-002 viewer mob runtime/render
+  (`crates/beta-viewer/src/mob_runtime.rs`, `mob_render.rs`), SURVIVAL-001
+  health/damage/death (`death.rs`, `fall_damage.rs`, `armor_runtime.rs`).
+  Их контракты и фикстуры не менялись: в коммите только 5 файлов, `git diff`
+  по перечисленным принятым файлам и `tests/fixtures` пуст. Чужие
+  worktree/refs/status не трогались; `docs/tasks/status/agy.json` не изменялся
+  (владение этой сессии его не включает).
+- **SHA коммита с кодом: `0a76e5b60da95490e577e1cf4da4922895d4088f`**
+  (`ENTITIES-003-A01/A02: deterministic mob combat model and viewer integration`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью `docs/tasks/ENTITIES-003.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/handoffs/agy.md`/`codex.md`,
+  `docs/tasks/ENTITIES-001.md`, `docs/tasks/ENTITIES-002.md`, принятые
+  `entities.rs`, `item_entities.rs`, `item_tick.rs`, `attack_item.rs`,
+  `death.rs`, `fall_damage.rs`, `armor_runtime.rs`, `drop_runtime.rs`,
+  `mob_runtime.rs`, `mob_render.rs` и место вызова в `main.rs`.
+  Байткод сверен `javap -p -c -constants` по закреплённому JAR
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`
+  (только чтение): `px.a(float)` (reach), `ls.a(DF)` (сегмент),
+  `fw.a(sn,sn,float)`/`fw.a(sn,dddf)`, `eq.a(bt,bt)`/`eq.a(bt)`,
+  `bt.a/b/c/d`, `ob.b()`=5.0f, `sn.m_()`=0.1f/`sn.h_()`, `gz.a(sn,float)`,
+  `gz.<init>` (`c=2`), `uz.<init>` (`c=5`), `ls.b(sn)`/`ls.q()`/`ls.j()`,
+  `hl.<init>` (4× Math.random, `c=10`), `gs.a(sn,int)`/`gs.d(sn)`,
+  `ii.f_` (line-of-sight 16.0f).
+- Файлы: новый `crates/beta-core/src/entities_combat.rs` (модель + 8 unit
+  тестов), одна строка `pub mod entities_combat;` в
+  `crates/beta-core/src/lib.rs`, новый
+  `crates/beta-viewer/src/mob_combat_runtime.rs`, минимальные вызовы в
+  `crates/beta-viewer/src/main.rs` (`mod`, поле `App.mob_combat`, init,
+  фильтр мёртвых в `mob_vertices`, `tick_mob_combat`, LMB-attack до mining),
+  новый `crates/beta-viewer/tests/mob_combat_runtime.rs` (4 теста), этот
+  handoff.
+- Что сделано:
+  - **Reach из байткода, не угадан.** `entity_reach(block_reach,
+    block_hit_distance, creative)` повторяет `px.a(float)`: старт 5.0f
+    (`ob.b()`), при попадании блока reach = расстояние до hit-вектора,
+    иначе кламп 3.0f; creative-ветка `pj` даёт 32.0f. Для сущностей в
+    survival эффективный reach ≤ 3.0f (карточка упоминает 5.0 как
+    block reach — это подтверждено байткодом, не «5.0 для моба»).
+  - **MobCombatState** (`beta-core`): стабильный список `CombatMob` с
+    health/max_health/hurt_cooldown/recent_damage/attack_cooldown/age/dead,
+    позицией и AABB, плюс `ItemEntities` для дропов. `tick` уменьшает
+    таймеры; `player_attack` выбирает ближайшего моба вдоль луча ровно как
+    `px` (box расширен на 0.1, `eq`-пересечение через принятый
+    `Aabb::ray_intersect`, eye-inside = 0, строгий `<` сохраняет раннего),
+    применяет принятый `entities::entity::apply_damage` с уроном из
+    `attack_item` (+1 при падении, как `gs.d`), а при health ≤ 0 вызывает
+    принятый `mob_drop::death_drops` и спавнит item-сущности через
+    `item_entities::DroppedItem::spawn` (позиция = моб, pickup delay 10,
+    4 явных double на дроп в порядке native конструктора `hl`).
+  - **mob_tick_attack**: радиальный gate 16 блоков (как принятый
+    mob_runtime; `mob::target` расстояния не проверяет), `< 2.0`,
+    принятый `mob::ai_tick`; zombie наносит 5 (`uz.c`), creeper только
+    fuse, passive не атакуют; после принятого решения cooldown 20;
+    повреждение игрока runtime отдаёт наружу.
+  - **Viewer**: LMB сначала пробует атаку моба в пределах reach и только
+    при промахе начинает mining; каждый 20 Hz тик `MobCombatRuntime`
+    синхронизирует позы принятого `MobEntities`, тикает бой и суммирует
+    урон; `main.rs` применяет его через принятый survival-путь
+    `ArmorRuntime::apply_damage` (cooldown/armor/wear) без ослабления:
+    при отключённом пути (неподдержанная броня) урон логируется, а не
+    тихо отбрасывается. Смерть и дропы публикуются одной коммитацией
+    чистой модели; viewer переносит дропы в существующий
+    `dropped_items` (рендер/тик/pickup принятого runtime), а мёртвый моб
+    скрывается из mob-рендера.
+  - Только in-memory disposable состояние: сохранение не пишется
+    (save-путь не менялся).
+- Точные команды и результаты на чистой `0a76e5b`:
+  - `cargo test --locked --offline -p beta-viewer --all-targets` →
+    **PASS**: bin `266 passed, 0 failed, 3 ignored`, lib `133 passed`,
+    новый `tests/mob_combat_runtime` `4 passed`, остальные цели без
+    падений;
+  - `cargo test --locked --offline -p beta-core` → **PASS**: lib
+    `287 passed, 0 failed` (включая 8 новых `entities_combat`), все
+    integration-цели без падений;
+  - `cargo clippy --locked --offline -p beta-viewer -p beta-core
+    --all-targets -- -D warnings` → **PASS**, exit 0;
+  - `cargo fmt --all -- --check` → **PASS**; `git diff --check` → **PASS**;
+  - полный `python3 tools/check.py` намеренно не запускался (запрещён
+    назначением; его выполняет C02).
+- Что доказано (unit-тесты интеграции, не native-паритет композиции):
+  hit/miss и выбор ближайшего при обратном порядке вставки; промах не
+  меняет состояние и не тратит RNG; hurt cooldown блокирует повтор до
+  нативного порога `by > E/2`, chip-урон сильнее `au` проходит; смерть
+  ровно на 0 и дроп всех четырёх native ID (289/319/35/288) с ровно 4
+  double на дроп; повторная смерть отклоняется; радиус 16 / `< 2.0` /
+  cooldown 20 / zombie 5 / creeper без урона; вне радиуса урона нет;
+  невалидные reach/held item/ray/box/health/index отклоняются атомарно
+  без изменения состояния и RNG; viewer: cooldown, атомарный отказ,
+  публикация смерти+дропа вместе, перенос дропа в принятый runtime,
+  retirement без дропа.
+- Ограничения: нового нативного оракула для композиции нет и не
+  создавалось; каждая составляющая нативно проверена ранее, но именно
+  композиция бой/viewer доказывается unit-тестами. Мёртвый моб остаётся в
+  принятом `MobEntities` (у него нет API удаления) и только скрывается из
+  рендера; его движение/AI-события продолжаются, но урон идёт лишь через
+  боевую модель. Reach для сокращения по блоку берёт unit-AABB
+  `aimed_hit` (для неполных форм приближение; creative-контроллера в
+  viewer нет). Line-of-sight `fw` и вертикальное перекрытие `gz.a` не
+  моделируются (радиальный gate как в принятом mob_runtime). Износ
+  held item при атаке, knockback сверх нативного, hurt-анимация, звук,
+  частицы и XP не заявляются. Экран смерти не подключён: здоровье может
+  дойти до 0 существующим survival-путём. Случайность дропа — явный
+  `JavaRandom` (seed мира + 3), детерминированный replay, а не native
+  `Math.random` порядок. Max health 20 единообразно (как принятый
+  MobState); per-type native Y не заявлялся. Рендер дропа зависит от
+  существующих dropped-item mappings (неотображаемый предмет логируется).
+- Следующий шаг: координатору принять `0a76e5b…` и handoff-коммит; C02
+  выполняет приёмку (`cargo test -p beta-viewer --all-targets`,
+  `cargo test -p beta-core`, clippy, fmt, `python3 tools/check.py`) и
+  регрессии `entities --strict` / `death-respawn --strict` (их контракты
+  не менялись). Viewer smoke с реальным окном остаётся опциональным и не
+  доказывает пиксельный паритет.
+
 ## DIMENSIONS-002-A01 — погода/время и портал в viewer (эта сессия)
 
 - Задача: `DIMENSIONS-002-A01` только (C02 acceptance не выполнялся).
