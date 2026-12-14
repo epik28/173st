@@ -1,5 +1,91 @@
 # Отчёт Codex
 
+## PRESENT-002-C01 — native particle oracle, fixtures и guard-тесты (эта сессия)
+
+- Задача: `PRESENT-002-C01`; ветка `agents/present002-c01`, worktree
+  `/home/andrew/173st/present002-c01`; модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Rust A01/A02 не выполнялись; чужие worktree/refs/status не трогались.
+- **SHA коммита с кодом/фикстурами/тестами/status: `3c6b56dccaff6a8220261e54fa33329ea7fdad66`**
+  (`PRESENT-002-C01: native particle oracle, pinned fixtures and guard tests`); этот
+  handoff зафиксирован следующим коммитом, его SHA выводится из HEAD.
+- Прочитаны полностью `docs/tasks/PRESENT-002.md`, `AGENTS.md`, `docs/workflow.md`,
+  `docs/parity-testing.md`, `docs/handoffs/codex.md`. JAR SHA до/после:
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c` (1465375 байт).
+- Файлы: `tools/oracle/src/ParticleOracle.java`, `tools/oracle/particles_audit.py`,
+  `tests/python/test_particles_audit.py`,
+  `tests/fixtures/particles/{native.tsv,spawn.tsv,render.tsv,audit.json,provenance.md}`,
+  `docs/tasks/status/codex.json`, этот handoff.
+
+### Что сделано
+
+- Oracle вызывает только настоящие классы закреплённого JAR: конструкторы `xw`, `xn`,
+  `qu`, `gy`, `qm`, `xw.w_()`, `dn.a(IIIII)` и `xw.a(nw,...)`; формулы частиц не
+  переписаны.
+- `StubWorld extends fd` аллоцирован `Unsafe.allocateInstance` (конструктор не
+  вызывается) и переопределяет ровно 8 методов: `List a(sn,eq) -> []`,
+  `int a(III) -> 0`, `ln f(III) -> ln.a`, `int e(III) -> 0`,
+  `boolean a(IIIIII) -> true`, `boolean i(III) -> true`, `float c(III) -> 1.0`,
+  `float a(IIII) -> 1.0`. Runtime-guard требует ровно 8 declared methods.
+- Два независимых RNG: `Math.random()` через
+  `Math$RandomNumberGeneratorHolder.randomNumberGenerator` (reflection, сверка
+  `seed` с `new Random(seed)`), `sn.bs` через probe-override уже пустого native
+  `xw.b()V` (вызывается из `sn.<init>` после создания `bs`); `dn.d = new Random(0)`
+  через reflection. Нужны оба `--add-opens`; без них oracle падает с
+  документированной ошибкой, а не с ложным pass.
+- `native.tsv`: 4 типа x 2 seed x (initial + 100 `w_()`) = **808 строк**; тики
+  продолжаются и после `be=true`, смерть sticky.
+- `spawn.tsv`: 3 блока x 64 `qm`, все в layer 1 = **192 строки**; исключены
+  `max_age,c,d,g` (sn.bs-derived).
+- `render.tsv`: 4 типа x tick 0/5 = **8 строк**; partial 0.5, rotations
+  (0.25,0.5,0.75,0.5,0.25), `xw.l/m/n` = 12.5/65.25/-3.75; каждая строка pin'ит
+  int_count и полный int-буфер hex-словами (48 int'ов = 6 вершин x 8 слов).
+  `nw.a.b()` стартует, `nw.a()` (GL draw) не вызывается; приватный `nw.w`
+  очищается reflection между строками.
+- `particles_audit.py`: проверка JAR/26 class hashes, компиляция во временном
+  каталоге, два побайтово одинаковых JVM прогона (stdout и audit line) с timeout
+  60 s, строгий парсер трёх TSV, `--write` только после двух одинаковых live
+  прогонов, `audit.json`/`provenance.md`, полный набор mutation guards. Мир
+  пользователя не читается и не пишется.
+
+### Команды и результаты
+
+- `python3 tools/oracle/particles_audit.py --jar ../.local/minecraft/client-b1.7.3.jar --write`
+  → **PASS**: два побайтово одинаковых JVM прогона; 808 native + 192 spawn + 8 render.
+- `python3 tools/oracle/particles_audit.py --jar ../.local/minecraft/client-b1.7.3.jar`
+  → **PASS**: свежий live capture совпал с fixtures.
+- `python3 -m unittest tests.python.test_particles_audit -v` → **20 PASS**.
+- `git diff --check` → PASS. Полный `python3 tools/check.py` по карточке C01 не
+  запускался.
+
+### Хеши фикстур
+
+```text
+native.tsv  636d1627a6a13b67523e249e2b0e07c1d1a803df6697202469037cd4254056e5
+spawn.tsv   80c9ab6934b610927e9934fb147186fd90d4f50754f8707d85a1bfafdde67243
+render.tsv  b89e72e8e2878f38b320a2a8fa917418b6860f0b4d77bdf6cfb4549f87041310
+audit.json  2ecbcb6ab62d531674bc9a7a4285b51498c579a3ff76b743169cf7ea48652a0e
+```
+
+### Ограничения
+
+- Только 4 типа `EntityFX` и по одному варианту конструктора; остальные direct
+  subclasses и `sy` проверяются только hash'ем класса.
+- Мир-заглушка all-air: нет коллизий, жидкостей, огня и света; brightness
+  постоянный 1.0.
+- Для частиц, созданных внутри `dn`, `sn.bs` засеять нельзя: `max_age,c,d,g`
+  исключены из `spawn.tsv` и покрыты только прямым `qm` replay.
+- Только геометрия: нет pixel parity, атласа, blend/fog/depth/lighting и audio.
+- Протокол использует `Unsafe`, subclass seeding hook и reflection; это не
+  утверждение о native gameplay randomness. Одинаковость зафиксирована на этой
+  платформе (Linux/amd64, Endianness влияет на packed color word).
+
+### Следующий шаг
+
+A01: реализовать `crates/beta-core/src/particles.rs` против `native.tsv`
+(808 строк, raw bits) для `xn/qu/gy/qm`, два `JavaRandom` потока на сценарий,
+post-death продолжение и spawn-count/layer. A02 после A01: billboard mesh против
+`render.tsv`. Координатору: принять `3c6b56d` и этот handoff.
+
 ## LIGHT-UPDATE-002-C01-EXT (продолжение 5) — решающий rotation-эксперимент (эта сессия)
 
 - Задача: продолжение `LIGHT-UPDATE-002-C01-EXT` с `06f1de0`; ветка
