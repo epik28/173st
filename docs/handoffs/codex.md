@@ -1,5 +1,110 @@
 # Отчёт Codex
 
+## LIGHT-UPDATE-002-C01-EXT (продолжение) — исправление источника позы и повтор пар (эта сессия)
+
+- Задача: продолжение `LIGHT-UPDATE-002-C01-EXT` с `c3624fa`; ветка
+  `agents/light-c01-ext`, worktree `/home/andrew/173st/light-c01-ext`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. A01 (очередь света) не
+  выполнялась.
+- **SHA коммита с кодом/тестами: `3ee61f2fd258579b3b5d100ce0f6e0056c9adc3a`**
+  (`LIGHT-UPDATE-002-C01-EXT: native-style safe spawn and saved-pose collision`);
+  этот handoff зафиксирован следующим коммитом, его SHA выводится из HEAD.
+- Файлы: `crates/beta-view/src/lib.rs` (только `safe_spawn_near` и его тесты),
+  `crates/beta-viewer/src/saved_player.rs` (тесты и документация),
+  `crates/beta-viewer/src/main.rs` (только call-site замыкания, см. ниже), этот
+  handoff.
+- **Отступление от владения**: чтобы `position_from_player` получал реальную
+  коллизию, а не «id == 0», пришлось заменить ровно одно замыкание в
+  `main.rs` (`interaction.block(...).id == 0` → `scene.colliders_in(Aabb
+  клетки)`). Без этого правка `saved_player.rs` не влияет на viewer. Другого
+  production-кода не касался.
+
+### Что исправлено
+
+1. `ViewScene::safe_spawn_near`: проверяется footprint игрока 0.6 x 1.8
+   (`x±0.3`, `z±0.3`) по всем клеткам, а возвращается y пола под
+   подтверждённым двухблочным просветом, поэтому `eye = y + 1.62`. Для пола
+   из карточки (верхний блок 64) это 65.62. Обновлены прежние ожидания
+   (`[0.5, 2.0, 0.5]` → `[0.5, 1.0, 0.5]`) и добавлен тест
+   `safe_spawn_moves_off_a_blocked_column_and_reports_the_floor_level`.
+2. `saved_player::position_from_player`: третье замыкание теперь
+   `block_collides` (семантика `fd.a`), а не `block_is_air`. Tall grass
+   `(-2,67,-1) id=31` больше не отбрасывает пользовательскую позу; solid-клетка
+   по-прежнему отбрасывает. Новый тест
+   `saved_position_ignores_non_solid_blocks_but_rejects_solid_ones`; прежние
+   тесты переведены на семантику коллизии.
+3. Yaw: задокументировано, что native пишет нормализованный yaw
+   (-449.3998 → -89.3998), а Rust хранит unwrapped и камера периодична по 360°.
+   Тест `unwrapped_and_normalised_yaw_share_one_camera_direction` строит
+   `Camera` для обоих значений и требует |Δforward| < 1e-5.
+4. Native falling physics не симулируется. Протокол пар использует позы,
+   которые native уже держит в покое; saved-поза — именно такой случай.
+
+### Команды и результаты
+
+- `cargo test --locked --offline -p beta-view` → **81 passed, 0 failed**
+  (doc-tests 0).
+- `cargo test --locked --offline -p beta-viewer --all-targets` → **все цели
+  PASS**: 133 lib + 268 bin unit-тестов и все integration/example targets,
+  0 failed (3 ignored).
+- `python3 -m unittest tests.python.test_light_replay_pose
+  tests.python.test_light_replay_frame tests.python.test_light_replay_native_pair -v`
+  → **17 PASS**.
+- `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS. Полный
+  `python3 tools/check.py` по назначению не запускался.
+- `python3 tools/oracle/light_replay_pose_check.py --standing` → Pos
+  `[-8.5, 65.62, -4.5]`, Motion 0, OnGround 1, Rotation `[0,0]`, level.dat
+  `c9de0969…fd70`.
+- Повтор native standing (обе камеры): кадры `0f186610…fd19` и
+  `1b395855…8103`, mean 0.04819/0.04864; readback обоих:
+  Pos `(-8.300000011920929, 64.62000000476837, -4.5)`, Rotation `(0,0)`.
+  Δ к pinned `(-8.5,65.62,-4.5)` = `(+0.2, -1.0, 0)` → приёмка позы FAIL,
+  native физика вне scope.
+- Rust standing после правок: `start_position=[-8.5, 64.0, -4.5]`
+  (`safe_spawn=[-8.5, 64.0, -4.5]`, камера 65.62), кадры различаются
+  (mean 0.438/0.453). Native стоит на блок ниже (64.62).
+- Rust saved после правки 2: `start_position=[-2.039413916356021, 67.0,
+  0.22906059360328418]`, `saved_rotation=Some([-449.39984, -64.35005])`,
+  камера снова совпадает с native readback
+  `(-2.0394, 68.62, 0.2291)`/`(-89.3998, -64.3501)`. Native saved кадры не
+  переснимались: их входы (мир и level.dat) побайтно те же.
+
+### Best shift / NCC (пороги те же: |dx|,|dy| <= 4 px, NCC >= 0.6)
+
+| пара | best shift | best NCC | NCC(0,0) | accepted |
+| --- | --- | --- | --- | --- |
+| saved/pre | [-16, -16] | 0.0294 | -0.0017 | нет |
+| saved/post | [-16, -16] | 0.0293 | -0.0015 | нет |
+| pinned/pre | [11, 10] | 0.0449 | -0.0017 | нет |
+| pinned/post | [4, 10] | 0.0472 | -0.0019 | нет |
+
+### Вердикт по кластерам
+
+Ни одна пара не выровнена → **Rust-only тёмных кластеров как доказательства
+нет**; списки (0 на всех парах) не интерпретируются, `clusters_trusted=false`.
+Пользовательский кадр не воспроизведён. Saved-пара теперь совпадает по позе
+обеих сторон, но изображения не коррелируют даже при нулевом сдвиге
+(NCC ≈ 0), то есть расхождение больше трансляции: остаётся различие камеры
+(pitch/render state) в `main.rs`, вне разрешённых файлов, либо иная проекция.
+Самопроверка метрики: NCC одного изображения с собой = 1.0, так что это не
+ошибка компаратора.
+
+### Ограничения
+
+- Native физика не симулируется и не должна: pin через level.dat не
+  воспроизводит её; standing-поза остаётся на блок ниже у native.
+- Saved native кадры переиспользованы (входы не изменились), standing
+  переснят; F3 overlay по-прежнему недоступен под Xvfb (pause-экран, OCR пуст).
+- Translation-only выравнивание; HUD/рука/toast/crosshair исключены маской;
+  GPU-публикация проверяется только итоговым кадром.
+
+### Следующий шаг
+
+Координатору/A01: разобраться с pitch/render state камеры в `main.rs`
+(почему при одинаковом eye/rotation кадры не коррелируют), после чего
+повторить ровно эти пары и пороги. C01 закрывать с ограничением
+«пользовательский кадр не воспроизведён» до этого фикса.
+
 ## LIGHT-UPDATE-002-C01-EXT — выровненные парные кадры и выбор корневой причины (эта сессия)
 
 - Задача: `LIGHT-UPDATE-002-C01-EXT`; ветка `agents/light-c01-ext`, worktree
