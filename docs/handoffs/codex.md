@@ -1,5 +1,27 @@
 # Отчёт Codex
 
+## NET-001-C01 — native packet registry и codec oracle, закреплённые fixtures и skeleton крейта (эта сессия)
+
+- Задача: `NET-001-C01`; ветка `agents/net-c01`, worktree `/home/andrew/173st/net-c01`; модель Flint 1.1 Free (opencode), без делегирования; чужие worktree/refs не трогались.
+- Прочитаны полностью `docs/tasks/NET-001.md`, `AGENTS.md`, `docs/workflow.md`, `docs/parity-testing.md`, `docs/handoffs/codex.md`.
+- **SHA коммита с кодом/фикстурами/тестами/status: `5a5d465b5f7e2143427b16c05e91e5f3e8af2337`** (`NET-001-C01: native packet registry and codec oracle, pinned fixtures and crate skeleton`); этот handoff — следующим коммитом, его SHA выводится из HEAD.
+- Файлы: `tools/oracle/src/NetworkCodecOracle.java`, `tools/oracle/network_codec_corpus.py`, `tests/fixtures/network/{input.tsv,native.tsv,registry.tsv,provenance.json,audit.json}`, `tests/python/test_network_codec_corpus.py`, корневые `Cargo.toml`/`Cargo.lock`, `crates/beta-protocol/{Cargo.toml,src/lib.rs,src/codec.rs,src/connection.rs,src/packet.rs,src/registry.rs}`, `docs/tasks/status/codex.json`, этот handoff.
+- Доработки WIP: исправлен `findField` (lookup полного иерархии классов вместо остановки на `ki`), исправлен SHA-256 класса `nz` (реальный `53890c540e0032ba32c2e1b284913759e4b2b707c5ad21395731188682bbe71e`), зафиксировано расхождение `0x08 eu` = i16 в wire (`readShort`/`writeShort` в байткоде), исправлена ошибка приоритета `%` при построении пути `src/%s.rs` в `tests/python/test_network_codec_corpus.py`.
+- Что сделано: registry — для id 0..255 через `ki.a(id)`, проверка `c()==id`, направления через рефлексию `ki.c`/`ki.d`; 57 строк (36 clientbound-only, 7 serverbound-only, 14 bidirectional). codec — инстанс только через `ki.a(id)`, поля рефлексией по имени, сериализация `ki.a(packet, DataOutputStream)`, десериализация `ki.a(DataInputStream, side)`; stream — склейка codec-кейсов без length-prefix, разбор до `null`; reject/truncated — неверная сторона, id 0x1A, строка сверх max, отрицательная длина, битый zlib для 0x33, обрезанный payload; stdout bootstrap (`Reached end of stream`) подавляется, в TSV не попадает. Лимиты: ef d/e/f ∈ 1..16, h = длина сжатых данных ≤ 4096, wu f ≤ 8 с |c|=|d|=|e|=f; ≤2 stream, ≤8 reject/truncated.
+- Точные команды и результаты (exit 0 при PASS):
+  - `python3 tools/oracle/network_codec_corpus.py --live --write` → PASS; два независимых JVM-прогона побайтово идентичны; фикстуры записаны.
+  - `python3 tools/oracle/network_codec_corpus.py` → PASS (проверка закреплённых фикстур и модели).
+  - `python3 tools/oracle/network_codec_corpus.py --live` → PASS (живой вывод совпадает с фикстурами).
+  - `python3 -m unittest tests.python.test_network_codec_corpus -v` → **PASS: 14 тестов**.
+  - `cargo build --locked --offline -p beta-protocol` → PASS.
+  - `cargo fmt --all -- --check` → PASS.
+  - `git diff --check` → PASS.
+- Counts: input_cases 42 (codec 33, stream 2, reject 6, truncated 1), registry_rows 57 (clientbound_only 36, serverbound_only 7, bidirectional 14); все 21 in-scope пакетов покрыты codec-кейсами.
+- Fixture SHA-256: input `d04580fcae963df30237f6ea84151e450d2df10c585dc2e51f457f56bf6b751a`, native `c744230b1c5f2067e155e31ff41b831f5faf59f4cd9fd28ab1c872efa50aa88e`, registry `ed098325f300f36b6d7e18693809a76b675b5e036277c7500cbdc238e58f68ed`, provenance `01aefeb94c57d32dbf4d013fc2f3d1c07b4574a816af96c13f807ca67854f151`, audit `c66ed709b97acb456ad157af28334e5d5d0be63b646923f5d22ae5bd1cda1d85`, oracle source `071768f157edfcc9d835d43fb9d460be2cc369600a5706556711ad9b4a74b343`; JAR `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`.
+- Что доказано: байткод `ki/ti/pf/nb/wz/gg` и 21 класс пакетов закреплены (SHA-256 классов, javap-сигнатуры, CodeSource = закреплённый JAR); поведение пакетов сверено с независимой Python-моделью (wire-байты, поля, 0x33 inflate с h/g несогласованностью, 0x34 f/|c|/|d|/|e|, усечения i16/u8/i8, raw-bit f32/f64, NaN canonicalization, surrogate строки); две JVM-прогона идентичны; guard-тесты отклоняют изменение JAR SHA, class hash, отсутствие/лишние/reordered строк, одиночные мутации полей, и превращение truncated в error.
+- Ограничения: codec покрывает только 21 из 57 пакетов; серверной стороны нет (Server JAR отсутствует); A01 (Rust packet/registry/codec), A02 (connection loop) и C02 (runner) не реализованы; skeleton крейта не содержит реализации; полный `python3 tools/check.py` не запускался (делает координатор в C03).
+- Следующий шаг: координатору принять `5a5d465…` как доставку NET-001-C01; следующие задачи — NET-001-A01, NET-001-A02, NET-001-C02.
+
 ## MENU-PARITY-001-C02 (M6–M8) — pixel policy v1, парное native/Rust сравнение: вердикт FAIL (эта сессия)
 
 - Задача: `MENU-PARITY-001-C02`, пункты M6–M8 из
