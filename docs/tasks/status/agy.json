@@ -532,6 +532,18 @@
         "cargo fmt --all -- --check; git diff --check → PASS",
         "Native query detail: sn.k_ uses eq.b(0,-0.4,0) to contract Y, then eq.e(0.001,0.001,0.001) to contract all faces; strict fixture stays unchanged"
       ]
+    },
+    "PRESENT-001-A01": {
+      "state": "done",
+      "summary": "Реализована Rust-математика шести анимаций Beta 1.7.3 (cg/if/vs/oh/hs/sd) с полями оригинала и JavaRandom-протоколом C01; все 1152 SHA-256 кадра и 10 полных кадров совпали с native fixtures. В viewer добавлено обновление mip 0 terrain-атласа (16x16 плитки по pinned icon, if/oh 2x2) один раз за отрисованный кадр через queue.write_texture; остальные плитки не меняются.",
+      "checks": [
+        "cargo test --locked --offline -p beta-viewer --all-targets → PASS: 252 passed, 0 failed, 3 ignored (bin; включая 5 новых texture_animation тестов), 133 lib, 14 loader и все остальные цели",
+        "1152/1152 native frame SHA-256 и 10/10 pinned full frames совпали (6 types x 3 seeds x 64 frames; hs seed-independent); mutation-тест отвергает неверный seed/type/frame",
+        "Atlas-тест на synthetic 256x256 RGBA: 12 плиток (cg/if/hs/sd/vs/oh, if/oh 2x2) записаны по pinned icon, все прочие плитки byte-identical",
+        "cargo fmt --all -- --check → PASS; git diff --check → PASS",
+        "cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings → PASS",
+        "Fixtures не изменялись: native.tsv c752a143…c058, frames.tsv 19720acd…59bea, audit.json 1616a809…cece27; полный tools/check.py намеренно не запускался"
+      ]
     }
   }
 }

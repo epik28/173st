@@ -1,5 +1,90 @@
 # Отчёт Gemini / agy
 
+## PRESENT-001-A01 — Rust texture-animation math и mip-0 atlas update в viewer (эта сессия)
+
+- Задача: `PRESENT-001-A01` только (C02 acceptance не выполнялся).
+  Worktree `/home/andrew/173st/present-a01`, ветка `agents/present-a01`;
+  модель SubQ Savant 1.4 Free (opencode), без делегирования. Предпосылка
+  `PRESENT-001-C01` принята и не переоткрывалась: fixtures не изменялись
+  (SHA-256 после работы: `native.tsv`
+  `c752a143eb2f7efb1bc6a2dd76bb184a1d0afcd87d7ea471d44f92c471a4c058`,
+  `frames.tsv` `19720acdb2ec2a0680512262bf3922ffbde7a12654f35e15ba1d4c3ef2759bea`,
+  `audit.json` `1616a80969aa526d201499ad6f4464532bd382817b9309e041a7ff5b76cece27`
+  — совпадают с пинами C01). Чужие worktree/refs не трогались.
+- **SHA коммита с кодом: `369db21e4ab92370fcf1bb836f55e42fe3a90f80`**
+  (`PRESENT-001-A01: Rust texture animation math and mip-0 atlas update`).
+  Этот handoff и status-запись зафиксированы следующим коммитом; его SHA
+  выводится Git.
+- Прочитаны полностью раздел A01 `docs/tasks/PRESENT-001.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/handoffs/agy.md`/`codex.md`,
+  `tests/fixtures/texture_animation/provenance.md`,
+  `tools/oracle/texture_animation_audit.py`,
+  `tools/oracle/src/TextureAnimationOracle.java`; байткод `aw, ji, in, uu,
+  cg, if, hs, sd, vs, oh` сверен `javap -p -c -constants` по закреплённому
+  JAR (SHA `af1fa04b…db4c`, только чтение).
+- Файлы: новый `crates/beta-viewer/src/texture_animation.rs`; в
+  `crates/beta-viewer/src/main.rs` только `mod texture_animation;`, поле
+  `App.texture_animation`, инициализация от world seed, поле
+  `Gpu.terrain_texture` и per-frame хук с `queue.write_texture`; этот
+  handoff, `docs/tasks/status/agy.json`. `lib.rs`, фикстуры, oracle,
+  Python-тесты, очередь, `Cargo.toml`/`Cargo.lock` и native assets не
+  изменялись.
+- Что сделано:
+  - `TextureFxKind` для шести классов с pinned обфусцированными именами
+    (`native_name`/`from_native_name`), pinned icon (237/238/14/31/205/206)
+    и `aw.e` tile-grid (1, кроме `if`/`oh` — 2).
+  - `TextureFx` хранит поля `aw` (`image: [u8;1024]`, `icon`, `tiles`,
+    `fancy = aw.c`) и per-kind state ровно по полям оригинала:
+    `cg/if/vs/oh` — `g,h,i,j: [f32;256]` (у `if`/`oh` ещё счётчик `k`);
+    `hs` — `g: i32` + `h: [[u8;1024];32]`; `sd` — `g,h: [f32;320]`.
+  - `tick(&mut JavaRandom)` воспроизводит `aw.a()V` каждого класса в
+    порядке операций байткода: f32-арифметика как в Java (IEEE
+    round-to-nearest, `f2i` = Rust `as i32`), `Math.random()` =
+    `nextDouble`, `in.a` = `beta_core::math::sin`; `hs` игнорирует
+    переданный генератор, его `new Random(100L)` строит 32 кадра в
+    конструкторе (локальная переменная, как в оригинале).
+  - Atlas: `TextureAnimations::tick_frame(&mut atlas) -> Vec<AtlasTile>`
+    тикает все шесть анимаций один раз, пишет `e x e` плиток 16x16 по
+    pinned icon index в сохранённый 256x256 RGBA terrain image и отдаёт
+    плитки для upload. В `frame()` viewer хук стоит после получения `Gpu`
+    (один раз за отрисованный кадр, вне `focused`-ветки) и пишет каждую
+    плитку в mip 0 через `queue.write_texture`; mip’ы не перегенерируются,
+    потому что sampler зажимает LOD в 0. `aw.c` остаётся false — в viewer
+    нет настройки fancy graphics.
+- Точные команды и результаты на чистой `369db21`:
+  - `cargo test --locked --offline -p beta-viewer --all-targets` →
+    **PASS**: bin `252 passed, 0 failed, 3 ignored` (включая 5 новых
+    `texture_animation` тестов), lib `133`, loader `14`, остальные цели
+    без падений;
+  - `cargo fmt --all -- --check` → PASS; `git diff --check` → PASS;
+  - `cargo clippy --locked --offline -p beta-viewer --all-targets --
+    -D warnings` → PASS (exit 0);
+  - полный `python3 tools/check.py` намеренно не запускался (запрещён
+    назначением; его выполняет координатор в C02).
+- Что доказано: все **1152/1152** строки `native.tsv` (6 types × 3 seeds ×
+  64 frames; SHA-256 каждого 1024-байтного `aw.a`) и все **10/10**
+  pinned full frames из `frames.tsv` совпали побайтово: `cg/if/vs/oh`
+  повторяют последовательность `Math.random()` (256 nextDouble за кадр,
+  у `sd` 64), `hs` не зависит от seed и совпал на обоих краях 32-кадрового
+  периода (кадр 0 и 31). Тест-мутация отвергает неверный seed/type/frame и
+  подменённый кадр. Atlas-тест: ровно 12 плиток (1+4+1+1+1+4) записаны по
+  pinned icon positions, остальные плитки synthetic-атласа byte-identical.
+  Unit-тесты компонента сами по себе приёмкой не являются — C02 проверяет
+  интеграцию.
+- Ограничения: число кадров зависит от render rate (native тикает раз за
+  отрисованный кадр; фикстура пинит кадры, а не время). Визуальный паритет
+  не заявлен: сравнение идёт по 1024-байтным изображениям и SHA-256, а не
+  по пикселям на экране; fancy-graphics ветка (`aw.c = true`) реализована
+  по байткоду, но фикстурой не покрыта (oracle не исполняет
+  `aw.a(ji)V`); совместная последовательность RNG шести анимаций в viewer
+  детерминирована seed’ом мира и не претендует на native unseeded порядок;
+  atlas upload проверен unit-тестом на CPU и компиляцией хука, живой
+  GPU-прогон — только C02 smoke. Мир/сохранения не изменяются.
+- Следующий шаг: координатору принять `369db21…` и handoff-коммит; C02
+  выполняет интеграцию и приёмку (viewer smoke при разрешении guard’а,
+  сверка call site раз в кадр, изменение только шести анимированных
+  плиток).
+
 ## NET-001-A02 — клиентский connection loop: TCP, mp/nz handshake, 20-тиковый lz (эта сессия)
 
 - Задача: `NET-001-A02` только (C02 strict runner не выполнялся). Worktree
