@@ -1,5 +1,93 @@
 # Отчёт Gemini / agy
 
+## PRESENT-002-A01 — Rust particle state и физика xn/qu/gy/qm (эта сессия)
+
+- Задача: `PRESENT-002-A01` только (A02 billboard renderer и C02 не
+  выполнялись). Worktree `/home/andrew/173st/present002-a01`, ветка
+  `agents/present002-a01`; модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Предпосылка `PRESENT-002-C01` принята и не
+  переоткрывалась: fixtures не изменялись (`native.tsv` SHA-256 после
+  работы `636d1627a6a13b67523e249e2b0e07c1d1a803df6697202469037cd4254056e5`
+  — совпадает с пином C01; `spawn.tsv`/`render.tsv` не читались).
+  Чужие worktree/refs/status не трогались; `docs/tasks/status/agy.json`
+  не изменялся (владение этой сессии его не включает).
+- **SHA коммита с кодом: `dc222d444cdb1d8d7b7e524c0ebd82cb8c29cc48`**
+  (`PRESENT-002-A01: Rust particle state and physics for xn/qu/gy/qm`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью `docs/tasks/PRESENT-002.md` (раздел A01),
+  `AGENTS.md`, `docs/workflow.md`, обе handoff-цепочки,
+  `tests/fixtures/particles/provenance.md`,
+  `tools/oracle/particles_audit.py`, `tools/oracle/src/ParticleOracle.java`.
+  Байткод `xw`, `xn`, `qu`, `gy`, `qm`, `sn`, `dn`, `in` сверен
+  `javap -p -c -constants` по закреплённому JAR
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`
+  (только чтение; JAR не изменялся).
+- Файлы: новый `crates/beta-core/src/particles.rs`, одна строка
+  `pub mod particles;` в `crates/beta-core/src/lib.rs`, этот handoff.
+  Другие файлы не изменялись; новых зависимостей нет.
+- Что сделано:
+  - `ParticleKind` ровно для четырёх pinned native имён (`Xn/Qu/Gy/Qm`);
+    `from_native_name` возвращает `None` для остальных direct subclasses
+    и `sy` (`not_implemented`, без приближения); `layer()` повторяет
+    `xw.c_()` (0 для xn/qu/gy, 1 для qm).
+  - `ParticleState` с pin-полями: position, previous_position, motion,
+    age, max_age, texture, size, rgb, gravity, c, d, on_ground, dead,
+    layer. Движение идёт через `motion::MotionState`/`move_entity`
+    (порт `sn.b(DDD)`); bbox частицы 0.2 x 0.2, `y_offset=0.1f`,
+    step height 0, `allow_slide=true`; `qu` ставит `no_clip=true`
+    (`bq=true` в native конструкторе).
+  - `spawn(kind, seed, position, motion, block)` повторяет native
+    конструкторы в порядке байткода с двумя независимыми
+    `JavaRandom`, засеянными одним `seed`: поток `Math.random()` и
+    `sn.bs`. `ParticleBlock { texture, gravity }` подаёт `xw.b =
+    uu.a(0, metadata)` и `xw.h = uu.bz` для qm (constructor variation
+    `qm.o` в состояние не входит).
+  - `tick(&mut self, colliders)` повторяет `xw.w_()` плюс override
+    подкласса в точном порядке. Существенные native-детали, снятые с
+    байткода: сравнение смерти это `if (e++ >= f)`, т.е. по возрасту до
+    инкремента (K() только ставит `be`, исполнение продолжается);
+    `xn.<init>` передаёт в `xw.<init>` нулевое движение и добавляет
+    настоящее уже после `*0.1`; `qu` вычисляет и отбрасывает jitter
+    позиции, но всё равно потребляет шесть `sn.bs` float; `qu`
+    no-clip; `qm` не переопределяет `w_`.
+  - `ParticleSystem`: четыре слоя, `add` кладёт по `layer`, при
+    заполнении (>= 4000) удаляет индекс 0, затем добавляет; `tick`
+    тикает каждый элемент по порядку и сразу удаляет мёртвых
+    (`dn.a()V`), `clear` повторяет `dn.a(fd)`.
+- Точные команды и результаты на чистом `dc222d4`:
+  - `cargo test --locked --offline -p beta-core particles` → **PASS**:
+    `5 passed, 0 failed` (replay 808 строк, wrong seed/type/tick,
+    not_implemented, слои/лимит 4000, post-death continuation);
+  - `cargo test --locked --offline -p beta-core --lib` → **PASS**:
+    `295 passed, 0 failed`;
+  - `cargo test --locked --offline -p beta-core` → все цели PASS,
+    0 failed;
+  - `cargo clippy --locked --offline -p beta-core --all-targets --
+    -D warnings` → PASS, exit 0;
+  - `cargo fmt --all -- --check` → PASS, exit 0;
+  - `git diff --check` → PASS, exit 0;
+  - полный `python3 tools/check.py` намеренно не запускался (запрещён
+    назначением A01; его выполняет C02).
+- Сравнение с native: **все 808/808 строк `native.tsv` совпали
+  побитово** (8 сценариев x 101 состояние: initial + 100 тиков, включая
+  тики после смерти). Сравнивались все 24 колонки каждой строки:
+  9 f64 raw bits (позиция, скорость, prev), 2 boolean, 3 int (tex, age,
+  max_age), 7 f32 raw bits (c, d, g, h, i, j, k). Никаких допусков нет;
+  мутационный тест доказывает, что неверный seed, тип или tick
+  отвергаются.
+- Ограничения: только 4 типа `EntityFX` и по одному варианту
+  конструктора; остальные subclasses и `sy` — `not_implemented`.
+  Collision-запросы мира моделируются только переданным списком
+  `Aabb` (fixture — all-air stub, поэтому replay идёт с пустым
+  списком); block-based запросы `fd` вне `move_entity` не
+  воспроизводятся. `spawn.tsv`/`render.tsv` не читаются, block-destroy
+  spawn и billboard geometry остаются A02/C02. `qm.o` (texture
+  variation) и `qm.a(III)` (rgb от block) в состояние не входят.
+  Unit-тесты компонента сами по себе не являются приёмкой.
+- Следующий шаг: координатору принять `dc222d4…` и этот handoff;
+  A02 реализует billboard mesh против `render.tsv` поверх этого
+  `ParticleState`, затем C02 выполняет `python3 tools/check.py`.
+
 ## LIGHT-UPDATE-002-A01 — native light queue в production relight (эта сессия)
 
 - Задача: `LIGHT-UPDATE-002-A01` по приложению «контракт LIGHT-UPDATE-002-A01»
