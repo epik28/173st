@@ -401,6 +401,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         app.camera.yaw = -yaw.to_radians();
         app.camera.pitch = -pitch.to_radians();
     }
+    log_debug!(
+        "viewer.start",
+        "camera_yaw_degrees={} camera_pitch_degrees={} forward={:?}",
+        app.camera.yaw.to_degrees(),
+        app.camera.pitch.to_degrees(),
+        app.camera.forward().to_array()
+    );
     event.run_app_on_demand(&mut app)?;
     Ok(())
 }
