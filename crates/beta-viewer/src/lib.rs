@@ -23,6 +23,7 @@ pub mod save_compositor;
 pub mod save_publish;
 pub mod save_snapshot;
 pub mod save_transaction;
+pub mod sound_events;
 pub mod suffocation_runtime;
 pub mod water_runtime;
 pub mod world_select;
