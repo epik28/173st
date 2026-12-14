@@ -918,7 +918,7 @@ def run_region(root=ROOT, timeout=60):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("group", choices=("list", "rng", "rng-extended", "chunk", "nbt", "region", "world", "view", "math", "java", "geometry", "movement", "color", "light", "fluid", "block", "items", "worldgen", "entities", "entities-render", "water-tick", "water-schedule", "fluids-tick", "crafting", "populate", "furnace", "durability", "save", "ticks-queue", "ticks-random", "ticks-fire", "ticks-mushroom", "death-respawn", "dimensions", "redstone"))
+    parser.add_argument("group", choices=("list", "rng", "rng-extended", "chunk", "nbt", "region", "world", "view", "math", "java", "geometry", "movement", "color", "light", "fluid", "block", "items", "worldgen", "entities", "entities-render", "water-tick", "water-schedule", "fluids-tick", "crafting", "populate", "furnace", "durability", "save", "ticks-queue", "ticks-random", "ticks-fire", "ticks-mushroom", "death-respawn", "dimensions", "redstone", "network"))
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--timeout", type=float, default=60, help="per-process timeout in seconds")
     args = parser.parse_args(argv)
@@ -959,6 +959,7 @@ def main(argv=None):
         print("ticks-mushroom: TICKS-001-C02 native tl.a mushroom ticks; requires ticks_mushroom_probe")
         print("death-respawn: SURVIVAL-001 native damage ordering, death timers/drops and respawn; requires death_probe")
         print("dimensions: DIMENSIONS-001 native portal/travel/transport and weather multi-tick; requires dimensions_probe")
+        print("network: NET-001 native registry and 21-packet codec corpus; requires network_probe and the pinned client JAR")
         return 0
     try:
         if args.group == "region":
@@ -1054,6 +1055,9 @@ def main(argv=None):
         elif args.group == "dimensions":
             from dimensions_run import run_dimensions
             report, path = run_dimensions(timeout=args.timeout)
+        elif args.group == "network":
+            from network_run import run_network
+            report, path = run_network(timeout=args.timeout)
         else:
             report, path = run_rng(timeout=args.timeout, suite=args.group)
     except (OSError, ValueError) as error:
