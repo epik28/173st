@@ -1,5 +1,299 @@
 # Отчёт Codex
 
+## LIGHT-UPDATE-002-C01-EXT (продолжение 5) — решающий rotation-эксперимент (эта сессия)
+
+- Задача: продолжение `LIGHT-UPDATE-002-C01-EXT` с `06f1de0`; ветка
+  `agents/light-c01-ext`, worktree `/home/andrew/173st/light-c01-ext`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. Production viewer не
+  редактировался.
+- **SHA коммита с кодом/тестами: `5a26f40a08db8b58c263ca17932184d18b8039c4`**
+  (`LIGHT-UPDATE-002-C01-EXT: diagnostic forced-pose box opening`); этот
+  handoff зафиксирован следующим коммитом.
+- Принято замечание координатора: ориентация Rust корректна
+  (`camera_yaw_degrees=449.39984`, `camera_pitch_degrees=64.35005`, forward
+  `(0.432848, 0.9014555, 0.004534171)` = native-формула для yaw=-89.4,
+  pitch=-64.35). Утверждение «yaw теряется» не повторяется.
+- Native saved-pre кадр фиксирован (`1e586b34…beb7`); патчился только
+  `Rotation` в disposable `level.dat` (Pos не менялся).
+
+### Полная таблица rotation-вариантов (метрика та же: edge maps, world-only маска, ±16 px)
+
+| native-on-load Rotation (yaw, pitch) | best shift | best NCC | NCC(0,0) | global 1/8 NCC @ (dx,dy) |
+| --- | --- | --- | --- | --- |
+| saved (-449.40, -64.35) | [-16, -16] | 0.0289 | -0.0021 | 0.955 @ (-736, 72) |
+| (0, 0) | [9, -14] | **0.0682** | 0.0472 | 0.872 @ (-736, 80) |
+| (0, pitch) = (0, -64.35) | [-3, 14] | 0.0068 | -0.0115 | 0.612 @ (88, 96) |
+| (yaw, 0) | [5, -1] | 0.0085 | 0.0015 | 0.749 @ (-784, -64) |
+| (-yaw, pitch) | [16, 12] | 0.0015 | -0.0110 | 0.789 @ (-784, -96) |
+| (yaw, -pitch) | [-4, -16] | 0.0264 | 0.0164 | 0.445 @ (776, -56) |
+| (-yaw, -pitch) | [-11, 16] | 0.0117 | -0.0030 | 0.879 @ (-784, -96) |
+| (yaw+180, pitch) | [-3, 16] | -0.0033 | -0.0262 | 0.763 @ (-784, -96) |
+| (yaw, pitch+180 clamp 90) | [-13, -8] | -0.0044 | -0.0152 | 0.262 @ (616, 96) |
+
+**Какой native-on-load rotation подходит: ни один.** Локально максимум
+0.0682 у (0,0), что далеко ниже 0.6; (0,pitch) хуже saved. Гипотеза «native
+рендерил yaw≈0» числами не подтверждается: смена yaw-входа почти не двигает
+глобальный x-пик (у большинства вариантов он у -736…-784), т.е. глобальный
+максимум не чувствителен к yaw и, вероятно, не отражает истинное соответствие.
+При уже доказанно корректной ориентации Rust это указывает на
+проекцию/масштаб (FOV) или состояние native на момент кадра, а не на знак
+rotation.
+
+### Landmark evidence
+
+| кадр | horizon row | top third | bottom third | full mean |
+| --- | --- | --- | --- | --- |
+| native saved-pre | 82 | 0.523 | 0.198 | 0.332 |
+| Rust saved | 118 | 0.563 | 0.153 | 0.341 |
+| Rust (0,0) | 104 | 0.453 | 0.300 | 0.325 |
+| Rust (0,pitch) | 457 | 0.253 | 0.272 | 0.258 |
+| Rust (yaw,0) | 60 | 0.171 | 0.264 | 0.233 |
+
+Средние по третям у saved и (0,0) близки к native, но горизонт и структура не
+совпадают; ни один вариант не даёт одновременного совпадения яркости и
+горизонта.
+
+### Pinned diagnostic (только для C01, production не использует)
+
+Добавлен `--force-open-box` в `light_replay_pose_check.py`: после подготовки
+disposable-мира он вычищает Blocks в точном боксе `saved_player` (радиус
+`f64::from(0.6_f32/2.0)`, eye offset `f64::from(1.62_f32)`), чтобы
+production safety gate принял точную native readback позу. Это меняет сцену
+и никогда не используется production.
+
+- Native readback: Pos `(-8.3, 64.62, -4.5)`, Rotation `(0,0)`.
+- Rust после forced-бокса: `start_position=[-8.300000011920929, 63.0, -4.5]`,
+  камера eye 64.62 — поза действительно принята.
+- Пара: best shift `[-3, 15]`, NCC **0.0229**, NCC(0,0) -0.0074, accepted
+  False; global 1/8 0.363 @ (368, 32). Native кадр почти чёрный
+  (full mean 0.048, horizon 456), Rust 0.211 (horizon 155), потому что
+  вычищенные блоки открывают вид. Диагностика подтверждает механизм позы, но
+  для сравнения света непригодна.
+
+### Cluster verdict
+
+Ни одна пара не принята (NCC < 0.6, |dx|,|dy| > 4) → Rust-only тёмные
+кластеры не классифицируются; **user frame not reproduced**.
+
+### Команды/проверки
+
+- `python3 tools/oracle/light_replay_pose_check.py --rotation <YAW> <PITCH>
+  --output artifacts/light-replay/rot-<name>`; вариант с forced-боксом:
+  `--position <X Y Z> --rotation <YAW PITCH> --force-open-box --output …`.
+- `python3 -m unittest tests.python.test_light_replay_pose
+  tests.python.test_light_replay_frame tests.python.test_light_replay_native_pair -v`
+  → **19 PASS**; `git diff --check` → PASS. Полный `tools/check.py` не
+  запускался.
+- Сырые кадры и `rotation-full.json` остаются в игнорируемом
+  `artifacts/light-replay/`.
+
+### Ограничения
+
+- Одна сцена и одна native-поза; global 1/8 — диагностика, официальная метрика
+  ±16 px; translation-only; HUD/рука/toast/crosshair замаскированы.
+- FOV/scale нельзя проверить без правки production (`Camera::new(..., 70.0,
+  ...)` в `main.rs`); native состояние на момент кадра недоказуемо.
+- Forced-бокс меняет сцену, поэтому его NCC не является световым сравнением.
+- Native физика вне scope; GPU-публикация проверяется только итоговым кадром.
+
+### Следующий шаг
+
+Рекомендация: закрыть C01 с формулировкой «user frame not reproduced».
+A01/координатору передать: (a) аудит FOV/projection в `main.rs` при уже
+корректной ориентации; (b) политику для native-поз внутри блоков. После
+production-изменения повторить saved-пару с теми же порогами.
+
+## LIGHT-UPDATE-002-C01-EXT (продолжение 4) — замкнутый контур «native readback → Rust input» (эта сессия)
+
+- Задача: продолжение `LIGHT-UPDATE-002-C01-EXT` с `9d4d389`; ветка
+  `agents/light-c01-ext`, worktree `/home/andrew/173st/light-c01-ext`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. Production viewer не
+  редактировался.
+- **SHA коммита с кодом: `b4be203cfa2714efad16e1ba03a4d99e384cd8dc`**
+  (`LIGHT-UPDATE-002-C01-EXT: position+rotation pose variant mode`); этот
+  handoff зафиксирован следующим коммитом.
+- **Поправка к прошлому handoff**: координатор по viewer-логу установил, что
+  ориентация Rust корректна (`camera_yaw_degrees=449.39984`,
+  `camera_pitch_degrees=64.35005`, forward `(0.432848, 0.9014555, 0.004534171)`
+  = native-формула для yaw=-89.4, pitch=-64.35). Прежний вывод «yaw теряется»
+  снят и здесь не повторяется.
+- Файлы: `tools/oracle/light_replay_pose_check.py` (диагностический
+  `--position X Y Z` в дополнение к `--rotation`), этот handoff.
+
+### Замкнутый контур
+
+Native кадры и readback берутся из тех же сессий, что и раньше
+(`native-saved-pre`, `native-pinned-pre`); readback читается из записанного
+`level.dat`. Точная финальная поза патчится в disposable-копию и снимается Rust:
+
+```sh
+python3 tools/oracle/light_replay_pose_check.py --position <X Y Z> \
+  --rotation <YAW PITCH> --output artifacts/light-replay/closed-<name>
+python3 tools/oracle/light_replay_frame_capture.py --tag closed-<name> \
+  --pre-world artifacts/light-replay/closed-<name> \
+  --post-world artifacts/light-replay/closed-<name>
+```
+
+| пара | native final readback (Pos / Rotation) | Rust input | Rust actual start_position | best shift | best NCC | NCC(0,0) | global 1/8 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| closed-saved | (-2.039413916356021, 68.62000000476837, 0.22906059360328415) / (-89.399841, -64.350052) | то же | [-2.039413916356021, 67.0, 0.22906059360328415] / [-89.39984, -64.35005] | [-16, -16] | 0.0289 | -0.0021 | 0.955 @ (-736, +72) |
+| closed-pinned | (-8.300000011920929, 64.62000000476837, -4.5) / (0, 0) | то же | **[-8.5, 64.0, -4.5]** (safety fallback) | [11, 10] | 0.0449 | -0.0017 | 0.400 @ (-216, -96) |
+
+- saved: финальный readback **точно равен** исходной pinned-позе
+  (Pos и Rotation по модулю 360), т.е. гипотеза «native сдвинулся во время
+  захвата» для saved не подтверждается. Rust действительно ввёл эту позу
+  (`start_position` = eye−1.62, `saved_rotation` тот же). NCC всё равно 0.0289.
+- pinned/standing: финальная native поза отличается от входа на
+  `(+0.2, -1.0, 0)`; Rust её **не принял** (`position_from_player` отвергает
+  бокс, пересекающий песок) и отрендерил safe spawn `[-8.5, 64.0, -4.5]`,
+  поэтому пара несравнима по построению.
+
+### Landmark/residual диагностика
+
+| пара | native horizon / top / bottom / full | Rust horizon / top / bottom / full |
+| --- | --- | --- |
+| closed-saved | 82 / 0.523 / 0.198 / 0.332 | 118 / 0.563 / 0.153 / 0.341 |
+| closed-pinned | 456 / 0.047 / 0.045 / 0.048 | 230 / 0.425 / 0.621 / 0.471 |
+
+- saved: средние яркости и трети очень близки (Δ ≤ 0.045), вертикальный профиль
+  строк NCC 0.903 при dy=0; но глобальный 2D-максимум требует ≈ −736 px по x
+  (≈88.5° при 8.32 px/град). Это не масштаб/FOV и не позиция (readback равен
+  входу) и не потеря ориентации камеры (установлено координатором); остаётся
+  image-space расхождение view/projection или состояние native на момент
+  кадра, вне моих файлов.
+- pinned: native почти чёрный (0.048), Rust яркий (0.471) — доминирует различие
+  позиции из-за safety fallback, а не проекция.
+
+### Cluster verdict
+
+Ни одна пара не принята (NCC < 0.6) → Rust-only тёмные кластеры не
+классифицируются; **user frame not reproduced**. Для saved чисел достаточно,
+чтобы исключить позицию и знак pitch; для pinned нужен сначала общий вход.
+
+### Ограничения
+
+- Native frame и readback переиспользованы из одной сессии; повторный native
+  прогон может дать другую анимацию, но тот же readback.
+- Одна сцена; глобальный поиск на 1/8 разрешении — диагностика, официальная
+  метрика остаётся ±16 px; translation-only; HUD/рука/toast/crosshair
+  замаскированы; GPU-буферы не снимаются.
+- `position_from_player` намеренно не пускает позу внутри блоков; native
+  финальная поза стоит внутри песка, поэтому закрыть pinned-пару без
+  production-решения нельзя.
+
+### Следующий шаг
+
+Координатору/A01: (a) решить политику для финальной native позы внутри блока
+(игрушечный safety gate vs воспроизведение); (b) при уже доказанной корректной
+камере разобрать view/projection или состояние native на момент захвата для
+saved-пары. После production-правки повторить замкнутый контур с теми же
+порогами. C01 остаётся открытым.
+
+## LIGHT-UPDATE-002-C01-EXT (продолжение 3) — изоляция конвенции камеры экспериментом (эта сессия)
+
+- Задача: продолжение `LIGHT-UPDATE-002-C01-EXT` с `ec92d77`; ветка
+  `agents/light-c01-ext`, worktree `/home/andrew/173st/light-c01-ext`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. Production viewer не
+  редактировался.
+- **SHA коммита с кодом/тестами: `4e7708c2de1edbecabe9bf8505929dc77f4bc40d`**
+  (диагностический режим `--rotation` в `light_replay_pose_check.py`); этот
+  handoff зафиксирован следующим коммитом.
+- Файлы: `tools/oracle/light_replay_pose_check.py` (новый диагностический
+  режим `--rotation YAW PITCH --output DIR`), этот handoff.
+
+### Постановка эксперимента
+
+Native saved-pre кадр зафиксирован:
+`artifacts/light-replay/native-saved-pre/world-preview.png`, SHA-256
+`1e586b34…beb7` (Pos `(-2.0394, 68.62, 0.2291)`, Rotation
+`(-449.3998, -64.3501)`). Для Rust патчился только `Rotation` в disposable
+`level.dat` (Pos не менялся), каждый вариант снят через
+`light_replay_frame_capture.capture` при 854x480/gui1, метрика та же
+(edge maps, world-only маска, поиск ±16 px).
+
+### Таблица вариантов (±16 px, пороги |dx|,|dy| <= 4, NCC >= 0.6)
+
+| вариант | Rotation (yaw, pitch) | best shift | best NCC | NCC(0,0) |
+| --- | --- | --- | --- | --- |
+| saved | (-449.40, -64.35) | [-16, -16] | 0.0289 | -0.0021 |
+| -yaw | (449.40, -64.35) | [16, 12] | 0.0015 | -0.0110 |
+| -pitch | (-449.40, 64.35) | [-4, -16] | 0.0264 | 0.0164 |
+| -yaw,-pitch | (449.40, 64.35) | [-11, 16] | 0.0117 | -0.0030 |
+| yaw+180 | (-269.40, -64.35) | [-3, 16] | -0.0033 | -0.0262 |
+| pitch+180 (clamp 90) | (-449.40, 90.00) | [-13, -8] | -0.0044 | -0.0152 |
+| saved, Pos.y-1 (extra) | (-449.40, -64.35) | [9, -4] | 0.0494 | 0.0378 |
+| saved, Pos.y+1 (extra) | (-449.40, -64.35) | [8, 10] | 0.0234 | 0.0151 |
+
+Ни один вариант не достигает 0.6; максимум 0.0494 у Pos.y-1. Диапазон ±16 px
+слишком узок: реальный сдвиг много больше (ниже).
+
+### Landmark-диагностика (почему ±16 недостаточно)
+
+- 1D-профили: строки native vs saved NCC **0.903 при dy=0**; столбцы — 0.552 на
+  границе поиска dx=-200.
+- Глобальный 2D-поиск на 1/8 разрешении (расширение только для диагностики):
+  **saved NCC 0.955 при (dx, dy) = (-736, +72)**, `pos y+1` 0.951 при
+  (-728, +72), `-yaw` 0.789, `-yaw,-pitch` 0.879, `-pitch` 0.445,
+  `pitch+180` 0.262, `pos y-1` 0.395.
+- 736 px при горизонтальном FOV ≈ 102.6° (FOV_y 70°, 854x480) и ≈8.32 px/град
+  даёт ≈88.5°, что в пределах оценки совпадает с |saved yaw| = 89.4°. То есть
+  viewer рендерит yaw ≈ 0 вместо сохранённого -89.4°, а не меняет знак.
+- Landmark-строки: native horizon_row 82, top/bottom/full mean
+  0.523/0.198/0.332; saved Rust — 118 и 0.563/0.153/0.341. Вертикальный
+  профиль совпадает хорошо (dy=0), остаток dy≈72 px мал по сравнению с
+  горизонтальным промахом; сдвиг Pos.y на ±1 его не объясняет.
+
+### Какой mapping подходит
+
+Правильный вход — **saved Rotation без инверсий** (лучший глобальный NCC
+0.955). Проблема не в знаке yaw/pitch и не в FOV/масштабе, а в том, что
+отрендеренный yaw ≈ 0, а не -89.4°: сохранённый yaw теряется после входа в мир.
+Это не harness/pose-input: `level.dat` содержит точные значения, а viewer log
+печатает `saved_rotation=Some([-449.39984, -64.35005])`.
+
+### Требуемая правка production (не редактировалась)
+
+- Файл: `crates/beta-viewer/src/main.rs`.
+- Точки: startup ~395-402 (yaw/pitch применяются к `controller.state` и
+  `camera`), per-frame sync ~6159
+  (`self.camera.yaw = -self.controller.state.yaw_degrees.to_radians();`),
+  вход в мир/reset ~7433 (`self.controller.reset(self.safe_spawn);`).
+- Старая семантика: после `reset` состояние контроллера имеет yaw=0, и
+  per-frame sync затирает сохранённый yaw камеры (pitch живёт отдельно в
+  `native_pitch_degrees` и поэтому сохраняется).
+- Новая семантика: сохранить/восстановить saved yaw (и pitch) в
+  `controller.state` после входа в мир до первого mouse-события, либо сделать
+  `reset` не сбрасывающим ориентацию. Ожидаемый результат: rendered yaw =
+  -89.4°, глобальный сдвиг пары ≈ 0.
+
+### Команды/проверки
+
+- `python3 tools/oracle/light_replay_pose_check.py --rotation <YAW> <PITCH>
+  --output artifacts/light-replay/rot-<name>` (воспроизводимая подготовка
+  варианта).
+- `python3 -m unittest tests.python.test_light_replay_pose
+  tests.python.test_light_replay_frame tests.python.test_light_replay_native_pair -v`
+  → **18 PASS**; `git diff --check` → PASS. Полный `tools/check.py` не
+  запускался.
+- Сырые кадры вариантов и `rotation-experiment.json`/`rotation-global.json`
+  остаются в игнорируемом `artifacts/light-replay/`.
+
+### Ограничения
+
+- Глобальный поиск — диагностика на 1/8 разрешении, не часть приёмки; ±16 px
+  таблица остаётся официальной метрикой.
+- Одна сцена и одна native-поза; horizon_row — эвристика по градиенту
+  яркости.
+- Translation+rotation диагностика не доказывает точную проекцию; GPU
+  проверяется только итоговым кадром.
+
+### Следующий шаг
+
+A01/координатору: исправить сохранение yaw/pitch при входе в мир в
+`crates/beta-viewer/src/main.rs` (см. выше), затем повторить saved-пару с
+теми же ±16 px порогами. После этого C01 можно переоценивать; до правки C01
+остаётся открытым с «user frame not reproduced».
+
 ## LIGHT-UPDATE-002-C01-EXT (продолжение 2) — проверка гипотезы pause-кадра и защита захвата (эта сессия)
 
 - Задача: продолжение `LIGHT-UPDATE-002-C01-EXT` с `d0cdcee`; ветка
