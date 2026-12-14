@@ -74,5 +74,4 @@ pub mod wheat_drop;
 pub mod world;
 pub mod worldgen;
 
-#[cfg(test)]
 mod light_queue_model;
