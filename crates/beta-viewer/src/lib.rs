@@ -10,6 +10,7 @@ pub mod fluid_runtime;
 pub mod furnace_runtime;
 pub mod game_over;
 pub mod heart_animation;
+pub mod hud_overlay;
 pub mod leaf_mark_runtime;
 pub mod loader;
 pub mod particle_render;
