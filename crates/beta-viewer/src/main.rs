@@ -8,6 +8,7 @@ mod backend;
 mod block_wear_runtime;
 mod bonemeal_crop_runtime;
 mod crafting_table_screen;
+mod create_world_screen;
 #[allow(dead_code)]
 mod crop_runtime;
 mod crop_support;
@@ -49,6 +50,7 @@ mod texture_animation;
 #[allow(dead_code)]
 mod tick_runtime;
 mod weather_runtime;
+mod world_create;
 
 use beta_core::{
     biome::{Climate, ClimateSampler, foliage_color, grass_color},
@@ -156,6 +158,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         entries: catalog,
         state: Default::default(),
         screen: Screen::MainMenu,
+        create: create_world_screen::CreateWorldState::new(),
         cursor: (0.0, 0.0),
         layout: ChooserLayout::with_gui_scale(
             initial_size.width,
@@ -207,6 +210,7 @@ fn load_world_app(
     difficulty: u8,
     source_world: std::path::PathBuf,
     settings: settings::GameSettings,
+    origin: world_create::WorldOrigin,
 ) -> Result<App, Box<dyn std::error::Error>> {
     let terrain_path = terrain_path()?;
     let bytes = fs::read(&terrain_path)?;
@@ -490,6 +494,7 @@ fn load_world_app(
         save_source_world: source_world,
         save_copy_root: input.to_path_buf(),
         save_pins: source_pins.to_vec(),
+        save_origin: origin,
         save_counter: 0,
     };
     // Restore the saved view direction alongside the saved position. Native
@@ -1311,6 +1316,7 @@ enum OptionsReturn {
 enum Screen {
     MainMenu,
     WorldList,
+    CreateWorld,
     Options(OptionsReturn),
     Pause,
     InGame,
@@ -1328,6 +1334,7 @@ struct Client {
     entries: Vec<beta_viewer::world_select::WorldEntry>,
     state: beta_viewer::world_select::ChooserState,
     screen: Screen,
+    create: create_world_screen::CreateWorldState,
     cursor: (f32, f32),
     layout: ChooserLayout,
     scroll: f32,
@@ -1469,6 +1476,7 @@ impl Client {
         match self.screen {
             Screen::MainMenu => ChooserPage::MainMenu,
             Screen::WorldList => ChooserPage::WorldList,
+            Screen::CreateWorld => ChooserPage::CreateWorld,
             Screen::Options(OptionsReturn::MainMenu) => {
                 ChooserPage::Options(menu::OptionsParent::MainMenu)
             }
@@ -1491,6 +1499,16 @@ impl Client {
                 (size.width, size.height)
             })
             .unwrap_or((self.initial_size.width, self.initial_size.height));
+        let folder = if self.screen == Screen::CreateWorld {
+            let saves = self.prism_instance.join("minecraft/saves");
+            let created = self.artifacts.join("viewer/created");
+            world_create::resolve_folder(self.create.name.text(), |name| {
+                saves.join(name).exists() || created.join(name).exists()
+            })
+            .unwrap_or_else(|_| self.create.name.text().to_owned())
+        } else {
+            String::new()
+        };
         menu::vertices(
             (width, height),
             self.layout,
@@ -1501,6 +1519,10 @@ impl Client {
             self.menu_page(),
             self.layout.point(self.cursor),
             &self.options.settings,
+            menu::CreateWorldView {
+                state: &self.create,
+                folder: &folder,
+            },
             &self.status,
         )
     }
@@ -1624,20 +1646,33 @@ impl Client {
                     }
                 } else if self.layout.select_world(x, y) {
                     self.enter_world(event);
+                } else if self.layout.world_list_create(x, y) {
+                    self.create = create_world_screen::CreateWorldState::new();
+                    self.status.clear();
+                    self.screen = Screen::CreateWorld;
+                    self.request_redraw();
                 } else if self.layout.cancel(x, y) {
                     self.last_row_click = None;
                     self.screen = Screen::MainMenu;
                     self.request_redraw();
-                } else {
-                    let width = self.layout.width;
-                    let height = self.layout.height;
-                    let center = (width / 2) as f32;
-                    if (center + 4.0..center + 154.0).contains(&x)
-                        && (height as f32 - 52.0..height as f32 - 32.0).contains(&y)
-                    {
-                        self.status = "Create New World is not implemented in A01".to_owned();
+                }
+            }
+            Screen::CreateWorld => {
+                let action = create_world_screen::click(
+                    &mut self.create,
+                    self.layout.width,
+                    self.layout.height,
+                    x,
+                    y,
+                );
+                match create_world_screen::transition(action) {
+                    create_world_screen::PageTransition::Stay => self.request_redraw(),
+                    create_world_screen::PageTransition::BackToWorldList => {
+                        self.status.clear();
+                        self.screen = Screen::WorldList;
                         self.request_redraw();
                     }
+                    create_world_screen::PageTransition::StartWorld => self.create_world(event),
                 }
             }
             Screen::Options(_) => {
@@ -1699,6 +1734,32 @@ impl Client {
     }
 
     fn menu_key(&mut self, key: winit::event::KeyEvent) {
+        if self.screen == Screen::CreateWorld {
+            if key.state != ElementState::Pressed || key.repeat {
+                return;
+            }
+            match key.physical_key {
+                PhysicalKey::Code(KeyCode::Escape) => {
+                    // Cancel: same destination as the Cancel button.
+                    self.status.clear();
+                    self.screen = Screen::WorldList;
+                }
+                // Viewer extension: Tab walks the two native fields.
+                PhysicalKey::Code(KeyCode::Tab) => self.create.next_field(),
+                PhysicalKey::Code(KeyCode::Backspace) => {
+                    self.create.backspace();
+                }
+                _ => {
+                    if let Some(text) = key.text {
+                        for character in text.chars() {
+                            self.create.type_char(character);
+                        }
+                    }
+                }
+            }
+            self.request_redraw();
+            return;
+        }
         if key.physical_key != PhysicalKey::Code(KeyCode::Escape) || key.repeat {
             return;
         }
@@ -1833,8 +1894,105 @@ impl Client {
                 self.options.settings.difficulty,
                 source_world,
                 self.options.settings,
+                world_create::WorldOrigin::Selected,
             )
         })();
+        self.finish_world_load(loaded);
+    }
+
+    /// Create World: build a disposable world under `artifacts/viewer/created`,
+    /// snapshot it with the markers the selected-world loader expects and enter
+    /// it through the same loader flow with origin `Created`.
+    fn create_world(&mut self, _event: &ActiveEventLoop) {
+        let saves_root = self.prism_instance.join("minecraft/saves");
+        let created_root = self.artifacts.join("viewer/created");
+        if let Err(error) = settings::check_not_prism(&created_root, &self.prism_instance) {
+            self.status = error;
+            self.request_redraw();
+            return;
+        }
+        let folder = match world_create::resolve_folder(self.create.name.text(), |name| {
+            saves_root.join(name).exists() || created_root.join(name).exists()
+        }) {
+            Ok(folder) => folder,
+            Err(error) => {
+                self.status = format!("create failed: {error}");
+                self.request_redraw();
+                return;
+            }
+        };
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as i64)
+            .unwrap_or(0);
+        let mut random =
+            beta_core::java_random::JavaRandom::new(now_ms ^ i64::from(std::process::id()));
+        let seed = world_create::resolve_seed(self.create.seed.text(), &mut random);
+        let level_name = if self.create.name.text().is_empty() {
+            folder.clone()
+        } else {
+            self.create.name.text().to_owned()
+        };
+        let created = match world_create::create_world(world_create::CreateWorldRequest {
+            root: &created_root,
+            folder: &folder,
+            level_name: &level_name,
+            seed,
+            now_ms,
+        }) {
+            Ok(created) => created,
+            Err(error) => {
+                self.status = format!("create failed: {error}");
+                self.request_redraw();
+                return;
+            }
+        };
+        log_info!(
+            "viewer.create",
+            "created disposable world folder={} name={} seed={} spawn={:?} size_on_disk={} chunks={}",
+            created.folder,
+            created.level_name,
+            created.seed,
+            created.spawn,
+            created.size_on_disk,
+            created.chunks.len()
+        );
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let snapshot = match world_create::snapshot_created_world(&created, &created_root, stamp) {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                self.status = format!("create snapshot failed: {error}");
+                self.request_redraw();
+                return;
+            }
+        };
+        let pins: Vec<_> = snapshot
+            .pins
+            .iter()
+            .map(|pin| loader::PreviewSourcePin {
+                name: pin.name.clone(),
+                size: pin.size as usize,
+                sha256: pin.sha256.clone(),
+            })
+            .collect();
+        // Present the Create World page once before the blocking load.
+        self.redraw();
+        let loaded = load_world_app(
+            &self.client_jar,
+            &snapshot.directory,
+            &pins,
+            self.options.settings.difficulty,
+            created.directory.clone(),
+            self.options.settings,
+            world_create::WorldOrigin::Created,
+        );
+        self.finish_world_load(loaded);
+    }
+
+    fn finish_world_load(&mut self, loaded: Result<App, Box<dyn std::error::Error>>) {
         let mut app = match loaded {
             Ok(app) => app,
             Err(error) => {
@@ -2414,13 +2572,19 @@ struct App {
     furnace_runtime: furnace_runtime::FurnaceRuntime,
     inventory_resume_capture: bool,
     cursor_position: Option<(f32, f32)>,
-    /// Original Prism world directory. The save action only reads and
-    /// re-hashes it against `save_pins`; it is never written.
+    /// Original Prism world directory or viewer-created world directory. The
+    /// save action only reads and re-hashes it against `save_pins`; it is
+    /// never written.
     save_source_world: std::path::PathBuf,
-    /// Disposable viewer snapshot (`artifacts/viewer/world-select-*`) the
-    /// scene was loaded from. Save publishes new siblings of this copy.
+    /// Disposable viewer snapshot (`artifacts/viewer/world-select-*` for a
+    /// Prism world, `artifacts/viewer/created/world-create-*` for a created
+    /// one) the scene was loaded from. Save publishes new siblings of this
+    /// copy.
     save_copy_root: std::path::PathBuf,
     save_pins: Vec<loader::PreviewSourcePin>,
+    /// Snapshot origin; selects the only snapshot directory prefix the save
+    /// action accepts.
+    save_origin: world_create::WorldOrigin,
     save_counter: u32,
 }
 struct Gpu {
@@ -3486,9 +3650,9 @@ fn viewer_player_save_state(
     }
 }
 
-/// Re-hash the original Prism world files against the pins taken when the
-/// snapshot was made. Read-only: any mismatch aborts the save before a
-/// single byte is written anywhere.
+/// Re-hash the source world files (a Prism save or a viewer-created world)
+/// against the pins taken when the snapshot was made. Read-only: any mismatch
+/// aborts the save before a single byte is written anywhere.
 fn verify_source_pins(
     source_world: &std::path::Path,
     pins: &[loader::PreviewSourcePin],
@@ -3587,12 +3751,12 @@ impl App {
     /// Bounded viewer save (F6): publish the current player state and any
     /// block-ID edits diffed against the loaded snapshot into a NEW sibling
     /// directory under `artifacts/viewer/` via the staged NOREPLACE
-    /// publisher. The Prism source world is only re-hashed against its
-    /// pins (read-only) and the loaded snapshot copy is never written, so
-    /// repeated saves publish `world-save-0`, `world-save-1`, ... from the
-    /// same immutable snapshot. Entities, dropped items, mobs, furnace
-    /// tile state and metadata/light changes are not persisted; edits that
-    /// would need them fail the whole save atomically.
+    /// publisher. The source world (Prism save or viewer-created world) is
+    /// only re-hashed against its pins (read-only) and the loaded snapshot
+    /// copy is never written, so repeated saves publish `world-save-0`,
+    /// `world-save-1`, ... from the same immutable snapshot. Entities, dropped
+    /// items, mobs, furnace tile state and metadata/light changes are not
+    /// persisted; edits that would need them fail the whole save atomically.
     fn save_disposable_copy(&mut self) {
         match self.save_disposable_copy_inner() {
             Ok(dest) => {
@@ -3653,8 +3817,11 @@ impl App {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            if !copy_name.starts_with("world-select-") {
-                return Err("save copy is not a viewer snapshot directory".to_owned());
+            if !self.save_origin.accepts_snapshot(&copy_name) {
+                return Err(format!(
+                    "save copy is not a {:?}-origin viewer snapshot directory",
+                    self.save_origin
+                ));
             }
             let parent_dir = copy_root
                 .parent()
@@ -3699,6 +3866,15 @@ impl App {
             }
 
             let root = read_level_root(&level_bytes).map_err(|error| error.to_string())?;
+            // Native `gs.d` writes a fresh Player compound; the accepted
+            // bounded writer edits an existing one. A created world's
+            // level.dat has no player NBT, so the Created origin supplies the
+            // empty compound the writer fills in.
+            let root = if self.save_origin == world_create::WorldOrigin::Created {
+                world_create::ensure_player_compound(&root).map_err(|error| error.to_string())?
+            } else {
+                root
+            };
             let source_size_on_disk = save_level_long(&root, "SizeOnDisk")?;
             let now_ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

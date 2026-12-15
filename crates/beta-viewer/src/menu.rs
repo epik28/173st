@@ -1,5 +1,6 @@
 //! Native Beta 1.7.3 main-menu and world-list presentation primitives.
 
+use crate::create_world_screen;
 use beta_viewer::{options_screen, settings::GameSettings};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -499,6 +500,18 @@ impl Layout {
         )
     }
 
+    /// World list Create button (native `mg.a`), right of Play.
+    pub fn world_list_create(self, x: f32, y: f32) -> bool {
+        self.button_hit(
+            x,
+            y,
+            self.center_x() + 4.0,
+            self.height as f32 - 52.0,
+            150.0,
+            20.0,
+        )
+    }
+
     pub fn cancel(self, x: f32, y: f32) -> bool {
         self.button_hit(
             x,
@@ -527,6 +540,15 @@ pub enum Page {
     WorldList,
     Options(OptionsParent),
     Pause,
+    CreateWorld,
+}
+
+/// Create World page state plus the folder preview computed by the caller
+/// (collision checking touches the filesystem, so it stays out of the draw).
+#[derive(Clone, Copy, Debug)]
+pub struct CreateWorldView<'a> {
+    pub state: &'a create_world_screen::CreateWorldState,
+    pub folder: &'a str,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -540,6 +562,7 @@ pub fn vertices(
     page: Page,
     cursor: (f32, f32),
     settings: &GameSettings,
+    create: CreateWorldView<'_>,
     status: &str,
 ) -> Vec<Vertex> {
     let mut out = Vec::new();
@@ -585,6 +608,9 @@ pub fn vertices(
         ),
         Page::Options(_) => draw_options(&mut out, size, layout, assets, settings, status, cursor),
         Page::Pause => draw_pause(&mut out, size, layout, assets, status, cursor),
+        Page::CreateWorld => {
+            draw_create_world(&mut out, size, layout, assets, create, cursor, status)
+        }
     }
     out
 }
@@ -861,6 +887,143 @@ fn draw_options(
         );
     }
     draw_status(out, size, layout, assets, status);
+}
+
+fn draw_create_world(
+    out: &mut Vec<Vertex>,
+    size: (u32, u32),
+    layout: Layout,
+    assets: &MenuAssets,
+    create: CreateWorldView<'_>,
+    cursor: (f32, f32),
+    status: &str,
+) {
+    let scale = layout.scale as f32;
+    let width = layout.width;
+    let height = layout.height;
+    let anchors = create_world_screen::anchors(width, height);
+    let label_color = [160.0 / 255.0, 160.0 / 255.0, 160.0 / 255.0, 1.0];
+    // Native `fj.a`: drawCenteredString title, then plain left-aligned labels.
+    draw_centered_text(
+        out,
+        size,
+        layout,
+        assets,
+        anchors.title[0],
+        anchors.title[1],
+        create_world_screen::TITLE,
+        [1.0; 4],
+        false,
+    );
+    let folder_line = format!("{} {}", create_world_screen::FOLDER_PREFIX, create.folder);
+    for (anchor, text) in [
+        (anchors.name_label, create_world_screen::NAME_LABEL),
+        (anchors.folder_label, folder_line.as_str()),
+        (anchors.seed_label, create_world_screen::SEED_LABEL),
+        (anchors.seed_info, create_world_screen::SEED_INFO),
+    ] {
+        draw_text(
+            out,
+            size,
+            layout,
+            assets,
+            anchor[0],
+            anchor[1],
+            text,
+            label_color,
+        );
+    }
+    for widget in create_world_screen::fields(width, height) {
+        let (text, focused) = match widget.field {
+            create_world_screen::Field::Name => {
+                (create.state.name.text(), create.state.focus == widget.field)
+            }
+            create_world_screen::Field::Seed => {
+                (create.state.seed.text(), create.state.focus == widget.field)
+            }
+        };
+        draw_text_field(out, size, layout, assets, widget, text, focused);
+    }
+    for button in create_world_screen::buttons(width, height) {
+        let hover = inside(cursor, button.x, button.y, button.width, button.height);
+        draw_button(
+            out,
+            size,
+            scale,
+            [button.x, button.y, button.width, button.height],
+            if hover { 2 } else { 1 },
+        );
+        draw_centered_text(
+            out,
+            size,
+            layout,
+            assets,
+            button.x + button.width / 2.0,
+            button.y + 6.0,
+            button.label,
+            if hover { HOVER_TEXT } else { BUTTON_TEXT },
+            true,
+        );
+    }
+    draw_status(out, size, layout, assets, status);
+}
+
+/// Native `ro.a`: the 200x20 widget texture at `(x-1, y-1)` grown by two, the
+/// text at `(x+4, y+6)` and a 1px cursor while focused. Text wider than the
+/// field is shifted left so the tail stays visible (native scrolls similarly).
+fn draw_text_field(
+    out: &mut Vec<Vertex>,
+    size: (u32, u32),
+    layout: Layout,
+    assets: &MenuAssets,
+    widget: create_world_screen::FieldWidget,
+    text: &str,
+    focused: bool,
+) {
+    quad(
+        out,
+        size,
+        layout.scale as f32,
+        [
+            widget.x - 1.0,
+            widget.y - 1.0,
+            widget.width + 2.0,
+            widget.height + 2.0,
+        ],
+        [
+            GUI_ORIGIN.0 as f32,
+            GUI_ORIGIN.1 as f32,
+            widget.width + 2.0,
+            widget.height + 2.0,
+        ],
+        [1.0; 4],
+    );
+    let text_width = text_width(assets, text) as f32;
+    let offset = (text_width - (widget.width - 8.0)).max(0.0);
+    draw_text(
+        out,
+        size,
+        layout,
+        assets,
+        widget.x + 4.0 - offset,
+        widget.y + 6.0,
+        text,
+        [224.0 / 255.0, 224.0 / 255.0, 224.0 / 255.0, 1.0],
+    );
+    if focused {
+        solid_quad(
+            out,
+            size,
+            layout.scale as f32,
+            [
+                widget.x + 4.0 + text_width - offset,
+                widget.y + 6.0,
+                1.0,
+                8.0,
+            ],
+            [1.0; 4],
+        );
+    }
 }
 
 fn draw_status(
@@ -1568,6 +1731,7 @@ mod tests {
         page: Page,
         cursor: (f32, f32),
     ) -> Vec<Vertex> {
+        let create = create_world_screen::CreateWorldState::new();
         vertices(
             size,
             layout,
@@ -1578,6 +1742,10 @@ mod tests {
             page,
             cursor,
             &GameSettings::default(),
+            CreateWorldView {
+                state: &create,
+                folder: "New World",
+            },
             "",
         )
     }
@@ -2519,6 +2687,10 @@ mod tests {
             Page::Options(OptionsParent::MainMenu),
             (0.0, 0.0),
             &settings,
+            CreateWorldView {
+                state: &create_world_screen::CreateWorldState::new(),
+                folder: "New World",
+            },
             "Video Settings is not implemented",
         );
         assert!(!vertices.is_empty());
@@ -2529,5 +2701,66 @@ mod tests {
                 && vertex.uv[1] == (32.0 + 66.0) / 512.0
                 && (vertex.position[0] * 427.0 / 2.0 + 427.0 / 2.0 - knob_x).abs() < 0.01
         }));
+    }
+
+    #[test]
+    fn create_world_page_draws_pinned_widgets_and_field_text() {
+        let assets = MenuAssets::synthetic();
+        let layout = Layout {
+            width: 427,
+            height: 240,
+            scale: 1,
+            display_width: 427,
+            display_height: 240,
+        };
+        let mut state = create_world_screen::CreateWorldState::new();
+        state.name =
+            create_world_screen::TextField::new("My World", create_world_screen::NAME_MAX_LENGTH);
+        let vertices = vertices(
+            (427, 240),
+            layout,
+            &assets,
+            &[],
+            None,
+            0.0,
+            Page::CreateWorld,
+            (0.0, 0.0),
+            &GameSettings::default(),
+            CreateWorldView {
+                state: &state,
+                folder: "My World",
+            },
+            "",
+        );
+        assert!(!vertices.is_empty());
+        // Buttons at the native world_create coordinates exist in the atlas
+        // region used by `ke`, and the focused name field adds a cursor quad.
+        let create = create_world_screen::buttons(427, 240)[0];
+        assert!(vertices.iter().any(|v| v.uv[1] >= (32.0 + 46.0) / 512.0));
+        assert!(create.contains(create.x + 2.0, create.y + 2.0));
+        // The focused field draws the native 1x8 white cursor quad.
+        assert!(vertices.chunks(6).any(|quad| {
+            quad[0].uv == [511.0 / 512.0, 511.0 / 512.0]
+                && ((quad[1].position[0] - quad[0].position[0]) - 2.0 / 427.0).abs() < 1e-6
+                && ((quad[0].position[1] - quad[2].position[1]) - 16.0 / 240.0).abs() < 1e-6
+        }));
+    }
+
+    #[test]
+    fn world_list_create_button_hit_test_matches_the_drawn_rect() {
+        let layout = Layout {
+            width: 427,
+            height: 240,
+            scale: 1,
+            display_width: 427,
+            display_height: 240,
+        };
+        assert!(layout.world_list_create(213.0 + 4.0, 240.0 - 52.0));
+        assert!(layout.world_list_create(213.0 + 153.0, 240.0 - 33.0));
+        assert!(!layout.world_list_create(213.0 + 3.0, 240.0 - 52.0));
+        assert!(!layout.world_list_create(213.0 + 4.0, 240.0 - 53.0));
+        // The Play button occupies the left half of the same row.
+        assert!(layout.select_world(213.0 - 154.0, 240.0 - 52.0));
+        assert!(!layout.world_list_create(213.0 - 154.0, 240.0 - 52.0));
     }
 }
