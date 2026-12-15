@@ -918,7 +918,7 @@ def run_region(root=ROOT, timeout=60):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("group", choices=("list", "rng", "rng-extended", "chunk", "nbt", "region", "world", "view", "math", "java", "geometry", "movement", "color", "light", "fluid", "block", "items", "worldgen", "entities", "entities-render", "water-tick", "water-schedule", "fluids-tick", "crafting", "populate", "furnace", "durability", "save", "ticks-queue", "ticks-random", "ticks-fire", "ticks-mushroom", "death-respawn", "dimensions", "redstone", "network"))
+    parser.add_argument("group", choices=("list", "rng", "rng-extended", "chunk", "nbt", "region", "world", "view", "math", "java", "geometry", "movement", "color", "light", "fluid", "block", "items", "worldgen", "entities", "entities-render", "water-tick", "water-schedule", "fluids-tick", "crafting", "populate", "furnace", "durability", "save", "ticks-queue", "ticks-random", "ticks-fire", "ticks-mushroom", "death-respawn", "dimensions", "redstone", "network", "ticks"))
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--timeout", type=float, default=60, help="per-process timeout in seconds")
     args = parser.parse_args(argv)
@@ -957,6 +957,7 @@ def main(argv=None):
         print("ticks-fire: TICKS-001-C02 native yq.a/yq.b fire block ticks; requires ticks_fire_probe")
         print("redstone: REDSTONE-001 core+extended native streams; requires redstone_probe")
         print("ticks-mushroom: TICKS-001-C02 native tl.a mushroom ticks; requires ticks_mushroom_probe")
+        print("ticks: TICKS-001 umbrella - runs ticks-queue, ticks-random, ticks-fire and ticks-mushroom")
         print("death-respawn: SURVIVAL-001 native damage ordering, death timers/drops and respawn; requires death_probe")
         print("dimensions: DIMENSIONS-001 native portal/travel/transport and weather multi-tick; requires dimensions_probe")
         print("network: NET-001 native registry and 21-packet codec corpus; requires network_probe and the pinned client JAR")
@@ -1046,6 +1047,20 @@ def main(argv=None):
         elif args.group == "ticks-fire":
             from ticks_fire_run import run_ticks_fire
             report, path = run_ticks_fire(timeout=args.timeout)
+        elif args.group == "ticks":
+            from ticks_fire_run import run_ticks_fire
+            from ticks_mushroom_run import run_ticks_mushroom
+            from ticks_queue_run import run_ticks_queue
+            from ticks_random_run import run_ticks_random
+            failed = 0
+            for name, runner in (("ticks-queue", run_ticks_queue),
+                                 ("ticks-random", run_ticks_random),
+                                 ("ticks-fire", run_ticks_fire),
+                                 ("ticks-mushroom", run_ticks_mushroom)):
+                result, path = runner(timeout=int(args.timeout))
+                print(f"{name}: {result['status']}: {result['reason']}\nreport: {path}")
+                failed |= exit_code(result["status"], args.strict)
+            return failed
         elif args.group == "ticks-mushroom":
             from ticks_mushroom_run import run_ticks_mushroom
             report, path = run_ticks_mushroom(timeout=args.timeout)
