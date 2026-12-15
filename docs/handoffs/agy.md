@@ -6764,3 +6764,66 @@ arbitrary world/environment queries.
   (`main.rs` вне владения). `docs/tasks/status/agy.json` не изменялся.
 - Следующий шаг: координатору принять `76195e07…` и handoff-коммит; M2
   продолжается для остальных модулей своими исполнителями.
+## MODULARIZE-001-M2-scene (2026-12-16)
+
+- Задача: MODULARIZE-001-M2-scene, исполнитель M2, worktree
+  `/home/andrew/173st/m2-scene`, ветка `agents/m2-scene`, база `ca9fa89`
+  (`codex/verification` после M1). Модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Владелец только `crates/beta-viewer/src/scene_loader.rs`;
+  чужие worktree/refs, `main.rs`, другие модули, фикстуры и `docs/tasks/status`
+  не трогались. `config/local.toml` присутствует.
+- Результат: **PASS**. `use crate::*;` заменён явным списком; `pub(crate)`
+  сужен до минимума, который компилируется с фактическими потребителями;
+  поведение и набор тестов не менялись.
+- **SHA коммита с кодом: `7e47c0b985f3fc283fe24fb22f4a83ca4a6bc0f8`**
+  (`MODULARIZE-001-M2-scene: explicit imports and visibility cleanup in scene_loader`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью: `docs/tasks/MODULARIZE-001.md`, `AGENTS.md`,
+  `docs/workflow.md`; просмотрены handoff M1 и `main.rs`/`client.rs` как
+  потребители.
+- Файлы: `crates/beta-viewer/src/scene_loader.rs` (только импорты и видимость,
+  11 вставок / 2 удаления), этот handoff.
+- Что изменено:
+  - wildcard `use crate::*;` заменён на `use crate::{...}` с полным списком
+    фактически используемых имён (типы, функции, модули и макросы
+    `log_debug!`/`log_info!`/`log_warn!`); явные импорты `atlas` и `mesh_cache`
+    сохранены. Список идёт через корень крейта (фасад `main.rs`), потому что
+    импорт напрямую из модулей сделал бы часть импортов `main.rs` неиспользуемыми,
+    а `main.rs` вне владения этой сессии.
+  - `ClimateTintCache::sampler` сужен `pub(crate)` → private (используется только
+    внутри модуля). Остальные `pub(crate)` оставлены, т.к. реально используются:
+    `main.rs::run` (`prism_instance_path`, `client_jar_path`,
+    `configured_gui_scale`, `chooser_window_size`), `client.rs` (`load_world_app`),
+    поле `App::climate_cache` и тесты `main.rs` (`ClimateTintCache`, `new`,
+    `tint`, `cells`, `local_world_manifest_path`).
+  - Мёртвых импортов нет: `cargo check`/clippy без предупреждений. Байт-идентичных
+    дубликатов локальных helper'ов не найдено: `terrain_path`/`client_jar_path`/
+    `prism_instance_path` различаются по ключам и логике с `local_client_jar` в
+    тестах `hud.rs` и `terrain_path` в `tests/world_create.rs`; оставлены как есть.
+  - Тесты, относящиеся к scene loading (`cached_climate_tints_match_fresh_sampling_and_reuse_coordinates`,
+    ignored `benchmark_climate_cache_on_repeated_chunk_rebuild`,
+    `local_world_manifest_is_shared_by_sibling_worktrees`), остаются в `mod tests`
+    файла `main.rs` без переименования: перенос требует правки `main.rs`, что
+    запрещено владением M2-scene. Своего `#[cfg(test)]`-блока в модуле нет.
+- Точные команды и результаты (на итоговом дереве):
+  - `cargo test --locked --offline -p beta-viewer --all-targets` → **PASS**:
+    все targets ok, 0 failed; lib `173 passed`, binary `292 passed; 3 ignored`,
+    интеграционные/примеры тоже ok.
+  - `cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings`
+    → **PASS** (0 предупреждений).
+  - `cargo fmt --all -- --check` → **PASS**.
+  - `git diff --check` → **PASS** (exit 0).
+  - промежуточно: `cargo check --locked --offline -p beta-viewer --all-targets`
+    → PASS, 0 ошибок/предупреждений.
+  - полный `tools/check.py` намеренно не запускался (запрещён назначением).
+- Ограничения: сужение видимости ограничено тестами в `main.rs` — после
+  переноса climate/manifest тестов в модуль `new`, `tint`, `cells` и
+  `local_world_manifest_path` можно будет сделать приватными; сейчас это
+  сломало бы сборку тестов. Импорт через корень крейта сохраняет зависимость
+  модуля от фасада `main.rs`; канонические пути будут возможны после чистки
+  импортов `main.rs`. Переносов тестов в этой сессии нет по той же причине.
+- Следующий шаг: координатору принять `7e47c0b985f3fc283fe24fb22f4a83ca4a6bc0f8`
+  (и handoff-коммит поверх), затем в последовательном шаге распределения тестов
+  перенести scene-loading тесты в `scene_loader.rs`, сузить оставшиеся
+  `pub(crate)`, убрать неиспользуемые импорты `main.rs` и перевести
+  `scene_loader.rs` на канонические пути модулей.
