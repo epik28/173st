@@ -1,5 +1,6 @@
 //! Native Beta 1.7.3 main-menu and world-list presentation primitives.
 
+use beta_viewer::{options_screen, settings::GameSettings};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{collections::HashMap, error::Error, path::Path, process::Command};
@@ -467,6 +468,26 @@ impl Layout {
         )
     }
 
+    /// Main-menu Options button (native `fu.a` id 0), left of Quit.
+    pub fn options(self, x: f32, y: f32) -> bool {
+        self.button_hit(
+            x,
+            y,
+            self.center_x() - 100.0,
+            self.quarter_y() + 132.0,
+            98.0,
+            20.0,
+        )
+    }
+
+    /// Pause-menu button id under the cursor, from the pinned `oz.b` layout.
+    pub fn pause_button(self, x: f32, y: f32) -> Option<u32> {
+        pause_widgets(self)
+            .into_iter()
+            .find(|(_, rect, _)| self.button_hit(x, y, rect[0], rect[1], rect[2], rect[3]))
+            .map(|(id, _, _)| id)
+    }
+
     pub fn select_world(self, x: f32, y: f32) -> bool {
         self.button_hit(
             x,
@@ -495,9 +516,17 @@ impl Layout {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OptionsParent {
+    MainMenu,
+    Pause,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     MainMenu,
     WorldList,
+    Options(OptionsParent),
+    Pause,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -510,6 +539,8 @@ pub fn vertices(
     scroll: f32,
     page: Page,
     cursor: (f32, f32),
+    settings: &GameSettings,
+    status: &str,
 ) -> Vec<Vertex> {
     let mut out = Vec::new();
     let scale = layout.scale as f32;
@@ -552,6 +583,8 @@ pub fn vertices(
         Page::WorldList => draw_world_list(
             &mut out, size, layout, assets, entries, selected, scroll, cursor,
         ),
+        Page::Options(_) => draw_options(&mut out, size, layout, assets, settings, status, cursor),
+        Page::Pause => draw_pause(&mut out, size, layout, assets, status, cursor),
     }
     out
 }
@@ -665,6 +698,191 @@ fn draw_main_menu(
         h - 10.0,
         copyright,
         [1.0; 4],
+    );
+}
+
+pub const PAUSE_OPTIONS: u32 = 0;
+pub const PAUSE_QUIT: u32 = 1;
+pub const PAUSE_BACK: u32 = 4;
+pub const PAUSE_ACHIEVEMENTS: u32 = 5;
+pub const PAUSE_STATISTICS: u32 = 6;
+
+const BUTTON_TEXT: [f32; 4] = [224.0 / 255.0, 224.0 / 255.0, 224.0 / 255.0, 1.0];
+const HOVER_TEXT: [f32; 4] = [1.0, 1.0, 160.0 / 255.0, 1.0];
+const STATUS_TEXT: [f32; 4] = [1.0, 128.0 / 255.0, 128.0 / 255.0, 1.0];
+
+/// Native `oz.b()` buttons: id, logical rect and label.
+fn pause_widgets(layout: Layout) -> Vec<(u32, [f32; 4], &'static str)> {
+    let half = (layout.width / 2) as f32;
+    let quarter = (layout.height / 4) as f32;
+    vec![
+        (
+            PAUSE_QUIT,
+            [half - 100.0, quarter + 104.0, 200.0, 20.0],
+            "Save and quit to title",
+        ),
+        (
+            PAUSE_BACK,
+            [half - 100.0, quarter + 8.0, 200.0, 20.0],
+            "Back to game",
+        ),
+        (
+            PAUSE_OPTIONS,
+            [half - 100.0, quarter + 80.0, 200.0, 20.0],
+            "Options...",
+        ),
+        (
+            PAUSE_ACHIEVEMENTS,
+            [half - 100.0, quarter + 32.0, 98.0, 20.0],
+            "Achievements",
+        ),
+        (
+            PAUSE_STATISTICS,
+            [half + 2.0, quarter + 32.0, 98.0, 20.0],
+            "Statistics",
+        ),
+    ]
+}
+
+fn draw_pause(
+    out: &mut Vec<Vertex>,
+    size: (u32, u32),
+    layout: Layout,
+    assets: &MenuAssets,
+    status: &str,
+    cursor: (f32, f32),
+) {
+    let scale = layout.scale as f32;
+    // Native `oz.a`: "Game menu" centered at (width/2, 40).
+    draw_centered_text(
+        out,
+        size,
+        layout,
+        assets,
+        (layout.width / 2) as f32,
+        40.0,
+        "Game menu",
+        [1.0; 4],
+        true,
+    );
+    for (_, rect, label) in pause_widgets(layout) {
+        let hover = inside(cursor, rect[0], rect[1], rect[2], rect[3]);
+        draw_button(out, size, scale, rect, if hover { 2 } else { 1 });
+        draw_centered_text(
+            out,
+            size,
+            layout,
+            assets,
+            rect[0] + rect[2] / 2.0,
+            rect[1] + 6.0,
+            label,
+            if hover { HOVER_TEXT } else { BUTTON_TEXT },
+            true,
+        );
+    }
+    draw_status(out, size, layout, assets, status);
+}
+
+fn draw_options(
+    out: &mut Vec<Vertex>,
+    size: (u32, u32),
+    layout: Layout,
+    assets: &MenuAssets,
+    settings: &GameSettings,
+    status: &str,
+    cursor: (f32, f32),
+) {
+    let scale = layout.scale as f32;
+    draw_centered_text(
+        out,
+        size,
+        layout,
+        assets,
+        (layout.width / 2) as f32,
+        20.0,
+        "Options",
+        [1.0; 4],
+        true,
+    );
+    for widget in options_screen::widgets(layout.width, layout.height) {
+        let hover = inside(cursor, widget.x, widget.y, widget.width, widget.height);
+        draw_button(
+            out,
+            size,
+            scale,
+            [widget.x, widget.y, widget.width, widget.height],
+            if hover { 2 } else { 1 },
+        );
+        if widget.kind == options_screen::WidgetKind::Slider
+            && let Some(setting) = widget.setting
+        {
+            // Native `vz.b` knob: two 4x20 slices at (0,66) and (196,66).
+            let value = settings.value(setting);
+            let knob = widget.x + ((widget.width - 8.0) * value) as i32 as f32;
+            quad(
+                out,
+                size,
+                scale,
+                [knob, widget.y, 4.0, 20.0],
+                [GUI_ORIGIN.0 as f32, GUI_ORIGIN.1 as f32 + 66.0, 4.0, 20.0],
+                [1.0; 4],
+            );
+            quad(
+                out,
+                size,
+                scale,
+                [knob + 4.0, widget.y, 4.0, 20.0],
+                [
+                    GUI_ORIGIN.0 as f32 + 196.0,
+                    GUI_ORIGIN.1 as f32 + 66.0,
+                    4.0,
+                    20.0,
+                ],
+                [1.0; 4],
+            );
+        }
+        let label = match (widget.setting, widget.id) {
+            (Some(setting), _) => settings.label(setting),
+            (None, options_screen::VIDEO_ID) => "Video Settings...".to_owned(),
+            (None, options_screen::CONTROLS_ID) => "Controls...".to_owned(),
+            (None, options_screen::DONE_ID) => "Done".to_owned(),
+            _ => continue,
+        };
+        draw_centered_text(
+            out,
+            size,
+            layout,
+            assets,
+            widget.x + widget.width / 2.0,
+            widget.y + 6.0,
+            &label,
+            if hover { HOVER_TEXT } else { BUTTON_TEXT },
+            true,
+        );
+    }
+    draw_status(out, size, layout, assets, status);
+}
+
+fn draw_status(
+    out: &mut Vec<Vertex>,
+    size: (u32, u32),
+    layout: Layout,
+    assets: &MenuAssets,
+    status: &str,
+) {
+    if status.is_empty() {
+        return;
+    }
+    draw_centered_text(
+        out,
+        size,
+        layout,
+        assets,
+        (layout.width / 2) as f32,
+        layout.height as f32 - 10.0,
+        status,
+        STATUS_TEXT,
+        true,
     );
 }
 
@@ -1339,6 +1557,31 @@ fn quad_gradient(
 mod tests {
     use super::*;
 
+    #[allow(clippy::too_many_arguments)]
+    fn menu_vertices(
+        size: (u32, u32),
+        layout: Layout,
+        assets: &MenuAssets,
+        entries: &[beta_viewer::world_select::WorldEntry],
+        selected: Option<usize>,
+        scroll: f32,
+        page: Page,
+        cursor: (f32, f32),
+    ) -> Vec<Vertex> {
+        vertices(
+            size,
+            layout,
+            assets,
+            entries,
+            selected,
+            scroll,
+            page,
+            cursor,
+            &GameSettings::default(),
+            "",
+        )
+    }
+
     #[test]
     fn splash_resource_matches_java_trim_filter_and_order() {
         let parsed = parse_splashes("  first\r\n\t\r\nsecond  \n third\n");
@@ -1434,7 +1677,7 @@ mod tests {
     fn main_menu_draws_splash_after_both_native_logo_quads() {
         let assets = MenuAssets::synthetic();
         let layout = Layout::with_gui_scale(854, 480, 1);
-        let vertices = vertices(
+        let vertices = menu_vertices(
             (854, 480),
             layout,
             &assets,
@@ -1490,7 +1733,7 @@ mod tests {
             layout.width as f32 / 2.0 + 50.0,
             layout.height as f32 / 4.0 + 140.0
         ));
-        let vertices = vertices(
+        let vertices = menu_vertices(
             (1280, 720),
             layout,
             &assets,
@@ -1522,7 +1765,7 @@ mod tests {
     fn native_tiled_menu_background_uses_the_original_tessellator_tint() {
         let assets = MenuAssets::synthetic();
         let layout = Layout::with_gui_scale(854, 480, 1);
-        let vertices = vertices(
+        let vertices = menu_vertices(
             (854, 480),
             layout,
             &assets,
@@ -1617,7 +1860,7 @@ mod tests {
     fn main_menu_includes_pinned_version_and_copyright_decorations() {
         let assets = MenuAssets::synthetic();
         let layout = Layout::with_gui_scale(854, 480, 1);
-        let vertices = vertices(
+        let vertices = menu_vertices(
             (854, 480),
             layout,
             &assets,
@@ -1727,7 +1970,7 @@ mod tests {
         assert_eq!(layout.row_at(31.0, 100.0, 1, scroll), None);
         assert!(layout.select_world(100.0, layout.height as f32 - 48.0));
         assert!(layout.cancel(220.0, layout.height as f32 - 20.0));
-        let vertices = vertices(
+        let vertices = menu_vertices(
             (854, 480),
             layout,
             &assets,
@@ -1838,7 +2081,7 @@ mod tests {
         let assets = MenuAssets::synthetic();
         let layout = Layout::with_gui_scale(427, 240, 1);
         let scroll = layout.clamp_scroll(0.0, 1); // -52, row top = 88
-        let vertices = vertices(
+        let vertices = menu_vertices(
             (427, 240),
             layout,
             &assets,
@@ -1862,7 +2105,7 @@ mod tests {
         let layout = Layout::with_gui_scale(427, 240, 1);
         let scroll = layout.clamp_scroll(0.0, 1);
         let count = |version: i32| {
-            vertices(
+            menu_vertices(
                 (427, 240),
                 layout,
                 &assets,
@@ -1884,7 +2127,7 @@ mod tests {
         let assets = MenuAssets::synthetic();
         let layout = Layout::with_gui_scale(427, 240, 1);
         let scroll = layout.clamp_scroll(0.0, 1);
-        let vertices = vertices(
+        let vertices = menu_vertices(
             (427, 240),
             layout,
             &assets,
@@ -1916,7 +2159,7 @@ mod tests {
             .map(|index| entry(&format!("w{index}"), index, 0, 19132))
             .collect();
         let scroll = layout.clamp_scroll(0.0, entries.len());
-        let frame = vertices(
+        let frame = menu_vertices(
             (427, 240),
             layout,
             &assets,
@@ -1955,7 +2198,7 @@ mod tests {
         );
 
         // A short list has no scrollbar.
-        let short = vertices(
+        let short = menu_vertices(
             (427, 240),
             layout,
             &assets,
@@ -1980,7 +2223,7 @@ mod tests {
         let half = (layout.width / 2) as f32;
         // Native button texture state rows: 46 (disabled), 66 (normal).
         let state_of = |selected: Option<usize>, x: f32, y: f32| -> u32 {
-            let vertices = vertices(
+            let vertices = menu_vertices(
                 (427, 240),
                 layout,
                 &assets,
@@ -2081,7 +2324,7 @@ mod tests {
         // texels as the one quad — including columns 1265/1271/1277.
         let assets = MenuAssets::synthetic();
         let layout = Layout::with_gui_scale(1280, 720, 3);
-        let frame = vertices(
+        let frame = menu_vertices(
             (1280, 720),
             layout,
             &assets,
@@ -2152,7 +2395,7 @@ mod tests {
             "MenuFallback (11/14/23 10:16 PM, 0.32 MB)"
         );
 
-        let with_invalid = vertices(
+        let with_invalid = menu_vertices(
             (1280, 720),
             layout,
             &assets,
@@ -2162,7 +2405,7 @@ mod tests {
             Page::WorldList,
             (0.0, 0.0),
         );
-        let visible_only = vertices(
+        let visible_only = menu_vertices(
             (1280, 720),
             layout,
             &assets,
@@ -2186,7 +2429,7 @@ mod tests {
         // same metadata: native white name + summary, no safety reason text.
         let mut launchable_backup = backup.clone();
         launchable_backup.launch_reason = None;
-        let launchable = vertices(
+        let launchable = menu_vertices(
             (1280, 720),
             layout,
             &assets,
@@ -2212,5 +2455,79 @@ mod tests {
                 .iter()
                 .any(|v| v.color == [0.0, 0.0, 0.0, 1.0] && v.position[0] == scrollbar_x)
         );
+    }
+
+    #[test]
+    fn pause_buttons_match_the_pinned_oz_layout() {
+        for (width, height) in [(320, 240), (854, 480)] {
+            let layout = Layout {
+                width,
+                height,
+                scale: 1,
+                display_width: width,
+                display_height: height,
+            };
+            let half = (width / 2) as f32;
+            let quarter = (height / 4) as f32;
+            for (id, rect, _) in pause_widgets(layout) {
+                assert_eq!(
+                    layout.pause_button(rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0),
+                    Some(id),
+                    "{width}x{height} button {id}"
+                );
+            }
+            assert_eq!(layout.pause_button(half, quarter + 60.0), None);
+        }
+    }
+
+    #[test]
+    fn main_menu_options_button_matches_the_pinned_fu_rect() {
+        let layout = Layout {
+            width: 427,
+            height: 240,
+            scale: 2,
+            display_width: 854,
+            display_height: 480,
+        };
+        assert!(layout.options(213.0 - 51.0, 60.0 + 142.0));
+        assert!(!layout.options(213.0 + 51.0, 60.0 + 142.0));
+        assert!(layout.quit(213.0 + 51.0, 60.0 + 142.0));
+    }
+
+    #[test]
+    fn options_page_draws_labels_and_slider_knobs() {
+        let assets = MenuAssets::synthetic();
+        let layout = Layout {
+            width: 427,
+            height: 240,
+            scale: 1,
+            display_width: 427,
+            display_height: 240,
+        };
+        let settings = GameSettings {
+            music: 0.25,
+            sensitivity: 0.5,
+            ..GameSettings::default()
+        };
+        let vertices = vertices(
+            (427, 240),
+            layout,
+            &assets,
+            &[],
+            None,
+            0.0,
+            Page::Options(OptionsParent::MainMenu),
+            (0.0, 0.0),
+            &settings,
+            "Video Settings is not implemented",
+        );
+        assert!(!vertices.is_empty());
+        // The music knob starts one quarter along the 142-pixel slider track.
+        let knob_x = (427 / 2) as f32 - 155.0 + (142.0_f32 * 0.25) as i32 as f32;
+        assert!(vertices.iter().any(|vertex| {
+            vertex.uv[0] == 0.0
+                && vertex.uv[1] == (32.0 + 66.0) / 512.0
+                && (vertex.position[0] * 427.0 / 2.0 + 427.0 / 2.0 - knob_x).abs() < 0.01
+        }));
     }
 }

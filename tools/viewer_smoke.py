@@ -39,6 +39,8 @@ class Display:
             "XSetInputFocus": ([c.c_void_p, c.c_ulong, c.c_int, c.c_ulong], c.c_int),
             "XSync": ([c.c_void_p, c.c_int], c.c_int),
             "XCloseDisplay": ([c.c_void_p], c.c_int),
+            "XStringToKeysym": ([c.c_char_p], c.c_ulong),
+            "XKeysymToKeycode": ([c.c_void_p, c.c_ulong], c.c_ubyte),
         }
         for name, (args, result) in signatures.items():
             function = getattr(self.x, name)
@@ -47,6 +49,8 @@ class Display:
         self.test.XTestFakeMotionEvent.restype = c.c_int
         self.test.XTestFakeButtonEvent.argtypes = [c.c_void_p, c.c_uint, c.c_int, c.c_ulong]
         self.test.XTestFakeButtonEvent.restype = c.c_int
+        self.test.XTestFakeKeyEvent.argtypes = [c.c_void_p, c.c_uint, c.c_int, c.c_ulong]
+        self.test.XTestFakeKeyEvent.restype = c.c_int
         self.display = self.x.XOpenDisplay(None)
         if not self.display:
             raise RuntimeError("cannot open the caller's X11 display")
@@ -104,6 +108,21 @@ class Display:
                 raise RuntimeError("XTestFakeButtonEvent failed")
             self.x.XSync(self.display, 0)
             time.sleep(0.05)
+
+    def key(self, window, name, pressed):
+        keysym = self.x.XStringToKeysym(name.encode())
+        keycode = self.x.XKeysymToKeycode(self.display, keysym)
+        if not keycode:
+            raise RuntimeError(f"no keycode for {name}")
+        self.x.XSetInputFocus(self.display, window, 2, 0)
+        if not self.test.XTestFakeKeyEvent(self.display, keycode, int(pressed), 0):
+            raise RuntimeError("XTestFakeKeyEvent failed")
+        self.x.XSync(self.display, 0)
+        time.sleep(0.1)
+
+    def tap(self, window, name):
+        self.key(window, name, True)
+        self.key(window, name, False)
 
     def close(self):
         self.x.XCloseDisplay(self.display)
@@ -224,6 +243,27 @@ def main():
     parser.add_argument("--binary", type=Path, default=Path("target/debug/beta-viewer"))
     parser.add_argument("--output", type=Path, default=Path("artifacts/viewer-smoke"))
     parser.add_argument("--enter-world", action="store_true")
+    parser.add_argument(
+        "--single-window",
+        action="store_true",
+        help="require exactly one X11 window before and after entering the world, "
+        "with the same window id",
+    )
+    parser.add_argument(
+        "--options",
+        action="store_true",
+        help="open Options from the main menu, capture it and press Done first",
+    )
+    parser.add_argument(
+        "--pause-options",
+        action="store_true",
+        help="after entering the world, open pause with Escape, visit Options and resume",
+    )
+    parser.add_argument(
+        "--pause-quit",
+        action="store_true",
+        help="with --pause-options, leave the pause menu for the title screen instead of resuming",
+    )
     args = parser.parse_args()
     if os.environ.get("WAYLAND_DISPLAY") or not os.environ.get("DISPLAY"):
         parser.error("use an isolated X11 display; unset WAYLAND_DISPLAY")
@@ -241,6 +281,12 @@ def main():
     try:
         with (args.output / "viewer.log").open("w") as log:
             process = subprocess.Popen([str(args.binary.resolve())], stdout=log, stderr=log)
+
+            def ensure_running():
+                if process.poll() is not None:
+                    raise RuntimeError(
+                        f"viewer exited {process.returncode}; see viewer.log"
+                    )
 
             def wait_for_window(predicate):
                 deadline = time.monotonic() + 25
@@ -297,6 +343,12 @@ def main():
                 return current
 
             menu = wait_for_window(lambda title: title == "Minecraft Minecraft Beta 1.7.3")
+            initial_windows = display.windows()
+            report["windows_before"] = [window for window, _ in initial_windows]
+            if args.single_window and len(initial_windows) != 1:
+                raise RuntimeError(
+                    f"expected exactly one X11 window, found {len(initial_windows)}"
+                )
             geometry = display.geometry(menu)
             logical = logical_size(geometry["Width"], geometry["Height"], gui_setting)
             report["window_size"] = {"width": geometry["Width"], "height": geometry["Height"]}
@@ -307,16 +359,92 @@ def main():
             report["pointer_before_main"] = [0, 0]
             time.sleep(0.2)
             main_signature = capture(menu, "main-menu")
+            if args.options:
+                # Options... is the left half of the bottom row.
+                click_logical(menu, (logical[0] / 2 - 51, logical[1] / 4 + 142))
+                options_signature = wait_for_page(
+                    menu, main_signature, "options", require_stable=False
+                )
+                # Drag the music slider to ~75% so Done has something to save.
+                click_logical(
+                    menu,
+                    (
+                        logical[0] / 2 - 155 + 4 + (150 - 8) * 0.75,
+                        logical[1] / 6 + 10,
+                    ),
+                )
+                time.sleep(0.2)
+                # Done sits under Video/Controls at h/6+168.
+                click_logical(
+                    menu, (logical[0] / 2, logical[1] / 6 + 178)
+                )
+                main_signature = wait_for_page(
+                    menu, options_signature, "options-done", require_stable=False
+                )
             # Native main menu: Singleplayer is at (width/2, height/4+48+10).
             click_logical(menu, (logical[0] / 2, logical[1] / 4 + 58))
             list_signature = wait_for_page(menu, main_signature, "world-list")
             if args.enter_world:
                 # Select the row in the middle of the viewport, then Play.
                 click_logical(menu, (logical[0] / 2, (32 + logical[1] - 64) / 2))
+                before_play = display.windows()
                 click_logical(menu, (logical[0] / 2 - 79, logical[1] - 42))
-                game = wait_for_window(lambda title: "WASD" in title or "sandbox" in title)
-                capture(game, "world-preview")
-                report["result"] = "opened disposable world preview"
+                # The same OS window switches from menu to world; only its
+                # title/content changes.
+                game = wait_for_window(
+                    lambda title: "WASD" in title or "sandbox" in title
+                )
+                after_play = display.windows()
+                report["window_switch"] = {
+                    "before": [window for window, _ in before_play],
+                    "after": [window for window, _ in after_play],
+                    "same_window": game == menu
+                    and [window for window, _ in before_play] == [menu],
+                    "single_window": len(after_play) == 1,
+                }
+                if game != menu:
+                    raise RuntimeError("entering the world created a different X11 window")
+                if args.single_window and len(after_play) != 1:
+                    raise RuntimeError(
+                        f"expected exactly one X11 window after entering the world, "
+                        f"found {len(after_play)}"
+                    )
+                after_geometry = display.geometry(game)
+                report["window_size_after"] = {
+                    "width": after_geometry["Width"],
+                    "height": after_geometry["Height"],
+                }
+                if args.single_window and (
+                    after_geometry["Width"],
+                    after_geometry["Height"],
+                ) != (report["window_size"]["width"], report["window_size"]["height"]):
+                    raise RuntimeError("window size changed when entering the world")
+                world_signature = capture(game, "world-preview")
+                if args.pause_options:
+                    display.tap(game, "Escape")
+                    pause_signature = wait_for_page(
+                        game, world_signature, "pause", require_stable=False
+                    )
+                    # Options... in pause is centered at h/4+90.
+                    click_logical(game, (logical[0] / 2, logical[1] / 4 + 90))
+                    options_signature = wait_for_page(
+                        game, pause_signature, "pause-options", require_stable=False
+                    )
+                    # Done, then Escape resumes the world.
+                    click_logical(game, (logical[0] / 2, logical[1] / 6 + 178))
+                    wait_for_page(game, options_signature, "pause-again", require_stable=False)
+                    if args.pause_quit:
+                        # Save and quit to title recreates the menu swapchain
+                        # after the world surface is dropped.
+                        click_logical(game, (logical[0] / 2, logical[1] / 4 + 114))
+                        wait_for_page(game, pause_signature, "title-again", require_stable=False)
+                    else:
+                        display.tap(game, "Escape")
+                        wait_for_page(
+                            game, pause_signature, "world-resumed", require_stable=False
+                        )
+                    ensure_running()
+                report["result"] = "opened disposable world preview in the same window"
             else:
                 # Cancel is at (width/2+4+75, height-28+10).
                 click_logical(menu, (logical[0] / 2 + 79, logical[1] - 18))

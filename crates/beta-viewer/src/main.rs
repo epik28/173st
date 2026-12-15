@@ -88,9 +88,28 @@ use winit::{
 
 use beta_viewer::hud_overlay;
 use beta_viewer::loader;
+use beta_viewer::{options_screen, settings};
 
 const TERRAIN_HASH: &str = "9e32336c83732193a20d0f942ae8aa1186ae01231245b5e83659ce6e9d3511cf";
 const HUD_NOTICE: &str = "HUD: saved items, limited fall health; no death or respawn";
+/// Sprite shader for the native menu atlas, shared by the menu swapchain and
+/// the in-game pause/options overlay.
+const MENU_SHADER: &str = r#"
+struct VertexIn { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32> };
+struct VertexOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) color: vec4<f32> };
+@group(0) @binding(0) var menu_texture: texture_2d<f32>;
+@group(0) @binding(1) var menu_sampler: sampler;
+@vertex fn vs_main(input: VertexIn) -> VertexOut {
+    var out: VertexOut;
+    out.position = vec4<f32>(input.position, 0.0, 1.0);
+    out.uv = input.uv;
+    out.color = input.color;
+    return out;
+}
+@fragment fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
+    return textureSample(menu_texture, menu_sampler, input.uv) * input.color;
+}
+"#;
 fn main() {
     logging::init();
     log_info!("viewer.main", "starting beta-viewer");
@@ -101,16 +120,94 @@ fn main() {
     log_info!("viewer.main", "exiting cleanly");
 }
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    // The chooser owns the first window and runs before any scene, mesh, or GPU
-    // state is prepared. Its result is the only input used by the loader below.
     let mut event = EventLoop::new()?;
     let client_jar = client_jar_path()?;
     let menu_assets = menu::MenuAssets::load(&client_jar)?;
-    let Some((input, source_pins, difficulty, source_world)) =
-        copy_local_world(&mut event, &menu_assets)?
-    else {
-        return Ok(());
+    let prism = prism_instance_path()?;
+    let gui_scale_setting = configured_gui_scale(&prism)?;
+    let initial_size = chooser_window_size()?;
+    let saves_root = std::path::PathBuf::from(&prism).join("minecraft/saves");
+    // Native `hi.b` discards directories whose metadata does not parse. The
+    // chooser only ever sees the rows native would show; loading stays gated
+    // per entry in `activate`/`snapshot`.
+    let catalog: Vec<_> = beta_viewer::world_select::discover(&saves_root)?
+        .into_iter()
+        .filter(|entry| entry.native_visible)
+        .collect();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../");
+    let artifacts = root.join("artifacts");
+    // The viewer reads the Prism options.txt only as a seed. Every write goes
+    // to the viewer-owned file below (or BETA_OPTIONS_FILE).
+    let options_path = settings::resolve_options_path(
+        std::env::var_os("BETA_OPTIONS_FILE").as_deref(),
+        &artifacts,
+    );
+    settings::check_not_prism(&options_path, std::path::Path::new(&prism))?;
+    let options = settings::Options::load_seeded(
+        &options_path,
+        &std::path::Path::new(&prism).join("minecraft/options.txt"),
+    )?;
+    let mut client = Client {
+        window: None,
+        core: None,
+        menu_gpu: None,
+        assets: menu_assets,
+        client_jar,
+        entries: catalog,
+        state: Default::default(),
+        screen: Screen::MainMenu,
+        cursor: (0.0, 0.0),
+        layout: ChooserLayout::with_gui_scale(
+            initial_size.width,
+            initial_size.height,
+            gui_scale_setting,
+        ),
+        scroll: 0.0,
+        last_row_click: None,
+        gui_scale_setting,
+        initial_size,
+        app: None,
+        options,
+        options_path,
+        prism_instance: std::path::PathBuf::from(&prism),
+        artifacts,
+        status: String::new(),
+        options_dirty: false,
     };
+    // ONE run loop and ONE OS window for menu, pause and world.
+    event.run_app_on_demand(&mut client)?;
+    Ok(())
+}
+
+fn prism_instance_path() -> Result<String, Box<dyn std::error::Error>> {
+    let config = fs::read_to_string("config/local.toml")?;
+    let mut in_paths = false;
+    let mut prism = None;
+    for line in config.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_paths = line == "[paths]";
+            continue;
+        }
+        if in_paths
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == "prism_instance"
+        {
+            prism = Some(value.trim().trim_matches('"').to_owned());
+            break;
+        }
+    }
+    prism.ok_or_else(|| "config requires paths.prism_instance".into())
+}
+
+fn load_world_app(
+    client_jar: &std::path::Path,
+    input: &std::path::Path,
+    source_pins: &[loader::PreviewSourcePin],
+    difficulty: u8,
+    source_world: std::path::PathBuf,
+    settings: settings::GameSettings,
+) -> Result<App, Box<dyn std::error::Error>> {
     let terrain_path = terrain_path()?;
     let bytes = fs::read(&terrain_path)?;
     use sha2::Digest;
@@ -126,15 +223,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if image.dimensions() != (256, 256) {
         return Err("terrain.png must be 256x256".into());
     }
-    let (gui_atlas, icons_atlas) = hud::load_atlases(&client_jar)?;
-    let (vignette_atlas, pumpkinblur_atlas) = hud::load_overlay_atlases(&client_jar)?;
-    let (inventory_atlas, items_atlas) = hud::load_inventory_atlases(&client_jar)?;
-    let crafting_atlas = hud::load_crafting_atlas(&client_jar)?;
-    let furnace_atlas = hud::load_furnace_atlas(&client_jar)?;
-    let font_atlas = hud::load_font_atlas(&client_jar)?;
-    let mob_textures = hud::load_mob_textures(&client_jar)?;
+    let (gui_atlas, icons_atlas) = hud::load_atlases(client_jar)?;
+    let (vignette_atlas, pumpkinblur_atlas) = hud::load_overlay_atlases(client_jar)?;
+    let (inventory_atlas, items_atlas) = hud::load_inventory_atlases(client_jar)?;
+    let crafting_atlas = hud::load_crafting_atlas(client_jar)?;
+    let furnace_atlas = hud::load_furnace_atlas(client_jar)?;
+    let font_atlas = hud::load_font_atlas(client_jar)?;
+    let mob_textures = hud::load_mob_textures(client_jar)?;
     let (mut scene, metadata, scene_chunks, mappings) =
-        loader::load_scene_for_selected_world_with_edit_data(&input, &terrain_path, &source_pins)?;
+        loader::load_scene_for_selected_world_with_edit_data(input, &terrain_path, source_pins)?;
     let palette_dir = terrain_path
         .parent()
         .ok_or("terrain atlas path has no parent for color palettes")?;
@@ -372,6 +469,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         saved_health,
         fall_health,
         difficulty,
+        mouse_sensitivity: settings.sensitivity,
+        invert_mouse: settings.invert_mouse,
         entity_ticks: 0,
         air: saved_air,
         fire: saved_fire,
@@ -389,8 +488,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         inventory_resume_capture: false,
         cursor_position: None,
         save_source_world: source_world,
-        save_copy_root: input.clone(),
-        save_pins: source_pins,
+        save_copy_root: input.to_path_buf(),
+        save_pins: source_pins.to_vec(),
         save_counter: 0,
     };
     // Restore the saved view direction alongside the saved position. Native
@@ -415,8 +514,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         app.camera.pitch.to_degrees(),
         app.camera.forward().to_array()
     );
-    event.run_app_on_demand(&mut app)?;
-    Ok(())
+    Ok(app)
 }
 fn terrain_path() -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
     let text = fs::read_to_string("config/local.toml")?;
@@ -881,37 +979,6 @@ fn build_section_mesh_cache(
     Ok((sections, fluids))
 }
 
-type LocalWorldPreview = Option<(
-    std::path::PathBuf,
-    Vec<loader::PreviewSourcePin>,
-    u8,
-    std::path::PathBuf,
-)>;
-
-fn difficulty_from_options(contents: &str) -> Result<u8, &'static str> {
-    let mut difficulty = 2;
-    for line in contents.lines() {
-        if let Some(value) = line.strip_prefix("difficulty:") {
-            difficulty = value
-                .parse()
-                .map_err(|_| "invalid difficulty in options.txt")?;
-            if difficulty > 3 {
-                return Err("unsupported difficulty in options.txt");
-            }
-        }
-    }
-    Ok(difficulty)
-}
-
-fn configured_difficulty(prism_instance: &str) -> Result<u8, Box<dyn std::error::Error>> {
-    let options = std::path::Path::new(prism_instance).join("minecraft/options.txt");
-    match fs::read_to_string(options) {
-        Ok(contents) => Ok(difficulty_from_options(&contents)?),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(2),
-        Err(error) => Err(error.into()),
-    }
-}
-
 fn configured_gui_scale(prism_instance: &str) -> Result<u32, Box<dyn std::error::Error>> {
     if let Ok(value) = std::env::var("BETA_MENU_GUI_SCALE") {
         let setting: u32 = value
@@ -961,78 +1028,57 @@ fn chooser_window_size() -> Result<PhysicalSize<u32>, Box<dyn std::error::Error>
     Ok(PhysicalSize::new(width, height))
 }
 
-fn copy_local_world(
-    event_loop: &mut EventLoop<()>,
-    menu_assets: &menu::MenuAssets,
-) -> Result<LocalWorldPreview, Box<dyn std::error::Error>> {
-    let config = fs::read_to_string("config/local.toml")?;
-    let mut in_paths = false;
-    let mut prism = None;
-    for line in config.lines() {
-        let line = line.trim();
-        if line.starts_with('[') {
-            in_paths = line == "[paths]";
-            continue;
-        }
-        if in_paths
-            && let Some((key, value)) = line.split_once('=')
-            && key.trim() == "prism_instance"
-        {
-            prism = Some(value.trim().trim_matches('"').to_owned());
-            break;
-        }
-    }
-    let prism = prism.ok_or("config requires paths.prism_instance")?;
-    let gui_scale_setting = configured_gui_scale(&prism)?;
-    let difficulty = configured_difficulty(&prism)?;
-    let initial_size = chooser_window_size()?;
-    // World selection is intentionally completed before any renderer/window is
-    // created. Discovery is deterministic; only a validated disposable copy
-    // reaches the existing bounded scene loader.
-    let saves_root = std::path::PathBuf::from(&prism).join("minecraft/saves");
-    // Native `hi.b` discards directories whose metadata does not parse.
-    // Keep them in the safety catalog, but the chooser (drawing, scroll
-    // centering and hit-testing all index this list) only ever sees the
-    // rows native would show. Loading stays gated per-entry inside
-    // `activate`/`snapshot`, so filtering here cannot load an unsafe save.
-    let catalog: Vec<_> = beta_viewer::world_select::discover(&saves_root)?
-        .into_iter()
-        .filter(|entry| entry.native_visible)
-        .collect();
-    let Some(selected_index) = choose_world(
-        &catalog,
-        event_loop,
-        menu_assets,
-        gui_scale_setting,
-        initial_size,
-    )?
-    else {
-        return Ok(None);
-    };
-    let selected = catalog
-        .get(selected_index)
-        .ok_or("world chooser selected an invalid row")?;
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../");
-    let snapshot = beta_viewer::world_select::snapshot(
-        selected,
-        &saves_root,
-        &root.join("artifacts").join("viewer"),
-    )?;
-    let pins = selected
-        .pins
-        .iter()
-        .map(|pin| loader::PreviewSourcePin {
-            name: pin.name.clone(),
-            size: pin.size as usize,
-            sha256: pin.sha256.clone(),
+/// GPU objects shared by the menu (and pause/options) surface and the world
+/// surface: one `wgpu::Instance`, adapter, device and queue for the session.
+#[derive(Clone)]
+struct GpuCore {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+}
+
+impl GpuCore {
+    fn new(
+        event: &ActiveEventLoop,
+        window: &Arc<Window>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let backend_choice = backend::from_file(std::path::Path::new("config/local.toml"))?;
+        let mut descriptor = wgpu::InstanceDescriptor::new_with_display_handle(Box::new(
+            event.owned_display_handle(),
+        ));
+        backend_choice.apply(&mut descriptor);
+        let instance = wgpu::Instance::new(descriptor);
+        // A surface is needed only to pick the adapter; the menu GPU creates
+        // its own surface from the same instance below.
+        let surface = instance.create_surface(window.clone())?;
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: Some(&surface),
+            ..Default::default()
+        }))
+        .map_err(|error| {
+            format!("no compatible adapter for renderer.backend={backend_choice:?}: {error}")
+        })?;
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("beta-viewer shared device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+                ..Default::default()
+            }))?;
+        drop(surface);
+        Ok(Self {
+            instance,
+            adapter,
+            device,
+            queue,
         })
-        .collect();
-    let source_world = saves_root.join(&selected.folder);
-    Ok(Some((snapshot, pins, difficulty, source_world)))
+    }
 }
 
 struct ChooserGpu {
-    _instance: wgpu::Instance,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -1043,70 +1089,24 @@ struct ChooserGpu {
 
 impl ChooserGpu {
     fn new(
+        core: &GpuCore,
         window: Arc<Window>,
-        event: &ActiveEventLoop,
         assets: &menu::MenuAssets,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let backend_choice = backend::from_file(std::path::Path::new("config/local.toml"))?;
-        let mut descriptor = wgpu::InstanceDescriptor::new_with_display_handle(Box::new(
-            event.owned_display_handle(),
-        ));
-        backend_choice.apply(&mut descriptor);
-        let instance = wgpu::Instance::new(descriptor);
-        let surface = instance.create_surface(window.clone())?;
-        let (device, queue, mut config) = pollster::block_on(async {
-            let adapter = instance
-                .request_adapter(&wgpu::RequestAdapterOptions {
-                    power_preference: wgpu::PowerPreference::HighPerformance,
-                    force_fallback_adapter: false,
-                    compatible_surface: Some(&surface),
-                    ..Default::default()
-                })
-                .await
-                .map_err(|error| {
-                    format!(
-                        "no compatible adapter for renderer.backend={backend_choice:?}: {error}"
-                    )
-                })?;
-            let (device, queue) = adapter
-                .request_device(&wgpu::DeviceDescriptor {
-                    label: Some("beta world chooser"),
-                    required_features: wgpu::Features::empty(),
-                    required_limits: wgpu::Limits::default(),
-                    ..Default::default()
-                })
-                .await?;
-            let size = window.inner_size();
-            let mut config = surface
-                .get_default_config(&adapter, size.width.max(1), size.height.max(1))
-                .ok_or("chooser surface has no format")?;
-            let capabilities = surface.get_capabilities(&adapter);
-            config.format = preferred_surface_format(&capabilities.formats)
-                .ok_or("chooser surface lacks supported 8-bit format")?;
-            Ok::<_, Box<dyn std::error::Error>>((device, queue, config))
-        })?;
-        surface.configure(&device, &config);
+        let surface = core.instance.create_surface(window.clone())?;
+        let size = window.inner_size();
+        let mut config = surface
+            .get_default_config(&core.adapter, size.width.max(1), size.height.max(1))
+            .ok_or("chooser surface has no format")?;
+        let capabilities = surface.get_capabilities(&core.adapter);
+        config.format = preferred_surface_format(&capabilities.formats)
+            .ok_or("chooser surface lacks supported 8-bit format")?;
+        surface.configure(&core.device, &config);
+        let device = &core.device;
+        let queue = &core.queue;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("native menu texture shader"),
-            source: wgpu::ShaderSource::Wgsl(
-                r#"
-struct VertexIn { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32> };
-struct VertexOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) color: vec4<f32> };
-@group(0) @binding(0) var menu_texture: texture_2d<f32>;
-@group(0) @binding(1) var menu_sampler: sampler;
-@vertex fn vs_main(input: VertexIn) -> VertexOut {
-    var out: VertexOut;
-    out.position = vec4<f32>(input.position, 0.0, 1.0);
-    out.uv = input.uv;
-    out.color = input.color;
-    return out;
-}
-@fragment fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
-    return textureSample(menu_texture, menu_sampler, input.uv) * input.color;
-}
-"#
-                .into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl(MENU_SHADER.into()),
         });
         let menu_bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("native menu texture layout"),
@@ -1221,10 +1221,9 @@ struct VertexOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2
         config.width = window.inner_size().width.max(1);
         config.height = window.inner_size().height.max(1);
         Ok(Self {
-            _instance: instance,
             surface,
-            device,
-            queue,
+            device: core.device.clone(),
+            queue: core.queue.clone(),
             config,
             pipeline,
             menu_bind,
@@ -1241,16 +1240,10 @@ struct VertexOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn render(
+    fn render_vertices(
         &mut self,
         window: &Window,
-        entries: &[beta_viewer::world_select::WorldEntry],
-        selected: Option<usize>,
-        scroll: f32,
-        page: ChooserPage,
-        assets: &menu::MenuAssets,
-        layout: ChooserLayout,
-        cursor: (f32, f32),
+        vertices: Vec<menu::Vertex>,
     ) -> Result<(), wgpu::CurrentSurfaceTexture> {
         let size = window.inner_size();
         if size.width == 0 || size.height == 0 {
@@ -1259,16 +1252,6 @@ struct VertexOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2
         if self.config.width != size.width || self.config.height != size.height {
             self.resize(size.width, size.height);
         }
-        let vertices = menu::vertices(
-            (size.width, size.height),
-            layout,
-            assets,
-            entries,
-            selected,
-            scroll,
-            page,
-            layout.point(cursor),
-        );
         let buffer = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1318,122 +1301,259 @@ struct VertexOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2
 type ChooserLayout = menu::Layout;
 type ChooserPage = menu::Page;
 
-fn choose_world(
-    entries: &[beta_viewer::world_select::WorldEntry],
-    event_loop: &mut EventLoop<()>,
-    assets: &menu::MenuAssets,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OptionsReturn {
+    MainMenu,
+    Pause,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Screen {
+    MainMenu,
+    WorldList,
+    Options(OptionsReturn),
+    Pause,
+    InGame,
+}
+
+/// One `ApplicationHandler` for the whole session. `resumed` creates the only
+/// OS window; `Screen` decides whether menu, pause/options overlay or world
+/// handles the events, and entering the world keeps the same `Arc<Window>`.
+struct Client {
+    window: Option<Arc<Window>>,
+    core: Option<GpuCore>,
+    menu_gpu: Option<ChooserGpu>,
+    assets: menu::MenuAssets,
+    client_jar: std::path::PathBuf,
+    entries: Vec<beta_viewer::world_select::WorldEntry>,
+    state: beta_viewer::world_select::ChooserState,
+    screen: Screen,
+    cursor: (f32, f32),
+    layout: ChooserLayout,
+    scroll: f32,
+    last_row_click: Option<(usize, Instant)>,
     gui_scale_setting: u32,
     initial_size: PhysicalSize<u32>,
-) -> Result<Option<usize>, Box<dyn std::error::Error>> {
-    struct Chooser {
-        entries: Vec<beta_viewer::world_select::WorldEntry>,
-        assets: menu::MenuAssets,
-        state: beta_viewer::world_select::ChooserState,
-        page: ChooserPage,
-        window: Option<Arc<Window>>,
-        gpu: Option<ChooserGpu>,
-        result: Option<Option<usize>>,
-        cursor: (f32, f32),
-        layout: ChooserLayout,
-        /// Native `lg.m`: a float scroll offset, not a first-visible row.
-        scroll: f32,
-        last_row_click: Option<(usize, Instant)>,
-        gui_scale_setting: u32,
-        initial_size: PhysicalSize<u32>,
-    }
-    impl ApplicationHandler for Chooser {
-        fn resumed(&mut self, event: &ActiveEventLoop) {
-            if self.window.is_some() {
-                return;
-            }
-            // Native `Minecraft` constructor sets this title once and never
-            // changes it when switching screens.
-            let attrs = Window::default_attributes()
-                .with_title("Minecraft Minecraft Beta 1.7.3")
-                .with_inner_size(self.initial_size)
-                .with_resizable(true);
-            let window = match event.create_window(attrs) {
-                Ok(window) => Arc::new(window),
-                Err(error) => {
-                    self.result = Some(None);
-                    eprintln!("beta-viewer chooser window error: {error}");
-                    event.exit();
-                    return;
-                }
-            };
-            let size = window.inner_size();
-            self.layout =
-                ChooserLayout::with_gui_scale(size.width, size.height, self.gui_scale_setting);
-            self.clamp_scroll();
-            match ChooserGpu::new(window.clone(), event, &self.assets) {
-                Ok(gpu) => self.gpu = Some(gpu),
-                Err(error) => {
-                    self.result = Some(None);
-                    eprintln!("beta-viewer chooser graphics error: {error}");
-                    event.exit();
-                    return;
-                }
-            }
-            self.window = Some(window.clone());
-            window.request_redraw();
+    app: Option<App>,
+    options: settings::Options,
+    options_path: std::path::PathBuf,
+    prism_instance: std::path::PathBuf,
+    artifacts: std::path::PathBuf,
+    status: String,
+    options_dirty: bool,
+}
+
+impl ApplicationHandler for Client {
+    fn resumed(&mut self, event: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
         }
-        fn window_event(&mut self, event: &ActiveEventLoop, _: WindowId, input: WindowEvent) {
-            if let WindowEvent::CloseRequested = input {
-                self.result = Some(None);
+        // Native `Minecraft` creates this title once and never changes it for
+        // a screen; the world view below keeps the same window object.
+        let attrs = Window::default_attributes()
+            .with_title("Minecraft Minecraft Beta 1.7.3")
+            .with_inner_size(self.initial_size)
+            .with_resizable(true);
+        let window = match event.create_window(attrs) {
+            Ok(window) => Arc::new(window),
+            Err(error) => {
+                eprintln!("beta-viewer window error: {error}");
                 event.exit();
                 return;
             }
-            if let WindowEvent::Resized(size) = input {
-                if let Some(gpu) = &mut self.gpu {
-                    gpu.resize(size.width, size.height);
+        };
+        let size = window.inner_size();
+        self.layout =
+            ChooserLayout::with_gui_scale(size.width, size.height, self.gui_scale_setting);
+        self.scroll = self.layout.clamp_scroll(self.scroll, self.entries.len());
+        let core = match GpuCore::new(event, &window) {
+            Ok(core) => core,
+            Err(error) => {
+                eprintln!("beta-viewer graphics error: {error}");
+                event.exit();
+                return;
+            }
+        };
+        let menu_gpu = match ChooserGpu::new(&core, window.clone(), &self.assets) {
+            Ok(gpu) => gpu,
+            Err(error) => {
+                eprintln!("beta-viewer menu graphics error: {error}");
+                event.exit();
+                return;
+            }
+        };
+        self.core = Some(core);
+        self.menu_gpu = Some(menu_gpu);
+        self.window = Some(window.clone());
+        window.request_redraw();
+    }
+
+    fn window_event(&mut self, event: &ActiveEventLoop, _: WindowId, input: WindowEvent) {
+        match input {
+            WindowEvent::CloseRequested => {
+                self.save_options();
+                event.exit();
+            }
+            WindowEvent::Resized(size) => {
+                if size.width == 0 || size.height == 0 {
+                    return;
                 }
                 self.layout =
                     ChooserLayout::with_gui_scale(size.width, size.height, self.gui_scale_setting);
-                self.clamp_scroll();
-                self.request_redraw();
-                return;
-            }
-            if let WindowEvent::RedrawRequested = input {
-                if let (Some(gpu), Some(window)) = (&mut self.gpu, &self.window)
-                    && let Err(error) = gpu.render(
-                        window,
-                        &self.entries,
-                        self.state.selected,
-                        self.scroll,
-                        self.page,
-                        &self.assets,
-                        self.layout,
-                        self.cursor,
-                    )
-                {
-                    match error {
-                        wgpu::CurrentSurfaceTexture::Lost
-                        | wgpu::CurrentSurfaceTexture::Outdated => {
-                            let size = window.inner_size();
-                            gpu.resize(size.width, size.height);
-                            window.request_redraw();
-                        }
-                        wgpu::CurrentSurfaceTexture::Timeout
-                        | wgpu::CurrentSurfaceTexture::Occluded => window.request_redraw(),
-                        wgpu::CurrentSurfaceTexture::Validation => {
-                            self.result = Some(None);
-                            eprintln!("beta-viewer chooser surface error: {error:?}");
-                            event.exit();
-                        }
-                        wgpu::CurrentSurfaceTexture::Success(_)
-                        | wgpu::CurrentSurfaceTexture::Suboptimal(_) => unreachable!(),
-                    }
+                self.scroll = self.layout.clamp_scroll(self.scroll, self.entries.len());
+                if let Some(gpu) = &mut self.menu_gpu {
+                    gpu.resize(size.width, size.height);
                 }
-                return;
+                if let Some(app) = &mut self.app {
+                    app.handle_window_event(event, WindowEvent::Resized(size));
+                }
+                self.request_redraw();
             }
-            if let WindowEvent::CursorMoved { position, .. } = input {
+            WindowEvent::RedrawRequested => self.redraw(),
+            input => {
+                if self.screen == Screen::InGame {
+                    if self.pause_on_escape(&input) {
+                        return;
+                    }
+                    if let Some(app) = &mut self.app {
+                        app.handle_window_event(event, input);
+                    }
+                } else {
+                    self.menu_event(event, input);
+                }
+            }
+        }
+    }
+
+    fn device_event(&mut self, _: &ActiveEventLoop, _: winit::event::DeviceId, event: DeviceEvent) {
+        if self.screen == Screen::InGame
+            && let Some(app) = &mut self.app
+        {
+            app.handle_device_event(event);
+        }
+    }
+
+    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+        match self.screen {
+            Screen::InGame => {
+                if let Some(app) = &mut self.app {
+                    app.about_to_wait();
+                }
+            }
+            _ => self.request_redraw(),
+        }
+    }
+}
+
+impl Client {
+    /// Escape opens the pause menu only when no inventory-style screen owns
+    /// the key; those screens keep their native close behavior.
+    fn pause_on_escape(&mut self, input: &WindowEvent) -> bool {
+        let WindowEvent::KeyboardInput { event, .. } = input else {
+            return false;
+        };
+        if event.state != ElementState::Pressed
+            || event.repeat
+            || event.physical_key != PhysicalKey::Code(KeyCode::Escape)
+        {
+            return false;
+        }
+        if self.app.as_ref().is_none_or(App::screen_open) {
+            return false;
+        }
+        self.open_pause();
+        true
+    }
+
+    fn menu_page(&self) -> ChooserPage {
+        match self.screen {
+            Screen::MainMenu => ChooserPage::MainMenu,
+            Screen::WorldList => ChooserPage::WorldList,
+            Screen::Options(OptionsReturn::MainMenu) => {
+                ChooserPage::Options(menu::OptionsParent::MainMenu)
+            }
+            Screen::Options(OptionsReturn::Pause) => {
+                ChooserPage::Options(menu::OptionsParent::Pause)
+            }
+            Screen::Pause => ChooserPage::Pause,
+            Screen::InGame => ChooserPage::MainMenu,
+        }
+    }
+
+    /// Native menu vertices for the current screen, used by both the menu
+    /// swapchain and the in-game pause/options overlay.
+    fn menu_vertices(&self) -> Vec<menu::Vertex> {
+        let (width, height) = self
+            .window
+            .as_ref()
+            .map(|window| {
+                let size = window.inner_size();
+                (size.width, size.height)
+            })
+            .unwrap_or((self.initial_size.width, self.initial_size.height));
+        menu::vertices(
+            (width, height),
+            self.layout,
+            &self.assets,
+            &self.entries,
+            self.state.selected,
+            self.scroll,
+            self.menu_page(),
+            self.layout.point(self.cursor),
+            &self.options.settings,
+            &self.status,
+        )
+    }
+
+    fn redraw(&mut self) {
+        if self.screen == Screen::InGame {
+            if let Some(app) = &mut self.app {
+                app.frame();
+            }
+            return;
+        }
+        if self.app.is_some() {
+            // Pause and pause-options draw through the world surface; the
+            // menu surface does not exist while a world is loaded.
+            let vertices = self.menu_vertices();
+            if let Some(app) = &mut self.app {
+                app.render_menu_overlay(&vertices);
+            }
+            return;
+        }
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+        let vertices = self.menu_vertices();
+        let Some(gpu) = &mut self.menu_gpu else {
+            return;
+        };
+        if let Err(error) = gpu.render_vertices(&window, vertices) {
+            match error {
+                wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
+                    let size = window.inner_size();
+                    gpu.resize(size.width, size.height);
+                    window.request_redraw();
+                }
+                wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                    window.request_redraw()
+                }
+                wgpu::CurrentSurfaceTexture::Validation => {
+                    eprintln!("beta-viewer menu surface error: {error:?}");
+                }
+                wgpu::CurrentSurfaceTexture::Success(_)
+                | wgpu::CurrentSurfaceTexture::Suboptimal(_) => unreachable!(),
+            }
+        }
+    }
+
+    fn menu_event(&mut self, event: &ActiveEventLoop, input: WindowEvent) {
+        match input {
+            WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = (position.x as f32, position.y as f32);
                 self.request_redraw();
-                return;
             }
-            if let WindowEvent::MouseWheel { delta, .. } = input
-                && self.page == ChooserPage::WorldList
-            {
+            WindowEvent::MouseWheel { delta, .. } if self.screen == Screen::WorldList => {
                 let amount = match delta {
                     winit::event::MouseScrollDelta::LineDelta(_, y) => y,
                     winit::event::MouseScrollDelta::PixelDelta(position) => position.y as f32,
@@ -1443,30 +1563,49 @@ fn choose_world(
                     // to the hotbar); scrolling the list is a documented
                     // usability extension sharing the native scroll state.
                     self.scroll += if amount > 0.0 { -36.0 } else { 36.0 };
-                    self.clamp_scroll();
+                    self.scroll = self.layout.clamp_scroll(self.scroll, self.entries.len());
                     self.last_row_click = None;
                     self.request_redraw();
                 }
-                return;
             }
-            if let WindowEvent::MouseInput {
+            WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,
                 ..
-            } = input
-            {
-                let (x, y) = self.cursor;
-                if self.page == ChooserPage::MainMenu {
-                    let (x, y) = self.layout.point((x, y));
-                    if self.layout.singleplayer(x, y) {
-                        self.show_world_list();
-                    } else if self.layout.quit(x, y) {
-                        self.result = Some(None);
-                        event.exit();
-                    }
-                    return;
+            } => self.menu_click(event),
+            WindowEvent::KeyboardInput {
+                event:
+                    key @ winit::event::KeyEvent {
+                        state: ElementState::Pressed,
+                        ..
+                    },
+                ..
+            } => self.menu_key(key),
+            _ => {}
+        }
+    }
+
+    fn menu_click(&mut self, event: &ActiveEventLoop) {
+        let (x, y) = self.layout.point(self.cursor);
+        match self.screen {
+            Screen::MainMenu => {
+                if self.layout.singleplayer(x, y) {
+                    self.screen = Screen::WorldList;
+                    self.state.selected = None;
+                    self.last_row_click = None;
+                    self.scroll = 0.0;
+                    self.scroll = self.layout.clamp_scroll(self.scroll, self.entries.len());
+                    self.request_redraw();
+                } else if self.layout.options(x, y) {
+                    self.status.clear();
+                    self.screen = Screen::Options(OptionsReturn::MainMenu);
+                    self.request_redraw();
+                } else if self.layout.quit(x, y) {
+                    self.save_options();
+                    event.exit();
                 }
-                let (x, y) = self.layout.point((x, y));
+            }
+            Screen::WorldList => {
                 if let Some(index) = self.layout.row_at(x, y, self.entries.len(), self.scroll) {
                     let now = Instant::now();
                     let double_click = self.last_row_click.is_some_and(|(last, time)| {
@@ -1478,85 +1617,259 @@ fn choose_world(
                         Some(index),
                         self.entries.len(),
                     );
-                    if double_click && let Some(index) = self.state.activate(&self.entries) {
-                        self.result = Some(Some(index));
-                        event.exit();
-                        return;
+                    if double_click {
+                        self.enter_world(event);
+                    } else {
+                        self.request_redraw();
                     }
-                    self.request_redraw();
                 } else if self.layout.select_world(x, y) {
-                    if let Some(index) = self.state.activate(&self.entries) {
-                        self.result = Some(Some(index));
-                        event.exit();
-                    }
+                    self.enter_world(event);
                 } else if self.layout.cancel(x, y) {
                     self.last_row_click = None;
-                    self.show_main_menu();
+                    self.screen = Screen::MainMenu;
+                    self.request_redraw();
+                } else {
+                    let width = self.layout.width;
+                    let height = self.layout.height;
+                    let center = (width / 2) as f32;
+                    if (center + 4.0..center + 154.0).contains(&x)
+                        && (height as f32 - 52.0..height as f32 - 32.0).contains(&y)
+                    {
+                        self.status = "Create New World is not implemented in A01".to_owned();
+                        self.request_redraw();
+                    }
                 }
+            }
+            Screen::Options(_) => {
+                let width = self.layout.width;
+                let height = self.layout.height;
+                match options_screen::click(&mut self.options.settings, width, height, x, y) {
+                    options_screen::Action::Changed(setting) => {
+                        self.options_dirty = true;
+                        self.apply_setting(setting);
+                        self.status.clear();
+                        self.request_redraw();
+                    }
+                    options_screen::Action::Video => {
+                        self.status = "Video Settings is not implemented".to_owned();
+                        self.request_redraw();
+                    }
+                    options_screen::Action::Controls => {
+                        self.status = "Controls is not implemented".to_owned();
+                        self.request_redraw();
+                    }
+                    options_screen::Action::Done => {
+                        self.save_options();
+                        self.screen = match self.screen {
+                            Screen::Options(OptionsReturn::Pause) => Screen::Pause,
+                            _ => Screen::MainMenu,
+                        };
+                        self.status.clear();
+                        self.request_redraw();
+                    }
+                    options_screen::Action::None => {}
+                }
+            }
+            Screen::Pause => {
+                let action = self.layout.pause_button(x, y);
+                match action {
+                    Some(menu::PAUSE_BACK) => self.resume_game(),
+                    Some(menu::PAUSE_OPTIONS) => {
+                        self.status.clear();
+                        self.screen = Screen::Options(OptionsReturn::Pause);
+                        self.request_redraw();
+                    }
+                    Some(menu::PAUSE_QUIT) => {
+                        self.save_options();
+                        self.quit_to_title();
+                    }
+                    Some(menu::PAUSE_ACHIEVEMENTS) => {
+                        self.status = "Achievements is not implemented".to_owned();
+                        self.request_redraw();
+                    }
+                    Some(menu::PAUSE_STATISTICS) => {
+                        self.status = "Statistics is not implemented".to_owned();
+                        self.request_redraw();
+                    }
+                    _ => {}
+                }
+            }
+            Screen::InGame => {}
+        }
+    }
+
+    fn menu_key(&mut self, key: winit::event::KeyEvent) {
+        if key.physical_key != PhysicalKey::Code(KeyCode::Escape) || key.repeat {
+            return;
+        }
+        match self.screen {
+            Screen::WorldList => {
+                self.last_row_click = None;
+                self.screen = Screen::MainMenu;
+                self.request_redraw();
+            }
+            Screen::Options(_) => {
+                // Viewer extension: Escape behaves like Done so every Options
+                // entry has a keyboard way back to its parent.
+                self.save_options();
+                self.screen = match self.screen {
+                    Screen::Options(OptionsReturn::Pause) => Screen::Pause,
+                    _ => Screen::MainMenu,
+                };
+                self.status.clear();
+                self.request_redraw();
+            }
+            Screen::Pause => self.resume_game(),
+            _ => {}
+        }
+    }
+
+    fn apply_setting(&mut self, setting: settings::Setting) {
+        let current = self.options.settings;
+        if let Some(app) = &mut self.app {
+            match setting {
+                settings::Setting::Difficulty => app.difficulty = current.difficulty,
+                settings::Setting::Sensitivity => app.mouse_sensitivity = current.sensitivity,
+                settings::Setting::InvertMouse => app.invert_mouse = current.invert_mouse,
+                settings::Setting::Music | settings::Setting::Sound => {}
+            }
+        }
+    }
+
+    fn save_options(&mut self) {
+        if !self.options_dirty {
+            return;
+        }
+        match self.options.save(&self.options_path) {
+            Ok(()) => self.options_dirty = false,
+            Err(error) => {
+                eprintln!("beta-viewer could not save options: {error}");
+                self.status = format!("options save failed: {error}");
+            }
+        }
+    }
+
+    fn open_pause(&mut self) {
+        self.screen = Screen::Pause;
+        self.status.clear();
+        if let Some(app) = &mut self.app {
+            app.captured = false;
+            app.controls = Controls::default();
+            app.mouse_delta.clear();
+            app.mining_held = false;
+            app.mining.reset();
+        }
+        if let Some(window) = &self.window {
+            window.set_cursor_visible(true);
+            let _ = window.set_cursor_grab(CursorGrabMode::None);
+        }
+        self.request_redraw();
+    }
+
+    fn resume_game(&mut self) {
+        self.screen = Screen::InGame;
+        self.status.clear();
+        if let (Some(app), Some(window)) = (&mut self.app, &self.window) {
+            if window.set_cursor_grab(CursorGrabMode::Locked).is_ok() {
+                window.set_cursor_visible(false);
+                app.captured = true;
+            }
+            app.last = Instant::now();
+        }
+        self.request_redraw();
+    }
+
+    fn quit_to_title(&mut self) {
+        // Dropping the world GPU frees the only surface; the menu swapchain is
+        // recreated on the same window and shared device.
+        self.app = None;
+        self.screen = Screen::MainMenu;
+        self.state.selected = None;
+        self.restore_menu_gpu();
+        self.request_redraw();
+    }
+
+    fn restore_menu_gpu(&mut self) {
+        let Some(core) = self.core.clone() else {
+            return;
+        };
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+        match ChooserGpu::new(&core, window, &self.assets) {
+            Ok(gpu) => self.menu_gpu = Some(gpu),
+            Err(error) => eprintln!("beta-viewer could not restore the menu surface: {error}"),
+        }
+    }
+
+    fn enter_world(&mut self, _event: &ActiveEventLoop) {
+        let Some(index) = self.state.activate(&self.entries) else {
+            return;
+        };
+        // Present the menu once before the blocking world load.
+        self.redraw();
+        let selected = &self.entries[index];
+        let saves_root = self.prism_instance.join("minecraft/saves");
+        let loaded = (|| -> Result<App, Box<dyn std::error::Error>> {
+            let snapshot = beta_viewer::world_select::snapshot(
+                selected,
+                &saves_root,
+                &self.artifacts.join("viewer"),
+            )?;
+            let pins: Vec<_> = selected
+                .pins
+                .iter()
+                .map(|pin| loader::PreviewSourcePin {
+                    name: pin.name.clone(),
+                    size: pin.size as usize,
+                    sha256: pin.sha256.clone(),
+                })
+                .collect();
+            let source_world = saves_root.join(&selected.folder);
+            load_world_app(
+                &self.client_jar,
+                &snapshot,
+                &pins,
+                self.options.settings.difficulty,
+                source_world,
+                self.options.settings,
+            )
+        })();
+        let mut app = match loaded {
+            Ok(app) => app,
+            Err(error) => {
+                eprintln!("beta-viewer world open failed: {error}");
+                self.status = format!("world open failed: {error}");
+                self.request_redraw();
                 return;
             }
-            if let WindowEvent::KeyboardInput { event: key, .. } = input {
-                if key.state != ElementState::Pressed {
-                    return;
-                }
-                // Native `fu.a(char,int)` ignores every key, and `rq` inherits
-                // `da`, which only handles Escape. Enter and the arrow keys do
-                // nothing; Escape in the world list returns to the main menu.
-                if key.physical_key == PhysicalKey::Code(KeyCode::Escape)
-                    && self.page == ChooserPage::WorldList
-                {
-                    self.last_row_click = None;
-                    self.show_main_menu();
-                }
-            }
+        };
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+        let Some(core) = self.core.clone() else {
+            return;
+        };
+        // One surface per window: release the menu swapchain before the world
+        // creates its own on the very same Arc<Window>.
+        self.menu_gpu = None;
+        if let Err(error) = app.init(&core, window, &self.assets.atlas) {
+            eprintln!("beta-viewer world graphics failed: {error}");
+            self.status = format!("world graphics failed: {error}");
+            self.restore_menu_gpu();
+            self.request_redraw();
+            return;
+        }
+        self.app = Some(app);
+        self.screen = Screen::InGame;
+        self.last_row_click = None;
+    }
+
+    fn request_redraw(&self) {
+        if let Some(window) = &self.window {
+            window.request_redraw();
         }
     }
-    impl Chooser {
-        fn show_world_list(&mut self) {
-            self.page = ChooserPage::WorldList;
-            self.state.selected = None;
-            self.last_row_click = None;
-            // Native `lg.d` runs on the first render; clamp immediately so
-            // drawing and hit-testing always use the same scroll value.
-            self.scroll = 0.0;
-            self.clamp_scroll();
-            self.request_redraw();
-        }
-
-        fn show_main_menu(&mut self) {
-            self.page = ChooserPage::MainMenu;
-            self.request_redraw();
-        }
-
-        fn clamp_scroll(&mut self) {
-            self.scroll = self.layout.clamp_scroll(self.scroll, self.entries.len());
-        }
-
-        fn request_redraw(&self) {
-            if let Some(window) = &self.window {
-                window.request_redraw();
-            }
-        }
-    }
-    let layout =
-        ChooserLayout::with_gui_scale(initial_size.width, initial_size.height, gui_scale_setting);
-    let mut app = Chooser {
-        entries: entries.to_vec(),
-        assets: assets.clone(),
-        state: Default::default(),
-        page: ChooserPage::MainMenu,
-        window: None,
-        gpu: None,
-        result: None,
-        cursor: (0.0, 0.0),
-        layout,
-        scroll: 0.0,
-        last_row_click: None,
-        gui_scale_setting,
-        initial_size,
-    };
-    event_loop.run_app_on_demand(&mut app)?;
-    Ok(app.result.flatten())
 }
 
 /// Keep the user-owned world pin outside individual Git worktrees so `main`,
@@ -2081,6 +2394,10 @@ struct App {
     saved_health: i16,
     fall_health: Option<armor_runtime::ArmorRuntime>,
     difficulty: u8,
+    /// `kv.c`: drives `px.b(F)` for the mouse delta.
+    mouse_sensitivity: f32,
+    /// `kv.d`: flips the mouse dy sign.
+    invert_mouse: bool,
     entity_ticks: i32,
     air: i32,
     fire: i32,
@@ -2178,6 +2495,9 @@ struct Gpu {
     mob_vertex: wgpu::Buffer,
     font_bind: wgpu::BindGroup,
     camera_buffer: wgpu::Buffer,
+    /// Native menu atlas pipeline for the in-game pause/options overlay.
+    menu_pipeline: wgpu::RenderPipeline,
+    menu_bind: wgpu::BindGroup,
 }
 
 struct GpuChunkMesh {
@@ -5588,57 +5908,31 @@ impl App {
         }
     }
 
-    fn init(&mut self, el: &ActiveEventLoop) -> Result<(), Box<dyn std::error::Error>> {
+    /// Creates the world GPU on the window already owned by `Client`. The
+    /// window size is never changed here: menu and world share one window.
+    fn init(
+        &mut self,
+        core: &GpuCore,
+        w: Arc<Window>,
+        menu_atlas: &image::RgbaImage,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let mipmapped = terrain_mipmapped();
-        let w = Arc::new(
-            el.create_window(
-                Window::default_attributes()
-                    .with_title("Beta 1.7.3 — fixed scene")
-                    .with_inner_size(PhysicalSize::new(1280, 720)),
-            )?,
-        );
         w.set_title(&format!(
             "Beta 1.7.3 sandbox — WASD/Space/Shift | F flight, R reset, Enter mouse | LMB break, RMB place | {} | chunks {}, faces {}, water vertices {}, unsupported {}",
             HUD_NOTICE,
             self.loaded_chunks, self.visible_faces, self.fluid_mesh.vertices.len(), self.unsupported_blocks
         ));
-        let backend_choice = backend::from_file(std::path::Path::new("config/local.toml"))?;
-        let mut descriptor =
-            wgpu::InstanceDescriptor::new_with_display_handle(Box::new(el.owned_display_handle()));
-        backend_choice.apply(&mut descriptor);
-        let instance = wgpu::Instance::new(descriptor);
-        let surface = instance.create_surface(w.clone())?;
-        let (device, queue, config) = pollster::block_on(async {
-            let a = instance
-                .request_adapter(&wgpu::RequestAdapterOptions {
-                    power_preference: wgpu::PowerPreference::HighPerformance,
-                    force_fallback_adapter: false,
-                    compatible_surface: Some(&surface),
-                    ..Default::default()
-                })
-                .await
-                .map_err(|error| {
-                    format!(
-                        "no compatible adapter for renderer.backend={backend_choice:?}: {error}"
-                    )
-                })?;
-            let (d, q) = a
-                .request_device(&wgpu::DeviceDescriptor {
-                    label: Some("beta-viewer"),
-                    required_features: wgpu::Features::empty(),
-                    required_limits: wgpu::Limits::default(),
-                    ..Default::default()
-                })
-                .await?;
-            let mut c = surface
-                .get_default_config(&a, 1280, 720)
-                .ok_or("surface has no format")?;
-            let capabilities = surface.get_capabilities(&a);
-            c.format = preferred_surface_format(&capabilities.formats)
-                .ok_or("surface supports no 8-bit RGBA/BGRA unorm or sRGB format")?;
-            Ok::<_, Box<dyn std::error::Error>>((d, q, c))
-        })?;
-        surface.configure(&device, &config);
+        let surface = core.instance.create_surface(w.clone())?;
+        let size = w.inner_size();
+        let mut config = surface
+            .get_default_config(&core.adapter, size.width.max(1), size.height.max(1))
+            .ok_or("surface has no format")?;
+        let capabilities = surface.get_capabilities(&core.adapter);
+        config.format = preferred_surface_format(&capabilities.formats)
+            .ok_or("surface supports no 8-bit RGBA/BGRA unorm or sRGB format")?;
+        surface.configure(&core.device, &config);
+        let device = core.device.clone();
+        let queue = core.queue.clone();
         let atlas_mips = &self.atlas_mips.levels;
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Beta terrain.png"),
@@ -5761,7 +6055,10 @@ impl App {
         let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("camera matrix"),
             contents: bytemuck::cast_slice(
-                &self.camera.view_projection(1280.0 / 720.0)?.to_cols_array(),
+                &self
+                    .camera
+                    .view_projection(size.width as f32 / size.height as f32)?
+                    .to_cols_array(),
             ),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -6416,9 +6713,127 @@ impl App {
             prepare_fluid_gpu_buffers(&device, &self.fluid_mesh.vertices)?;
         let (portal_vertex, portal_vertex_count) =
             prepare_portal_gpu_buffer(&device, &self.portal_vertices)?;
+        // Native menu atlas for the pause/options overlay drawn through this
+        // same surface: only one surface exists per window at a time.
+        let menu_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("native menu overlay shader"),
+            source: wgpu::ShaderSource::Wgsl(MENU_SHADER.into()),
+        });
+        let menu_overlay_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("native menu overlay texture layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+        let menu_overlay_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("native menu overlay layout"),
+                bind_group_layouts: &[Some(&menu_overlay_layout)],
+                immediate_size: 0,
+            });
+        let menu_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("native menu overlay pipeline"),
+            layout: Some(&menu_overlay_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &menu_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<menu::Vertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0=>Float32x2,1=>Float32x2,2=>Float32x4],
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &menu_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let menu_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("native menu overlay atlas"),
+            size: wgpu::Extent3d {
+                width: menu_atlas.width(),
+                height: menu_atlas.height(),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &menu_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            menu_atlas.as_raw(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(menu_atlas.width() * 4),
+                rows_per_image: Some(menu_atlas.height()),
+            },
+            wgpu::Extent3d {
+                width: menu_atlas.width(),
+                height: menu_atlas.height(),
+                depth_or_array_layers: 1,
+            },
+        );
+        let menu_view = menu_texture.create_view(&Default::default());
+        let menu_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("native menu overlay nearest sampler"),
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let menu_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("native menu overlay bind group"),
+            layout: &menu_overlay_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&menu_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&menu_sampler),
+                },
+            ],
+        });
         let dep = depth(&device, w.inner_size());
         self.gpu = Some(Gpu {
-            instance,
+            instance: core.instance.clone(),
             surface,
             device,
             queue,
@@ -6474,10 +6889,81 @@ impl App {
             mob_vertex,
             font_bind,
             camera_buffer,
+            menu_pipeline,
+            menu_bind,
         });
         self.window = Some(w);
         Ok(())
     }
+    /// Draws the menu/pause/options overlay through the world surface. The
+    /// world is not ticked while a menu owns input.
+    fn render_menu_overlay(&mut self, vertices: &[menu::Vertex]) {
+        if vertices.is_empty() {
+            return;
+        }
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+        let Some(g) = &mut self.gpu else {
+            return;
+        };
+        let size = window.inner_size();
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        if g.config.width != size.width || g.config.height != size.height {
+            g.config.width = size.width;
+            g.config.height = size.height;
+            g.surface.configure(&g.device, &g.config);
+            g.depth = depth(&g.device, size);
+        }
+        let buffer = g
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("native menu overlay vertices"),
+                contents: bytemuck::cast_slice(vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let frame = match g.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
+            error => {
+                eprintln!("beta-viewer menu overlay surface error: {error:?}");
+                return;
+            }
+        };
+        let view = frame.texture.create_view(&Default::default());
+        let mut encoder = g
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("native menu overlay frame"),
+            });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("native menu overlay pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&g.menu_pipeline);
+            pass.set_bind_group(0, &g.menu_bind, &[]);
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..vertices.len() as u32, 0..1);
+        }
+        g.queue.submit([encoder.finish()]);
+        g.queue.present(frame);
+    }
+
     fn frame(&mut self) {
         let window = self.window.clone();
         self.update_aimed_target();
@@ -7627,16 +8113,10 @@ fn furnace_should_tick(
     furnace_runtime::is_near(player, position, furnace_runtime::NEARBY_RADIUS)
         && block.is_some_and(|block| is_furnace_block(block.id))
 }
-impl ApplicationHandler for App {
-    fn resumed(&mut self, e: &ActiveEventLoop) {
-        if self.window.is_none()
-            && let Err(err) = self.init(e)
-        {
-            log_error!("viewer.init", "initialization failed: {err}");
-            e.exit()
-        }
-    }
-    fn window_event(&mut self, e: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+impl App {
+    /// Events are forwarded by `Client`; `App` is no longer an
+    /// `ApplicationHandler` of its own.
+    fn handle_window_event(&mut self, e: &ActiveEventLoop, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => e.exit(),
             WindowEvent::Focused(focused) => {
@@ -8081,7 +8561,7 @@ impl ApplicationHandler for App {
             _ => {}
         }
     }
-    fn device_event(&mut self, _: &ActiveEventLoop, _: winit::event::DeviceId, event: DeviceEvent) {
+    fn handle_device_event(&mut self, event: DeviceEvent) {
         if self.captured
             && let DeviceEvent::MouseMotion { delta } = event
         {
@@ -8094,6 +8574,8 @@ impl ApplicationHandler for App {
                 self.native_pitch_degrees,
                 dx,
                 dy,
+                self.mouse_sensitivity,
+                self.invert_mouse,
             );
             self.controller.state.yaw_degrees = native_yaw;
             self.native_pitch_degrees = native_pitch;
@@ -8101,12 +8583,18 @@ impl ApplicationHandler for App {
             self.camera.pitch = -self.native_pitch_degrees.to_radians();
         }
     }
-    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+    fn about_to_wait(&mut self) {
         if self.focused
             && let Some(w) = &self.window
         {
             w.request_redraw()
         }
+    }
+
+    fn screen_open(&self) -> bool {
+        self.inventory_screen.is_open()
+            || self.crafting_table.is_open()
+            || self.furnace_screen.is_open()
     }
 }
 
@@ -8440,11 +8928,12 @@ mod tests {
 
     #[test]
     fn options_select_native_default_and_peaceful_difficulty() {
-        assert_eq!(super::difficulty_from_options("music:1.0\n").unwrap(), 2);
-        assert_eq!(super::difficulty_from_options("difficulty:0\n").unwrap(), 0);
-        assert_eq!(super::difficulty_from_options("difficulty:3\n").unwrap(), 3);
-        assert!(super::difficulty_from_options("difficulty:4\n").is_err());
-        assert!(super::difficulty_from_options("difficulty:bad\n").is_err());
+        use beta_viewer::settings::Options;
+        assert_eq!(Options::parse("music:1.0\n").settings.difficulty, 2);
+        assert_eq!(Options::parse("difficulty:0\n").settings.difficulty, 0);
+        assert_eq!(Options::parse("difficulty:3\n").settings.difficulty, 3);
+        assert_eq!(Options::parse("difficulty:4\n").settings.difficulty, 3);
+        assert_eq!(Options::parse("difficulty:bad\n").settings.difficulty, 2);
     }
     use super::{
         ATLAS_MIP_LEVELS, ChunkFluidMeshCache, FluidMesh, LightDimension, Mesh, NATIVE_TILE_SIZE,

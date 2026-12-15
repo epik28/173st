@@ -116,9 +116,30 @@ impl MouseDeltaAccumulator {
     }
 }
 
-pub fn apply_native_mouse_delta(yaw: f32, pitch: f32, dx: i32, dy: i32) -> (f32, f32) {
-    let yaw = (f64::from(yaw) + f64::from(dx) * 0.15_f64) as f32;
-    let pitch = (f64::from(pitch) + f64::from(dy) * 0.15_f64) as f32;
+/// Native `px.b(F)` mouse scale: `f = 0.6*s + 0.2; scale = f*f*f*8`.
+///
+/// Pinned by CLIENT-UI-001-C01 (`audit.json` `mouse_sensitivity.formula`,
+/// scale bits `3d83126f`/`3f800000`/`4083126f` at s = 0/0.5/1).
+pub fn native_mouse_scale(sensitivity: f32) -> f64 {
+    let s = f64::from(sensitivity.clamp(0.0, 1.0));
+    let f = 0.6 * s + 0.2;
+    f * f * f * 8.0
+}
+
+/// Applies `px.b(F)` to a raw integer mouse delta. `kv.d` flips the dy sign
+/// when "Invert Mouse" is on; the pitch stays clamped to ±90°.
+pub fn apply_native_mouse_delta(
+    yaw: f32,
+    pitch: f32,
+    dx: i32,
+    dy: i32,
+    sensitivity: f32,
+    invert: bool,
+) -> (f32, f32) {
+    let scale = native_mouse_scale(sensitivity);
+    let dy = if invert { -dy } else { dy };
+    let yaw = (f64::from(yaw) + f64::from(dx) * scale) as f32;
+    let pitch = (f64::from(pitch) + f64::from(dy) * scale) as f32;
     (yaw, pitch.clamp(-90.0, 90.0))
 }
 
@@ -965,10 +986,13 @@ mod tests {
         for _ in 0..4 {
             let (dx, dy) = accumulator.take_integer_deltas(0.25, 0.25);
             deltas.push((dx, dy));
-            (yaw, pitch) = apply_native_mouse_delta(yaw, pitch, dx, dy);
+            (yaw, pitch) = apply_native_mouse_delta(yaw, pitch, dx, dy, 0.5, false);
         }
         assert_eq!(deltas, [(0, 0), (0, 0), (0, 0), (1, 1)]);
-        assert_eq!((yaw, pitch), apply_native_mouse_delta(0.0, 0.0, 1, 1));
+        assert_eq!(
+            (yaw, pitch),
+            apply_native_mouse_delta(0.0, 0.0, 1, 1, 0.5, false)
+        );
 
         let mut accumulator = MouseDeltaAccumulator::default();
         assert_eq!(accumulator.take_integer_deltas(0.75, -0.75), (0, 0));
