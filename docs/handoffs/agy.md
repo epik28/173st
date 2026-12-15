@@ -6714,3 +6714,53 @@ arbitrary world/environment queries.
 - Следующий шаг: M2 — per-file cleanup wave: явные импорты вместо
   `use crate::*`, чистка `pub(crate)` до фактически нужной видимости,
   разложение оставшихся тестов по модулям.
+
+## MODULARIZE-001-M2-mesh (2026-12-16)
+
+- Задача: MODULARIZE-001-M2-mesh (подшаг MODULARIZE-001, волна M2; только
+  cleanup `mesh_cache.rs`, move-only). Worktree `m2-mesh`, ветка
+  `agents/m2-mesh`, база `ca9fa89` (`codex/verification` после M1). Модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. Владение: только
+  `crates/beta-viewer/src/mesh_cache.rs` и эта запись; `main.rs`, другие
+  модули, fixtures и docs не трогались. `config/local.toml` присутствует;
+  полный `tools/check.py` намеренно не запускался.
+- SHA результата: `76195e07041d8b4bbfef52930b1f5179aa7b1c25` (коммит
+  `MODULARIZE-001-M2-mesh: explicit imports and minimal visibility in mesh_cache`);
+  это обновление handoff идёт отдельным коммитом поверх.
+- Файлы: `crates/beta-viewer/src/mesh_cache.rs` (+7/−2),
+  `docs/handoffs/agy.md`.
+- Что сделано:
+  - `use crate::*;` заменён явными импортами ровно используемых имён:
+    `std::collections::BTreeMap`;
+    `beta_core::{chunk::split_block_coord, light::LightDimension}`;
+    `beta_view::{Mesh, Scene, SceneChunk, fluid::Mesh as FluidMesh}`;
+    `wgpu::util::DeviceExt`;
+    `crate::render::{native_packed_vertex_color, saved_vertex_brightness}`.
+  - Видимость: каждый `pub(crate)` элемент проверен по одному (временно
+    приватный → `cargo check --all-targets`). Единственный сужаемый —
+    `ChunkPortalMeshCache`: теперь приватный (имя используется только внутри
+    модуля как тип поля `PreparedPortal::cache` и возврата
+    `build_portal_mesh_cache`; снаружи не называется, clippy чистый).
+    Остальные 21 функцию/тип/структуру и их поля оставить `pub(crate)`
+    обязательно: потребители в `main.rs`, `scene_loader.rs`, `gpu.rs` и
+    тестах `main.rs`.
+  - Мёртвых импортов нет. Дублирующихся helper'ов с побайтово одинаковым
+    поведением нет: `join_fluid_cache` и `join_fluid_cache_with_updates` не
+    взаимозаменяемы без правки вызывающих в `scene_loader.rs`/`main.rs`,
+    поэтому обе оставлены.
+  - Тесты mesh-кэшей остаются в `mod tests` `main.rs`: их перенос в
+    `#[cfg(test)]` этого модуля требует правки `main.rs`, который вне
+    владения M2. Имена тестов не менялись.
+- Точные команды и результаты:
+  - `cargo test --locked --offline -p beta-viewer --all-targets` → **PASS**,
+    exit 0 (lib 173 passed; bin 292 passed, 3 ignored; все
+    integration/example targets ok, 0 failed — те же числа, что до изменения);
+  - `cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings`
+    → **PASS**, exit 0;
+  - `cargo fmt --all -- --check` → **PASS**, exit 0;
+  - `git diff --check` → **PASS**, exit 0.
+- Ограничения: сужена видимость только одного элемента; логика, порядок и
+  тела функций не менялись. Тесты mesh-кэшей не перенесены в модуль
+  (`main.rs` вне владения). `docs/tasks/status/agy.json` не изменялся.
+- Следующий шаг: координатору принять `76195e07…` и handoff-коммит; M2
+  продолжается для остальных модулей своими исполнителями.
