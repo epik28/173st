@@ -1,5 +1,139 @@
 # Отчёт Gemini / agy
 
+## CLIENT-UI-001-A01 — одно окно, Options из меню и pause, подключение invert/difficulty/sensitivity (эта сессия)
+
+- Задача: `CLIENT-UI-001-A01` только (A02 Create World и C02 не выполнялись).
+  Worktree `/home/andrew/173st/client-ui-a01`, ветка `agents/client-ui-a01`;
+  модель SubQ Savant 1.4 Free (opencode), без делегирования. Предпосылка
+  `CLIENT-UI-001-C01` принята и не переоткрывалась: fixtures не изменялись
+  (`layout.tsv` 156 строк, `settings.tsv` 173, `world_create.tsv` 67);
+  `provenance.md` прочитан. Чужие worktree/refs/status не трогались;
+  `docs/tasks/status/agy.json` не изменялся (владение этой сессии его не включает).
+- **SHA коммита с кодом/тестами/инструментами: `e8508c379ead58065edc4cacab9998ba5eb531d2`**
+  (`CLIENT-UI-001-A01: single window, options screen and native mouse settings`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью: `docs/tasks/CLIENT-UI-001.md` (раздел A01),
+  handoff `CLIENT-UI-001-C01` в `docs/handoffs/codex.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/handoffs/agy.md`,
+  `tests/fixtures/client_ui/provenance.md`; `config/local.toml` присутствует.
+
+### Файлы
+
+- `crates/beta-viewer/src/settings.rs` (новый) — kv-эквивалент настроек.
+- `crates/beta-viewer/src/options_screen.rs` (новый) — геометрия/действия `co`.
+- `crates/beta-viewer/src/menu.rs` — страницы Options и Pause, hit-test
+  Options-кнопки главного меню, slider-knob, статусная строка.
+- `crates/beta-viewer/src/controller.rs` — `native_mouse_scale`/`px.b(F)`,
+  invert dy, удалён захардкоженный `0.15`.
+- `crates/beta-viewer/src/main.rs` — `Screen`/`Client`, одно окно и один
+  `run_app_on_demand`, pause, overlay Options через мировой surface.
+- `crates/beta-viewer/src/lib.rs` — `pub mod settings; pub mod options_screen;`.
+- `crates/beta-viewer/tests/client_ui_options.rs` (новый) — пины по fixtures.
+- `tools/viewer_smoke.py` — `--single-window`, `--options`, `--pause-options`,
+  `--pause-quit`, клавиши через XTest, проверка id/количества окон и размера.
+- `hud.rs` не менялся: guiScale в игре по-прежнему auto-scale (ограничение карточки).
+
+### Что сделано
+
+- **Одно окно.** `enum Screen { MainMenu, WorldList, Options(OptionsReturn),
+  Pause, InGame }` и `struct Client`, реализующий `ApplicationHandler`.
+  `resumed` один раз создаёт окно и меню-GPU; `run()` заканчивается одним
+  `event.run_app_on_demand(&mut client)`. При Play загрузка выполняется
+  синхронно (перед ней рисуется кадр меню), `App` создаётся с тем же
+  `Arc<Window>`, размер окна не меняется. `App` больше не
+  `ApplicationHandler`: `Client` вызывает `handle_window_event`,
+  `handle_device_event`, `about_to_wait`, `frame`.
+- **GPU.** `GpuCore` создаётся один раз: один `wgpu::Instance`, adapter,
+  device и queue на всю сессию; `ChooserGpu` и `Gpu` создают только свой
+  `Surface`+config. На одном окне одновременно существуют ровно один surface:
+  при входе в мир меню-surface освобождается, при выходе в title создаётся
+  заново (device не пересоздаётся вообще). Эксперимент с двумя surface на
+  одном окне дал `Surface::configure: Invalid surface`, поэтому pause/Options
+  рисуются через мировой surface (`App::render_menu_overlay`), как в плане
+  карточки.
+- **Pause.** Escape в игре (когда не открыт inventory/crafting/furnace)
+  открывает `oz`-экран: кнопки 4 Back to game, 0 Options..., 1 Save and quit
+  to title, 5 Achievements, 6 Statistics по native-координатам; Back/Options/
+  Save работают, achievements/statistics дают явный статус.
+- **Options.** Пять виджетов `150x20` с id `ht` ordinal (MUSIC 0, SOUND 1,
+  INVERT_MOUSE 2, SENSITIVITY 3, DIFFICULTY 9; исправление C01: 4 — индекс
+  цикла, не id), Video 101 / Controls 100 / Done 200 `200x20`. Slider:
+  `clamp((mouseX-(x+4))/(width-8),0,1)`. Done 200 сохраняет и возвращает к
+  родителю (главное меню или pause); Video/Controls рисуются, но клик даёт
+  «not implemented» статус. Подписи совпадают со всеми 11 pinned `kv.c(ht)`
+  строками (`Music: OFF`, `Sensitivity: *yawn*`, `HYPERSPEED!!!`,
+  `Difficulty: Peaceful/Easy/Normal/Hard`, …).
+- **settings.rs.** `GameSettings { music, sound, invert_mouse, sensitivity,
+  difficulty }` и `Options`, сохраняющий все непромоделированные строки
+  verbatim в исходном порядке; дубликат modeled-ключа оставляет последнее
+  значение; malformed modeled-строка сохраняется, а не теряется; недостающие
+  modeled-ключи дописываются при сериализации. Чтение Prism `options.txt`
+  только как seed (`load_seeded`), запись только в
+  `artifacts/viewer/options.txt` или `BETA_OPTIONS_FILE`;
+  `check_not_prism` отказывает пути внутри Prism.
+- **Подключение.** `invertYMouse` инвертирует знак dy перед камерой;
+  `difficulty` идёт в существующее поле `App::difficulty` и меняется на лету;
+  `sensitivity` идёт в `apply_native_mouse_delta` через закреплённую
+  `px.b(F)`: `f=0.6*s+0.2; scale=f*f*f*8`, вместо `0.15`.
+
+### Команды и результаты
+
+```text
+cargo test --locked --offline -p beta-viewer --all-targets
+  → PASS: 548 passed, 0 failed (32 test targets)
+cargo test --locked --offline -p beta-viewer --test client_ui_options
+  → PASS: 5 passed, 0 failed
+cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
+  → PASS (no warnings)
+cargo fmt --all -- --check
+  → PASS
+git diff --check
+  → PASS
+env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1280x800x24" \
+  python3 tools/viewer_smoke.py --binary target/debug/beta-viewer \
+  --enter-world --single-window --output artifacts/viewer-smoke-client-ui
+  → PASS: window_switch before=[4194306] after=[4194306],
+    same_window=true, single_window=true,
+    window_size=854x480, window_size_after=854x480
+```
+
+Дополнительно (не входит в обязательную команду): тот же smoke с
+`--options --pause-options` прошёл переходы options/options-done, pause,
+pause-options, pause-again, world-resumed; с `--pause-quit` — title-again
+(меню-surface создан заново после удаления мирового), во всех прогонах одно
+окно id `4194306`.
+
+Prism `options.txt` до/после: `8af778cdbaa31ff9a2c45fadb3c997a7a1687e8e8a4bea22e3783080cf15af01`
+(sha256sum -c OK); viewer писал только в `artifacts/viewer/options.txt`.
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещено карточкой).
+
+### Ограничения
+
+- Pause/Options overlay рисует native dirt-background экрана на очищенном
+  surface, а не замороженный мир под полупрозрачным градиентом; pixel parity нет.
+- Нет аудиомикшера: music/sound только сохраняются. guiScale в игре не
+  применяется (HUD auto-scale), `hud.rs` не менялся.
+- Video Settings (`nj`) и Controls (`up`) не реализованы: только кнопки и
+  явный статус. Create World (`fj`) и варианты `Screen::CreateWorld/Loading`
+  относятся к A02.
+- `lastServer:example.com:25565` сохраняется целиком как неизвестная строка,
+  тогда как native `kv` теряет порт; это следствие требования «сохранять
+  неизвестные ключи», а не паритета с `kv`.
+- Очень маленькие f32 сериализуются как Rust `Display` (`0.000001`), а не
+  Java `Float.toString` (`1.0E-6`); значения слайдеров в [0,1] это не задевает.
+- Pause останавливает тики мира (как singleplayer native); сетевые экраны,
+  stats и achievements вне scope.
+- Чувствительность проверена формулой и scale-bits, но не native-исполнением
+  `px.b(F)` (C01 закрепил байткодом, не JVM-прогоном).
+
+### Следующий шаг
+
+A02: `create_world_screen.rs`/`world_create.rs` по `world_create.tsv` и
+`layout.tsv`, staging `level.dat` + 5×5 spawn-chunks, вход через loader и
+origin `Created`; затем C02: повторный прогон acceptance и сверка с native.
+Координатору: принять `e8508c379ead58065edc4cacab9998ba5eb531d2` и этот handoff.
+
 ## PRESENT-005-A01 — chest layout и bounded runtime в beta-viewer lib (эта сессия)
 
 - Задача: `PRESENT-005-A01` только (A02 и C02 не выполнялись). Worktree
