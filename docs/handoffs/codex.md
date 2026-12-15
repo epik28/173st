@@ -1,5 +1,164 @@
 # Отчёт Codex
 
+## CLIENT-UI-001-C01 — native audit Options/Create World/окно, fixtures и guard-тесты (эта сессия)
+
+- Задача: `CLIENT-UI-001-C01`; ветка `agents/client-ui-c01`, worktree
+  `/home/andrew/173st/client-ui-c01`; модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Rust (A01/A02) не писался; чужие worktree/refs/status не трогались.
+- **SHA коммита с кодом/фикстурами/тестами: `5cbe191c6a7cd50902c3c1f934dee21dd26b003d`**
+  (`CLIENT-UI-001-C01: native client UI audit, pinned fixtures and guard tests`);
+  этот handoff зафиксирован следующим коммитом, его SHA выводится из HEAD.
+- Прочитаны полностью `docs/tasks/CLIENT-UI-001.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/handoffs/codex.md`. JAR SHA до/после:
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c` (1465375 байт).
+- Файлы: `tools/oracle/src/ClientUiOracle.java`,
+  `tools/oracle/src/client_ui_stubs/org/lwjgl/{LWJGLException,input/{Keyboard,
+  Controllers,Mouse},opengl/{Display,DisplayMode,GL},util/glu/GLU}.java`,
+  `tools/oracle/client_ui_audit.py`, `tests/python/test_client_ui_audit.py`,
+  `tests/fixtures/client_ui/{layout.tsv,settings.tsv,world_create.tsv,audit.json,
+  provenance.md}`, этот handoff. `docs/tasks/status/codex.json` не менялся:
+  записи CLIENT-UI-001 в `docs/tasks/queue.json` этого worktree нет.
+
+### Что сделано
+
+- Верификатор проверяет размер и SHA-256 JAR, SHA-256 **31** класса (18 классов
+  карточки `Minecraft co kv ht fj ro ke ab vz da oz nj up hi mx fm ei fd` плюс
+  `fp nl nh in do qb fq nu as ij kq os px`), `SourceFile` у всех, и что
+  `java.awt.Frame` упоминается только в `Minecraft`/`kq`
+  (`new java.awt.Frame` — единственное место: `Minecraft.a(String,String,
+  String)`).
+- Точные окна `javap -p -s -c` (timeout 30 s) и method-дескрипторы: `co` ctor/
+  `b()`/`a(ke)`/`a(IIF)`, `ht` ctor/`a()Z`/`b()Z`/`c()I`/`d()String`/`a(I)`,
+  `kv` ctor без аргументов/load/save/`a(ht,F)`/`a(ht,I)`/`a(ht)F`/`b(ht)Z`/
+  `c(ht)String`, `fj` ctor/`b()`/`a(ke)`/`a(nl,String)`/`a(CI)`/`a(III)`/`a(IIF)`/
+  `j()`, `ro`/`ke`/`ab`/`vz`/`da`/`oz`/`nj`/`up`, `hi`/`mx`/`fm`/`ei`,
+  `Minecraft.a(String,String,String)`, `Minecraft.a()`, `Minecraft.a(fd)`,
+  `px.b(F)`. Негативная проверка: в окне `Minecraft.a(fd)` нет
+  `java/awt/Frame`/`Display`.
+- Oracle (Java 8 syntax, компилируется JDK 17) исполняет настоящие классы без
+  окна/GL/мира:
+  - `co`, `nj`, `up`, `oz` строятся реально, `b()` initGui работает поверх
+    реального `kv`; читаются реальные `ke/ab/vz` (id, x, y, w, h, label).
+  - `fj` работает поверх `Unsafe`-`Minecraft` с переопределёнными только
+    `l()`, `c()`, `a(da)`, `a(String,String,long)` и абстрактным `a(mh)`;
+    реальные `ro`-поля, реальный `fj.k()` sanitizer и реальный
+    `fj.a(nl,String)` collision-loop исполняются. `nl` — stub-сессия с набором
+    папок.
+  - `ht` — настоящий enum, каждая подпись — `kv.c(ht)` на настоящем `kv`.
+  - `kv` парсит и сериализует synthetic options.txt через настоящие `a()`/`b()`
+    (приватное поле файла указывает на disposable-файл); корпус 30 строк,
+    включая `music:true`, `lastServer:example.com:25565`, неизвестный ключ,
+    дубликат, `viewDistance:abc`, строку без `:` и `sound:`.
+  - `hi` → `mx` → `fm` создают реальную папку мира (data/, session.lock) и
+    пишут настоящий gzip `level.dat` атомарно через `level.dat_new` →
+    `level.dat_old` → `level.dat`; `as` читает обратно, `fm.c()` строит
+    настоящий `ei`. `LastPlayed` маскируется как `now` (wall-clock).
+- Формат фикстур определён в `provenance.md`: ASCII TSV, LF, финальный LF,
+  `#<DOCUMENT> 1 <JAR SHA>`; канонические целые без ведущих нулей, `-` для
+  отсутствия, float-ячейки — big-endian IEEE-754 f32 `Float.floatToIntBits` в
+  8 lowercase hex.
+- Строгий парсер трёх документов: фиксированные наборы токенов и column count,
+  домены значений, согласованность kind/setting/ordinal/value, duplicate/
+  missing/extra/reordered rows отклоняются; вся раскладка пересчитывается из
+  формул `w/2-155+(k%2)*160`, `h/6+24*(k>>1)`, `h/4+...`, `w/2-100` для всех
+  трёх viewport (320x240, 854x480, 1024x768); `audit.json` сравнивается с
+  манифестом, полностью выведенным из документов и констант.
+- Найдены расхождения черновика карточки с native: пятый widget Options имеет id
+  **9** (`ht.j` DIFFICULTY, ordinal), а не 4 (4 — индекс цикла k); подпись
+  Sensitivity по умолчанию `Sensitivity: 100%` (0.5*200), min/max —
+  `*yawn*`/`HYPERSPEED!!!`. Точная native-формула чувствительности:
+  `px.b(F)`: `f=0.6*s+0.2; scale=f*f*f*8.0; dx=MouseDX*scale; dy=MouseDY*scale`
+  (scale bits при s=0/0.5/1: `3d83126f`/`3f800000`/`4083126f`).
+
+### Команды и результаты
+
+```text
+python3 tools/oracle/client_ui_audit.py --jar ../.local/minecraft/client-b1.7.3.jar --write
+  → PASS: 31 classes, 156 layout rows, 173 settings rows, 67 world-create rows;
+    two identical JVM runs
+python3 tools/oracle/client_ui_audit.py --jar ../.local/minecraft/client-b1.7.3.jar
+  → PASS (живой прогон совпал с fixtures)
+python3 -m unittest tests.python.test_client_ui_audit -v
+  → 28 PASS
+git diff --cached --check → PASS
+```
+
+Полный `python3 tools/check.py` по карточке C01 намеренно не запускался.
+
+### Хеши фикстур
+
+```text
+layout.tsv       9e6de6db1bb36779382d36ef4e9379f3f84cdd3160ab352a9bbe7384a5eb57ad
+settings.tsv     884ed228af5ba29e4c65794428b72c9f53c9ba8f5fd95a5c52bc80457f2e1f1a
+world_create.tsv 3e68e70b2d236484744d910cb315144ddf002ade0a9e3f7cf3ad8983f845a075
+audit.json       18d4d7f52cbdfb77bc8fdf2cdd5c7d80b36a8424e59d01a4aa594e1d3f25e8d2
+provenance.md    f1214611fd7ed40901e7cfecf7031742881f6452ebca5c1d1d173e78a1de098a
+```
+
+### Что доказано (native execution)
+
+- `co` при 320x240: MUSIC slider (0) `(5,40)`, SOUND (1) `(165,40)`, INVERT_MOUSE
+  button (2) `(5,64)`, SENSITIVITY (3) `(165,64)`, DIFFICULTY (9) `(5,88)`, все
+  150x20; Video id 101 `(60,148)`, Controls id 100 `(60,172)`, Done id 200
+  `(60,208)`, все 200x20; заголовок `Options`.
+- `fj` при 320x240: Create id 0 `(60,168)`, Cancel id 1 `(60,192)`, name field
+  `(60,60,200,20)` max 32, seed field `(60,116,200,20)` max 0 (без лимита),
+  папка по умолчанию `New World`.
+- `ht`: 13 значений с ordinal/name/slider/toggle/label key; порядок
+  `MUSIC..GUI_SCALE`; `ht.c()` = ordinal.
+- `kv`: разбор/сериализация/round-trip 25 полей; `lastServer` теряет порт
+  (`example.com:25565` → `example.com`); ключи клавиш в файле называются
+  `key_key.forward` и т.п.; три bad-строки пропускаются с точными сообщениями,
+  остальные строки применяются.
+- `fj` sanitizer: все 15 символов `fp.b` (`/ \n \r \t NUL \f ` ? * \ < > | " :`)
+  заменяются на `_`; пустое имя → `World`; коллизии → `-`, `--`.
+- Seed: пусто/`0` → случайный, `123`/`-42` → число, `abc`/` 123 `/`0x10` →
+  `(long) hashCode`.
+- `level.dat` Data: `RandomSeed, SpawnX/Y/Z, Time, SizeOnDisk, LastPlayed,
+  LevelName, version=19132, rainTime, raining, thunderTime, thundering`;
+  `version` пишет `mx.a(ei,List)` через `ei.d(19132)`; `Player` отсутствует при
+  пустом списке.
+
+### Bytecode-derived / stub (не execution)
+
+- Окно: javap-факт, что единственный `new java.awt.Frame` — в
+  `Minecraft.a(String,String,String)` (854x480 Canvas, `kq`, `setVisible`,
+  window listener), `kq` держит один Frame и меняет его содержимое, а
+  `Minecraft.a(fd)` окно не создаёт.
+- Якоря заголовков/подписей `co`/`fj` (`(w/2,20)`, `(w/2,h/4-40)`,
+  `(w/2-100,47/85/104/140)`) и тексты pause без отрисовки: шрифт/GL не
+  используются.
+- Controls-screen key names: LWJGL отсутствует в закреплённом JAR, поэтому
+  локальный no-op stub `Keyboard`; эти label-ячейки помечены `stub_lwjgl`.
+
+### Ограничения
+
+- Нет pixel parity: ничего не рисуется, шрифтовые текстуры не используются.
+- `fj.b()`/`fj.a(ke)` идут через `Unsafe`-`Minecraft`; проверяются только
+  UI-поля/ids/layout, seed-ветки и переходы, не игровая логика создания мира.
+- `co`/`nj`/`up`/`oz` рендер (`a(IIF)`) не исполняется; `oz` click-ветки
+  (Options/pause) не исполняются, только layout и id.
+- Точная camera-формула `px.b(F)` закреплена bytecode-окном и записана в
+  `audit.json`, но не исполнена (нужен `Minecraft`/`Display`/`Mouse`); `invert`
+  и `E`-swap осей описаны по байткоду.
+- `LastPlayed` — wall-clock и замаскирован; `session.lock` проверяется только
+  по длине 8, содержимое не пиннится.
+- Только закреплённый client JAR; server JAR, мир и save пользователя не
+  читались и не писались. Oracle пишет только в disposable temp-каталоги и
+  удаляет их.
+- Платформа захвата: Linux/amd64, JDK 17.
+
+### Следующий шаг
+
+A01: реализовать Options (main menu и pause) против `layout.tsv`/
+`settings.tsv`: 5 настроек id `0/1/2/3/9`, slider clamp
+`(mouseX-(x+4))/(width-8)` в `[0,1]`, label `kv.c(ht)`, кнопки 101/100/200,
+запись только в viewer-owned options-путь, чувствительность камеры по
+`px.b(F)` (`((0.6*s+0.2)^3)*8`). A02: Create World по `world_create.tsv`/
+`layout.tsv`, staging `level.dat` с полями из `world_create.tsv` и вход через
+loader. Координатору: принять `5cbe191c6a7cd50902c3c1f934dee21dd26b003d` и
+этот handoff.
+
 ## PRESENT-005-C01 — native container-screen audit (chest `hp`/`cd`/`lw`, shared `id`/`da`, `gq`/`sh`/trap.png для F01), fixtures и guard-тесты (эта сессия)
 
 - Задача: `PRESENT-005-C01`; ветка `agents/present005-c01`, worktree
