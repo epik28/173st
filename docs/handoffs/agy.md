@@ -63,6 +63,95 @@ cargo check --locked --offline -p beta-viewer --all-targets
 git diff -M --stat --summary (до коммита)
   → block/mod.rs −580, block/relight.rs +590; rename нет (mod.rs остаётся),
     перенос подтверждён побайтовым diff перемещённых диапазонов
+## NET-002-A02 — world sync (save/worldgen) и запускаемый beta-server (эта сессия)
+
+- Задача: `NET-002-A02` только (C02/C03 не выполнялись). Worktree
+  `/home/andrew/173st/net002-a02`, ветка `agents/net002-a02`; модель SubQ
+  Savant 1.4 Free (opencode), без делегирования. Предпосылки `NET-002-C01`
+  (native fixtures) и `NET-002-A01` (server core в
+  `crates/beta-protocol/src/server.rs`) приняты и не переоткрывались:
+  `beta-protocol`, `beta-core`, `Cargo.toml` и `Cargo.lock` не изменялись
+  (`git diff` по ним пуст). Чужие worktree/refs/status не трогались;
+  `docs/tasks/status/agy.json` не изменялся (владение этой сессии его не
+  включает). `config/local.toml` присутствует; JAR, мир и save пользователя
+  не читались и не писались.
+- **SHA коммита с кодом: `22c9fe3abf272213a0c5f859528a9d7f5ce3de05`**
+  (`NET-002-A02: world sources, edit overlay and runnable beta-server`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью: `docs/tasks/NET-002.md` (раздел A02), handoff
+  NET-002-C01 в `docs/handoffs/codex.md`, handoff NET-002-A01 в
+  `docs/handoffs/agy.md`, `AGENTS.md`, `docs/workflow.md`, принятый
+  `crates/beta-protocol/src/server.rs`, `packet.rs`/`connection.rs`,
+  `crates/beta-protocol/tests/server_loop.rs` и релевантные API
+  `crates/beta-core/src/{world,region,chunk,worldgen,save,region_edit}.rs`.
+- Файлы: `crates/beta-server/src/lib.rs` (runtime), `src/world.rs` (новый),
+  `src/main.rs` (новый), `tests/join_flow.rs` (новый), этот handoff.
+
+### Что сделано
+
+- `world.rs`:
+  - `SaveWorldSource::new(save_dir, view_radius)`: читает `region/r.X.Z.mcr`
+    через `beta_core::region::RegionFile`, чанк — через
+    `beta_core::world::load_chunk_nbt`; четыре нативных массива
+    (`Blocks/Data/BlockLight/SkyLight`) переносятся в `ChunkColumn` как есть,
+    свет сохранённого чанка не меняется. Только чанки `|cx|,|cz| <= radius`
+    (join-цикл A01 центрирован на чанк `(0,0)`); отсутствующий регион/слот —
+    `Ok(None)`. Region-байты кешируются LRU
+    (`DEFAULT_REGION_CACHE = 8`), отрицательные результаты тоже; кеш
+    ограничен. `level()` читает `level.dat` (только чтение) через
+    `load_level_gzip`.
+  - `GeneratedWorldSource::new(seed, view_radius)`:
+    `worldgen::generate_chunk(seed, cx, cz, WorldType::Normal)`; bounded
+    LRU-кеш колонок (`DEFAULT_GENERATED_CACHE = 128`). Свет: blockLight 0,
+    skyLight `0xFF` (`GENERATED_SKY_LIGHT`) — клиентский дефолт свежего
+    `uv`-чанка, документированное приближение (worldgen свет не считает).
+  - Типизированные ошибки `SaveWorldError { Io, Region, World, Column }` и
+    `GeneratedWorldError { WorldGen, Column }`; на границе `WorldSource`
+    они конвертируются в `WorldSourceError::Source` (тип ошибки фиксирован
+    в `beta-protocol`). Размер region-файла проверяется до чтения.
+- `lib.rs`:
+  - `EditOverlay`: `BTreeMap<(x,y,z),(id,meta)>` под `Mutex`, жёсткий лимит
+    `DEFAULT_MAX_EDITS = 4096`; новая координата сверх лимита —
+    `EditError::LimitReached`, обновление существующей разрешено; `y`
+    валидируется 0..128, metadata 0..15. `apply(cx,cz,&mut column)`
+    применяет только правки своего чанка и сохраняет свет колонки.
+  - `OverlayWorldSource` — декоратор `WorldSource`, применяющий overlay к
+    каждой отдаваемой колонке (включая поздние join); отсутствующий чанк не
+    создаётся.
+  - `ServerRuntime::bind/local_addr/overlay/connection_count/tick`: за тик
+    принимает соединения до лимита `ServerConfig::max_connections` (32 по
+    умолчанию), тикает каждое, чат (`pe`) пересылает остальным клиентам,
+    завершённый dig (`jv` status 2) кладёт в overlay и рассылает `tv`
+    (`block_id 0, metadata 0`), отклонённую правку отдаёт событием
+    `EditRejected`, закрытые соединения удаляет. Broadcast best effort: при
+    заполненной ограниченной outgoing-очереди пакет для этого клиента
+    теряется, память не растёт.
+- `main.rs`: `--bind` (default `0.0.0.0:25565`), `--seed`, `--save`,
+  `--view-radius` (0..=32); без `--save` — generated world по seed, с
+  `--save` — сохранённый мир (seed/spawn из `level.dat`, только чтение);
+  спавн — поверхность чанка `(0,0)`, если сохранённый spawn вне радиуса
+  обзора. Цикл 20 TPS (`TICK_DURATION = 50 ms`), поздние тики не
+  догоняются. Персистентности нет: чат и правки живут только в памяти
+  процесса.
+
+### Команды и результаты (на чистом `22c9fe3`)
+
+```text
+cargo test --locked --offline -p beta-server
+  → PASS: lib 9, bin 3, join_flow 5, doc 0; 0 failed
+cargo test --locked --offline -p beta-protocol
+  → PASS: lib 27, connection_loop 4, server_loop 9, doc 0; 0 failed
+cargo clippy --locked --offline -p beta-server --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+git diff --check
+  → PASS, exit 0
+cargo run --quiet --locked --offline -p beta-server -- --help
+  → usage: beta-server [--bind ADDR] [--seed N] [--save DIR] [--view-radius N]
+timeout 3 cargo run … -- --bind 127.0.0.1:0 --view-radius 0 --seed 5
+  → «beta-server listening on 127.0.0.1:… (view radius 0, seed 5,
+    spawn [8, 64, 8])», затем exit 124 (сервер работает до завершения процесса)
 ```
 
 Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением).
@@ -171,6 +260,50 @@ B02: `RelightEngine`, `relight`, native-константы и `NEIGHBORS` →
 `block/relight.rs`; далее B03 raycast, B04 edit, B05 scene, B06 тесты.
 Координатору: принять `de7fd7f31c363eb153ff440946815212ebf20115` и этот
 handoff.
+### Что доказано (integration, не native-паритет)
+
+- `join_flow`: join к generated world radius 1 (9 чанков) — на каждый `ef`
+  ровно один предшествующий `se(true)`, порядок `rc … ev`; декодированная
+  колонка и все 8 секций побайтово равны `generate_chunk` с blockLight 0 /
+  skyLight 0xFF.
+- Чат от первого scripted клиента доходит до второго; отправителю не
+  возвращается.
+- `jv` status 2 даёт broadcast `tv` и запись в overlay; повторный join
+  получает уже отредактированную колонку (правка применена, свет сохранён).
+- Save-backed join на синтетическом регионе (собран
+  `region_edit::replace_native` из NBT во временном каталоге, без
+  оригинальных миров): отданный `ef` побайтово равен ожидаемой колонке.
+- Overlay-лимит end-to-end: при `max_edits = 2` третий dig даёт
+  `EditRejected(LimitReached)`, разосланы ровно два `tv`, `len() == 2`.
+- Unit: кеши ограничены, чанки вне радиуса — `None`, отсутствующие регионы —
+  `None`, битый регион — типизированная ошибка, свет generated-колонок.
+
+### Ограничения
+
+- Unit/integration тесты не являются приёмкой; нативного серверного эталона
+  нет (server JAR отсутствует), паритет серверной стороны не заявляется.
+- Мир не симулируется: нет сущностей, мобов, физики, тиков мира и
+  персистентности; dig принимается только по `jv` status 2 без проверки
+  времени/инструмента/расстояния, правка всегда air, свет не пересчитывается.
+- Overlay не переживает перезапуск; лимит 4096; правки в незагруженные чанки
+  хранятся, но применяются только при появлении чанка.
+- Join-радиус A01 центрирован на чанк `(0,0)`: сохранённый spawn
+  используется только если его чанк в радиусе, иначе спавн — поверхность
+  чанка `(0,0)`; стриминга чанков при движении нет.
+- Генерация чанков синхронна в тике join: radius 10 — это 441 чанк (~10 s на
+  этой машине); для отладки есть `--view-radius`.
+- Чат не эхом возвращается отправителю (клиент показывает своё сообщение
+  сам); при заполненной очереди broadcast теряется для медленного клиента.
+- Генерированный свет — приближение (block 0, sky 0xFF), не native lighting.
+- `--save` читает `level.dat` и region только на чтение; ничего не пишется.
+
+### Следующий шаг
+
+Координатору принять `22c9fe3abf272213a0c5f859528a9d7f5ce3de05` и этот
+handoff; C02/C03 выполняют приёмку (`cargo test -p beta-protocol -p
+beta-server`, `python3 tools/check.py`, clippy, fmt) и проверяют неизменность
+`beta-protocol`/`beta-core`/lockfile. Если понадобится стриминг чанков при
+движении, это отдельная карточка на `beta-protocol` server core.
 
 ## DIMENSIONS-003-A01 — Rust Hell worldgen в beta-core и Nether probe (эта сессия)
 
