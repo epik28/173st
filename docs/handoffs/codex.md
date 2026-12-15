@@ -1,5 +1,116 @@
 # Отчёт Codex
 
+## PRESENT-005-C01 — native container-screen audit (chest `hp`/`cd`/`lw`, shared `id`/`da`, `gq`/`sh`/trap.png для F01), fixtures и guard-тесты (эта сессия)
+
+- Задача: `PRESENT-005-C01`; ветка `agents/present005-c01`, worktree
+  `/home/andrew/173st/present005-c01`; модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Rust не писался; чужие worktree/refs/status не трогались.
+- **SHA коммита с кодом/фикстурами/тестами: `3fa815039f65037061a124c544ddde5b3da67929`**
+  (`PRESENT-005-C01: native container-screen audit, pinned fixtures and guard tests`);
+  этот handoff зафиксирован следующим коммитом, его SHA выводится из HEAD.
+- Прочитаны полностью `docs/tasks/PRESENT-005.md`, `AGENTS.md`, `docs/workflow.md`,
+  `docs/handoffs/codex.md`. JAR SHA до/после:
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c` (1465375 байт).
+- Файлы: `tools/oracle/src/ContainerUiOracle.java`,
+  `tools/oracle/container_ui_audit.py`, `tests/python/test_container_ui_audit.py`,
+  `tests/fixtures/container_ui/{slots.tsv,layout.tsv,audit.json,provenance.md}`, этот
+  handoff. `docs/tasks/status/codex.json` не менялся: записи PRESENT-005 в очереди
+  этого worktree нет.
+
+### Что сделано
+
+- Oracle (Java 8 синтаксис, только reflection/Unsafe, без GL) сначала проверяет
+  размер и SHA-256 JAR и SHA-256 всех 19 закреплённых классов, затем подавляет
+  stdout статической инициализации `uu` и исполняет настоящие классы:
+  `Player extends gs` через `Unsafe.allocateInstance`, `ix inv = new ix(null)`,
+  `player.c = inv`, `inv.d = player`, `js chest = new js()`,
+  `cd container = new cd(inv, chest)` → все `gp.a/b/c` из `dw.e`, `hp screen =
+  new hp(inv, chest)` → `a/i/n/f`, `az dispenser` через `Unsafe.allocateInstance`,
+  `sh` → 45 строк, `gq` → `a/i`. Вывод: `#CONTAINER_UI_SLOTS` документ (63 chest +
+  45 dispenser строк) и `#CONTAINER_UI_SCREEN` документ (2 строки); два прогона
+  JVM байт-идентичны, stderr пуст.
+- `container_ui_audit.py`: проверка JAR/19 class/SourceFile/2 PNG-ресурсов
+  (SHA, байты, IHDR 256x256, bit depth/color type, zip method, compressed size,
+  CRC-32); `javap -p -s -c` с timeout 30 s и обязательными 38 evidence-сниппетами
+  и 19 method-дескрипторами; компиляция и два прогона oracle (timeout 60 s,
+  побайтово одинаковые stdout/stderr); строгий разбор обоих TSV (header
+  magic/version/JAR, column count по префиксу, канонические целые, отказ на
+  duplicate, точный упорядоченный набор 63+45 и screen/draw/title); пересчёт
+  каждой slot-строки из bytecode-констант `cd`/`sh` (включая `(rows-4)*18`) и
+  каждой layout-строки из `hp`/`gq`; сравнение `audit.json`/`provenance.md`;
+  `--write` только после двух одинаковых live-прогонов. Мир/save не читается и
+  не пишется.
+- `layout.tsv` структура: screen-строки — runtime-reflected (hp 176x168 rows=3
+  allow=0; gq 176x166 rows=0 allow=0, у gq нет chest-row поля), draw/title
+  строки — bytecode-derived: `hp` два blit'а `gui/container.png`
+  `(0,0,176,71)` и `(0,126,176,96)` при `y=71`, `gq` `gui/trap.png`
+  `(0,0,176,166)`; titles `Chest (8,6)` из `js.c()`, `Inventory (8,74)` из
+  `ix.c()`, `Dispenser (60,6)` константа, `Inventory (8,72)`.
+- Тесты: 29 PASS, включая все мутации карточки: неверные JAR hash/size, class
+  hash, resource hash/bytes/dimensions, malformed TSV header, missing/extra/
+  duplicate slot row, swapped chest/dispenser player rows, wrong
+  xSize/ySize/rows, wrong draw UV/offset, wrong title anchor, altered bytecode
+  evidence, mocked non-deterministic second run, отсутствие JVM/javac как
+  документированная ошибка (не ложный pass), плюс live round-trip против
+  закоммиченных фикстур.
+
+### Команды и результаты
+
+```text
+python3 tools/oracle/container_ui_audit.py --jar ../.local/minecraft/client-b1.7.3.jar --write
+  → PASS: 63 chest slots, 45 dispenser slots, 2 screens; two identical JVM runs
+python3 tools/oracle/container_ui_audit.py --jar ../.local/minecraft/client-b1.7.3.jar
+  → PASS (живой прогон совпал с fixtures)
+python3 -m unittest tests.python.test_container_ui_audit -v
+  → 29 PASS
+git diff --check → PASS
+```
+
+Полный `python3 tools/check.py` по карточке C01 намеренно не запускался.
+
+### Хеши фикстур
+
+```text
+slots.tsv      d0cb838af25efe9aebc057d5e4e28ccf72ffa589867b7dee735cc8f0d8b5e88f
+layout.tsv     3ffbbff8b1f87db286d92e64ea4ce707ac8c4c4e80ab6b87f74dbb4d66e0a700
+audit.json     ae93f7b5f915d05ed7cadc426ed324a9cd5d97e673010906046b1c4434b204e4
+provenance.md  29ae5351e45efd0c1eec8267cd28028d0c65240463d09a16f603297e63604ba6
+oracle source  89d3a9cf4d2c26037d052987ad4e94ddfd9f36b088aa68abf6aeaf35cc50cad9
+verifier       202b6f4e66ef4037db5e294c458afd97915ccf0948b6ab3df6e22fe7a0961ac0
+test source    8f7e75057e74a46a5193fef4bdaf9f0552e306cc96e1faae6ad4eb02b5a01cb2
+```
+
+### Что доказано
+
+Эталон — настоящие `cd`/`hp`/`sh`/`gq` закреплённого клиента на реальных `ix`/`js`
+и `Unsafe`-`az`: 63+45 slot-координаты и экранные размеры получены исполнением,
+не формулой. `gui/container.png` (2795 B) и `gui/trap.png` (2121 B) закреплены по
+SHA/размеру/256x256; все 19 классов и их method-дескрипторы проверяются по
+байткоду. Любая мутация TSV/манифеста/provenance/evidence отклоняется, а pass
+невозможен без двух одинаковых JVM-прогонов.
+
+### Ограничения
+
+- Draw/title строки `layout.tsv` — bytecode-derived, не исполнение: `a(F)` и
+  `k()` требуют GL/шрифт, GL-free точки входа нет.
+- `az` аллоцирован без конструктора (`Unsafe`): проверяются только slot-позиции
+  и размер `sh`/`gq`; содержимое dispenser и gameplay не утверждаются.
+- У `gq` нет chest-row поля, поэтому `rows=0`; `allow_user_input` наследуется
+  от `da` (`false`).
+- Нет pixel parity: содержимое текстур, hover-подсветка и заголовки не рисуются.
+- Только один 27-slot chest; double/large chest вне scope. Только закреплённый
+  client JAR; server JAR, мир и save не читались.
+- Oracle использует Java 8 синтаксис, но компилируется установленным JDK 17
+  (Linux/amd64).
+
+### Следующий шаг
+
+A01: реализовать `crates/beta-viewer/src/chest_view.rs` против `slots.tsv`
+(все 63 chest-строки) и `layout.tsv` hp screen/draw (title rows остаются
+audit-only), hitbox 18x18 с offset -1. A02: `chest_screen.rs`/`hud.rs`/`main.rs`
+по тем же фикстурам. F01 использует уже закреплённые `gq`/`sh`/`trap.png`.
+Координатору: принять `3fa815039f65037061a124c544ddde5b3da67929` и этот handoff.
+
 ## PRESENT-004-C01 — native HUD overlay audit (vignette + pumpkin blur), fixtures и guard-тесты (эта сессия)
 
 - Задача: `PRESENT-004-C01`; ветка `agents/present004-c01`, worktree
