@@ -153,6 +153,42 @@ dedent тестов из `mod tests` на один уровень, путь `inc
 Тесты: до — 35 в `lib.rs` (всего 86 leaf-имён по `beta-view` targets), после
 — те же 35 (86 leaf-имён, diff пустой); изменились только полные пути, e.g.
 `tests::mesh::…`.
+## MODULARIZE-001-C3 — разрез `beta-viewer/src/menu.rs` на `menu/` (эта сессия)
+
+- Задача: `MODULARIZE-001-C3`; worktree `/home/andrew/173st/modularize-c03`,
+  ветка `agents/modularize-c03`; модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Чужие worktree/refs/status не трогались; `config/local.toml`
+  присутствует, игровые файлы не использовались.
+- **SHA коммита с кодом: `c60b6923218b0d5aa143d3e514809700e5d4bc3a`**
+  (`MODULARIZE-001-C3: split beta-viewer menu.rs into menu/ module tree`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Файлы: удалён `crates/beta-viewer/src/menu.rs` (2766 строк), добавлены
+  `crates/beta-viewer/src/menu/{mod,assets,splash,format,layout,primitives,text,draw,tests}.rs`
+  (2839 строк суммарно), этот handoff.
+
+### Раскладка
+
+| файл | строк | содержимое |
+| --- | ---: | --- |
+| `menu/mod.rs` | 53 | docs, `mod`, `pub use`-реэкспорты, `OptionsParent`, `Page`, `CreateWorldView` |
+| `menu/assets.rs` | 125 | атлас-константы, `MenuAssets`, `Glyph`, `load/synthetic/label`, `blit`, `glyph` |
+| `menu/splash.rs` | 144 | `JavaRandom`, splash-строки/даты, `splash_scale/transform`, `system_epoch_millis` |
+| `menu/format.rs` | 70 | `format_last_played`, `civil_from_days`, `format_size_mb`, `world_summary` |
+| `menu/layout.rs` | 224 | `Layout` + hit-test/scroll, `PAUSE_*`, `pause_widgets` |
+| `menu/primitives.rs` | 127 | `Vertex`, `inside`, `solid_quad`, `draw_button`, `quad`, `quad_gradient` |
+| `menu/text.rs` | 135 | `FONT_GLYPH_DRAW_WIDTH`, метрики и отрисовка текста |
+| `menu/draw.rs` | 907 | `vertices`, страницы меню, splash-отрисовка, world list |
+| `menu/tests.rs` | 1054 | все 36 тестов одним модулем `menu::tests` |
+
+`menu::X` сохранён для всех потребителей (`main.rs`: `MenuAssets`, `Vertex`,
+`Layout`, `Page`, `OptionsParent`, `CreateWorldView`, `vertices`, `PAUSE_*`;
+`hud.rs`: `Layout`) через `pub use` в `menu/mod.rs`; остальные ранее `pub`
+элементы тоже реэкспортированы с `#[allow(unused_imports)]`. Внутри дерева
+добавлен только `pub(super)` там, где элемент нужен соседнему модулю или
+тестам; `super::hud` заменён на `crate::hud` (менее глубокая вложенность).
+Тесты оставлены одним файлом `menu/tests.rs` намеренно: разбиение на
+`tests/{layout,draw,...}` изменило бы полные имена тестов, а контракт требует
+тот же набор имён.
 
 ### Команды и результаты
 
@@ -165,6 +201,10 @@ cargo test --locked --offline -p beta-viewer --all-targets
 cargo test --locked --offline -p beta-viewer --all-targets
   → PASS, exit 0 (все unit/example бинари ok, 0 failed)
 cargo clippy --locked --offline -p beta-view --all-targets -- -D warnings
+cargo test --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0 (574 passed, 0 failed, 3 ignored; 36 menu-тестов,
+    имена совпадают с baseline)
+cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
   → PASS, exit 0
 cargo fmt --all -- --check
   → PASS, exit 0
@@ -212,6 +252,26 @@ handoff. Продолжение серии C по назначению коор�
 
 Дальше по серии C: разбор следующих крупных файлов `beta-viewer` —
 `menu.rs`, `loader.rs`, `inventory_screen.rs` (после merge текущей ветки).
+```
+
+До разреза: `menu.rs` 2766 строк, 574 passed / 0 failed / 3 ignored.
+После: 9 файлов, 2839 строк (+73: заголовки модулей, импорты, `mod`/`pub use`),
+те же 574/0/3 и те же 577 имён тестов.
+
+### Ограничения
+
+- `menu/tests.rs` и сигнатура `draw_button` переформатированы rustfmt после
+  снятия одного уровня отступа: изменены только отступы, переносы, скобки
+  вокруг двух closure и висячая запятая; токены сверены скриптом, логика не
+  менялась.
+- `tools/check.py` не запускался по указанию координатора.
+- `docs/tasks/status/agy.json` не изменялся: вне владения этой сессии.
+
+### Следующий шаг
+
+Координатор сверяет SHA `c60b692…`, diff `-M` (переносы без правок логики) и
+принимает работу; при желании тесты можно разбить отдельной задачей, приняв
+смену полных имён.
 
 ## SAVE-002-A01 — full save primitives в beta-core и core probe (эта сессия)
 
