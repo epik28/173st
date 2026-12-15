@@ -1,5 +1,114 @@
 # Отчёт Gemini / agy
 
+## PRESENT-005-A01 — chest layout и bounded runtime в beta-viewer lib (эта сессия)
+
+- Задача: `PRESENT-005-A01` только (A02 и C02 не выполнялись). Worktree
+  `/home/andrew/173st/present005-a01`, ветка `agents/present005-a01`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. Предпосылка
+  `PRESENT-005-C01` принята и не переоткрывалась: fixtures не изменялись
+  (`slots.tsv` SHA-256
+  `d0cb838af25efe9aebc057d5e4e28ccf72ffa589867b7dee735cc8f0d8b5e88f`,
+  `layout.tsv` `3ffbbff8b1f87db286d92e64ea4ce707ac8c4c4e80ab6b87f74dbb4d66e0a700`
+  — совпадают с пинами C01). Чужие worktree/refs/status не трогались;
+  `docs/tasks/status/agy.json` не изменялся (владение этой сессии его не
+  включает).
+- **SHA коммита с кодом: `aaf7e5d2b890301e9bc2b17166b6e55cd32ab381`**
+  (`PRESENT-005-A01: chest layout and bounded runtime`). Этот handoff
+  зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью `docs/tasks/PRESENT-005.md` (раздел A01), handoff
+  PRESENT-005-C01 в `docs/handoffs/codex.md`, `AGENTS.md`, `docs/workflow.md`,
+  `docs/handoffs/agy.md`, `tests/fixtures/container_ui/{slots.tsv,layout.tsv,provenance.md}`,
+  `chest_view.rs`, `chest_nbt.rs`, `chest_session.rs`, `chest_transfer.rs`,
+  `items.rs`, `furnace_runtime.rs` (образец bounded runtime). `config/local.toml`
+  присутствует; JAR в Rust-тестах не нужен.
+- Файлы: `crates/beta-viewer/src/chest_view.rs`,
+  `crates/beta-viewer/src/chest_runtime.rs` (новый), две строки
+  `pub mod chest_runtime;`/`pub mod chest_view;` в
+  `crates/beta-viewer/src/lib.rs`, `crates/beta-viewer/tests/chest_view.rs`,
+  `crates/beta-viewer/tests/chest_runtime.rs` (новый), этот handoff.
+  `main.rs`, `hud.rs`, `Cargo.toml`, `Cargo.lock` и остальные модули не
+  менялись. `main.rs` не объявляет `mod chest_view`.
+
+### Что сделано
+
+- `chest_view` теперь модуль библиотеки `beta_viewer` (зависит только от
+  `beta_core`); integration-тест использует `beta_viewer::chest_view`, а не
+  `#[path]`.
+- `ChestLayout` получил `scale: u32`; `layout(width,height,scale)` центрирует
+  панель по нативному целочисленному делению logical size
+  (`width/scale`, `height/scale`), панель `176x168`, upper `176x71`, lower
+  `176x96` со сдвигом `y+71`, 63 слота 16x16 в нативных координатах
+  `cd`/`lw`. Публичные `UPPER_UV=(0,0)` и `LOWER_UV=(0,126)` пиннят UV
+  `/gui/container.png`.
+- `hit_test` использует нативную рамку `[slot-1, slot+17)` GUI-пикселей:
+  16x16-ячейка плюс `scale`-пиксельный margin со всех сторон. Соседние рамки
+  точно стыкуются без перекрытий.
+- `ChestView::return_cursor(&mut Inventory) -> bool`: атомарно вставляет
+  курсор через `Inventory::insert`, очищает его только при полном успехе; при
+  полном инвентаре курсор и view не меняются. `focus_lost` делает то же и
+  закрывает view (закрытый view игнорирует клики); при неудаче view остаётся
+  открытым с курсором.
+- `chest_runtime`: `BTreeMap<ChestPos, Tag>`, не более `MAX_CHESTS=8`.
+  `empty_chest(pos)` — валидный пустой `Chest` compound (`id/x/y/z/Items`).
+  `ensure` создаёт только отсутствующий; при заполнении вытесняет один
+  pristine (все 27 слотов пусты), иначе атомарный `Capacity`. `open` строит
+  view из клона, `commit` заменяет tile (отказ при курсоре или чужой позиции),
+  `len`/`is_empty`/`new`/`Default`.
+- `commit` при удержанном курсоре возвращает
+  `InvalidSource(ChestError("cursor held"))`: отдельного варианта ошибки
+  карточка не задаёт.
+
+### Команды и результаты
+
+```text
+cargo test --locked --offline -p beta-viewer --test chest_view
+  → PASS: 8 passed, 0 failed
+cargo test --locked --offline -p beta-viewer --test chest_runtime
+  → PASS: 11 passed, 0 failed
+cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+git diff --check
+  → PASS, exit 0
+```
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением A01).
+
+### Сравнение с fixtures
+
+- `slots.tsv`: все **63/63 chest-строки** совпали при scale 1, 2 и 3:
+  `slot.x = panel.x + x*scale`, `slot.y = panel.y + y*scale`, размер 16x16 в
+  масштабе. 45 dispenser-строк только валидированы по формату (F01).
+- `layout.tsv` hp: screen-строка (176x168, rows=3, allow=0) и обе draw-строки
+  (upper `(0,0,176,71)@(0,0)`, lower `(0,126,176,96)@(0,71)`) совпали при
+  scale 1/2/3.
+- Hitbox: `x-1` попадает в слот, `x+16.5` попадает (16x16 бы промахнулся),
+  `x+17` у последней колонки уже вне, `y+17` у hotbar вне; margin растёт с
+  scale. Мутационные проверки: неверный ySize (167), сдвиг pitch на 1 px и
+  неверный lower offset отвергаются fixture-проверкой.
+
+### Ограничения
+
+- Только unit/integration-тесты компонентов: рендера, заголовков, hover,
+  tooltips и тёмного градиента нет; это не приёмка A02.
+- Только один 27-slot chest; double/large chest вне scope. Мир и save не
+  читаются и не пишутся: chest state существует в памяти.
+- `return_cursor` использует in-memory `Inventory::insert`, а не нативный
+  drop в мир; при полном инвентаре экран остаётся открытым.
+- Вытеснение pristine chest детерминировано порядком `BTreeMap`
+  (лексикографически первый); это политика viewer, нативного порядка нет.
+- `ChestRuntime` не хранит selected slot/историю; `commit` требует, чтобы tile
+  view принадлежал той же позиции.
+- Dispenser (`gq`/`sh`) и pause/options не реализованы (F01/F02).
+
+### Следующий шаг
+
+A02: `chest_screen.rs` (вершины двух hp-blit'ов, 63 слота), `hud.rs`
+(container.png), `main.rs` (routing, Escape/E, cursor return, commit on close)
+против этого API. Координатору: принять
+`aaf7e5d2b890301e9bc2b17166b6e55cd32ab381` и этот handoff.
+
 ## PRESENT-004-A02 — viewer overlay resources и draw path (эта сессия)
 
 - Задача: `PRESENT-004-A02` только (C02 не выполнялся). Worktree
