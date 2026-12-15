@@ -142,6 +142,93 @@
   раскладывает payload нативным layout'ом, хеширует встроенным SHA-256
   (проверен на векторах), применяет и сверяет весь readback; no-`se` control
   не регистрируется и теряется (`li`, значения 0).
+## CLIENT-UI-001-A02 — Create World, одноразовый мир и вход через loader с origin Created (эта сессия)
+
+- Задача: `CLIENT-UI-001-A02` только (C02 не выполнялся). Worktree
+  `/home/andrew/173st/client-ui-a02`, ветка `agents/client-ui-a02`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. Предпосылки
+  `CLIENT-UI-001-C01` и `CLIENT-UI-001-A01` приняты и не переоткрывались:
+  fixtures не изменялись (`world_create.tsv` SHA-256
+  `3e68e70b2d236484744d910cb315144ddf002ade0a9e3f7cf3ad8983f845a075`,
+  `layout.tsv` `9e6de6db…57ad`, `settings.tsv` `884ed228…1f1a` — совпадают с
+  пинами C01); их контракты не менялись. Чужие worktree/refs/status не
+  трогались; `docs/tasks/status/agy.json` не изменялся (владение этой сессии
+  его не включает). `config/local.toml` присутствует.
+- **SHA коммита с кодом/тестами: `459493d545c83dcb0d0df711f829d4b4c552c68d`**
+  (`CLIENT-UI-001-A02: create world page, disposable world staging and
+  created-origin entry`). Этот handoff зафиксирован следующим коммитом; его
+  SHA выводится Git.
+- Прочитаны полностью: `docs/tasks/CLIENT-UI-001.md` (раздел A02), handoff
+  `CLIENT-UI-001-C01` в `docs/handoffs/codex.md`, handoff
+  `CLIENT-UI-001-A01` в `docs/handoffs/agy.md`, `AGENTS.md`,
+  `docs/workflow.md`, `tests/fixtures/client_ui/{world_create.tsv,layout.tsv,provenance.md}`.
+
+### Файлы
+
+- `crates/beta-viewer/src/world_create.rs` (новый) — `fp.b`-санитизация,
+  seed-политика, создание мира, snapshot, `WorldOrigin`, `ensure_player_compound`.
+- `crates/beta-viewer/src/create_world_screen.rs` (новый) — геометрия `fj`,
+  состояние полей name/seed, клики и переходы страницы.
+- `crates/beta-viewer/src/menu.rs` — `Page::CreateWorld`, отрисовка страницы,
+  `Layout::world_list_create`, hit-test Create в списке миров.
+- `crates/beta-viewer/src/main.rs` — `Screen::CreateWorld`, ввод текста,
+  создание/вход в мир, `save_origin` в App и проверка префикса snapshot при
+  сохранении.
+- `crates/beta-viewer/tests/world_create.rs` (новый) — 15 тестов по fixtures.
+- `lib.rs`, `Cargo.toml`, `Cargo.lock` и fixtures не менялись: новые модули
+  объявлены в бинарном crate, интеграционный тест подключает их через
+  `#[path]`.
+
+### Что сделано
+
+- **Create World page.** `Page::CreateWorld` открывается кнопкой Create в
+  списке миров (`Layout::world_list_create` = нативный прямоугольник
+  `w/2+4, h-52, 150x20`). Геометрия ровно из `layout.tsv`: title
+  `(w/2, h/4-40)`, name field `(w/2-100, 60, 200, 20)` max 32, seed field
+  `(w/2-100, 116, 200, 20)` без лимита, подписи на `47/85/104/140`, Create id 0
+  `(w/2-100, h/4+108)` и Cancel id 1 `(w/2-100, h/4+132)`, обе `200x20`.
+  Текст поля рисуется у `(x+4, y+6)`, у фокусированного поля курсор 1x8,
+  длинный текст сдвигается влево.
+- **Ввод.** Native `ro` Beta 1.7.3 не имеет курсора: символы добавляются в
+  конец, backspace удаляет последний; name ограничен 32 UTF-16 units, seed
+  без лимита. Tab переключает поля — явно документированное расширение
+  viewer (в native экране нет focus walk). Escape = Cancel → список миров;
+  `transition(Action::Cancel)` закреплён тестом как `BackToWorldList`.
+- **Папка.** `resolve_folder`: native trim (только code units `<= U+0020`),
+  15 символов `fp.b` → `_`, пусто → `World`, затем `-` пока папка существует
+  (проверяются и Prism `saves/`, и `artifacts/viewer/created`, только чтение).
+  Дополнительно Rust отвергает `.`, `..`, пустое имя и >64 UTF-16 units
+  (`validate_folder`), чтобы collision-loop не вышел из каталога.
+- **Seed.** `resolve_seed`: пусто → `JavaRandom::next_long`, `0` → random,
+  число → как есть, иначе `(long) String.hashCode()`; без trim, как native
+  `Long.parseLong` (fixture `' 123 '` → 31062094, `'0x10'` → 1546855).
+- **Создание мира.** Только под `artifacts/viewer/created/<folder>`.
+  `create_world` пишет `data/`, `session.lock` (8 байт), 25 чанков
+  spawn-центрированного окна 5x5 через `worldgen::generate_chunk` и
+  `level.dat`. Level Data: `RandomSeed, SpawnX/Y/Z, Time=0, LevelName,
+  rainTime/raining/thunderTime/thundering`, а `SizeOnDisk/LastPlayed/version
+  =19132` добавляет принятый `beta_core::save::with_level_metadata`; gzip
+  через `gzip_nbt`, атомарно `level.dat_new` → `level.dat` (при наличии
+  старого — через `level.dat_old`). Player NBT не пишется. Чанки собраны
+  `NativeChunkState`/`native_chunk_nbt` (TerrainPopulated=false, пустые
+  Entities/TileEntities), region-файлы — `region_edit::replace_native` от
+  пустого заголовка. Spawn — ограниченный скан одной колонки (0,0) сверху
+  вниз, явно не native spawn search. Освещение — ограниченный колоночный
+  проход: sky 15 до первого светонепроницаемого блока, ниже 0; block light 0;
+  явно не native light engine.
+- **Snapshot и вход.** `snapshot_created_world` копирует только `level.dat` и
+  region-файлы в `world-create-<stamp>` с маркерами
+  `.world-input-copy`/`.region-input-copy` и манифестом
+  `.preview-source-hashes.tsv`; каждый файл хешируется до/после копирования,
+  symlink/спецфайлы и лишние записи отвергаются. Вход идёт через существующий
+  `load_world_app`/`load_scene_for_selected_world_with_edit_data`; safety
+  проверки `world_select` не ослаблены (новый путь их не обходит).
+- **Save origin.** `WorldOrigin::{Selected, Created}`; App хранит
+  `save_origin`, сохранение принимает snapshot только своего префикса
+  (`world-select-` / `world-create-`). Для Created origin при сохранении
+  пустой `Data.Player` добавляется перед принятым bounded writer'ом
+  (native `gs.d` пишет Player с нуля, Rust-writer редактирует существующий);
+  иначе сохранение из созданного snapshot падало бы на `MissingField`.
 
 ### Команды и результаты
 
@@ -154,6 +241,14 @@ cargo test --locked --offline -p beta-protocol
   → PASS: lib 27, connection_loop 4, server_loop 9, doc 0; 0 failed
 cargo clippy --locked --offline -p beta-protocol --all-targets -- -D warnings
   → PASS, exit 0 (без предупреждений)
+cargo test --locked --offline -p beta-viewer --all-targets
+  → PASS: 33 test target, 0 failed
+    (bin beta-viewer: 292 passed, 0 failed, 3 ignored;
+     tests/world_create.rs: 15 passed; lib и examples без падений)
+cargo test --locked --offline -p beta-viewer --test world_create
+  → PASS: 15 passed, 0 failed
+cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
+  → PASS, exit 0
 cargo fmt --all -- --check
   → PASS, exit 0
 git diff --check
@@ -249,6 +344,51 @@ C02: `python3 tools/parity/run.py nether --strict` (probe теперь суще�
 A02: `SaveWorldSource`/`GeneratedWorldSource`, `beta-server` main (20 TPS,
 broadcast чата и правок) и `join_flow.rs` поверх этого API. Координатору:
 принять `af5a57b212e1de7515259f0a8ecc5ca35910dd23` и этот handoff.
+```
+
+Xvfb smoke (окружение с Xvfb):
+
+```text
+env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1280x800x24" \
+  python3 tools/viewer_smoke.py --binary target/debug/beta-viewer \
+  --enter-world --single-window --output artifacts/viewer-smoke-a02
+  → PASS: window_switch before=[4194306] after=[4194306], same_window=true,
+    single_window=true, 854x480 до и после; выбранный мир открылся
+```
+
+Дополнительно (незакоммиченный throwaway-скрипт в `/tmp`, не часть
+приёмки): клики Singleplayer → Create New World → Create в Xvfb реально
+создали мир и вошли в него; окно то же (`same_window=true`), лог содержит
+`viewer.create … folder=New World- … seed=6676283647665755433 spawn=[0, 64, 0]
+size_on_disk=135168 chunks=25` и `viewer.start … saved_player=false`, scene
+`chunks=25`. Папка получила `-`, потому что `New World` уже есть в Prism
+(чтение, не запись).
+
+### Ограничения
+
+- Генерация ограничена terrain-проходом: без population, структур, руд,
+  деревьев, entities, tile entities и player NBT; spawn и освещение явно не
+  native parity. Полный light engine, пещерное освещение и погодные значения
+  не моделируются (`rainTime=0`, без дождя).
+- Созданный мир не попадает в список миров и живёт только в
+  `artifacts/viewer/created`; после перезапуска его можно открыть только
+  повторным Create с тем же именем (папка получит `-`). Сохранение в Prism
+  `saves/` не делается.
+- Юнит- и интеграционные тесты не являются приёмкой: native pixel parity для
+  Create World нет, страница Create World не покрыта закреплённым Xvfb
+  smoke-инструментом (в нём нет соответствующего сценария); вход в созданный
+  мир проверен loader-тестом и дополнительным throwaway smoke.
+- Save origin проверен на уровне принятых примитивов (`ensure_player_compound`
+  + `prepare_native`), а не полным F6-сохранением из созданного мира под GPU.
+- `LastPlayed`/timestamps регионов берутся от часов; тесты передают
+  фиксированное время.
+
+### Следующий шаг
+
+C02: принять `459493d545c83dcb0d0df711f829d4b4c552c68d` и этот handoff,
+повторить acceptance-прогон (`cargo test -p beta-viewer --all-targets`,
+`world_create`, clippy, fmt, smoke) и сверить созданный snapshot с loader.
+Координатору: интегрировать SHA в `main` после проверки.
 
 ## CLIENT-UI-001-A01 — одно окно, Options из меню и pause, подключение invert/difficulty/sensitivity (эта сессия)
 
