@@ -81,6 +81,78 @@ dedent тестов из `mod tests` на один уровень, путь `inc
   группы: `mob::tests::model::*` (3), `mob::tests::geometry::*` (6) — тот же
   приём, что в B06.
 - `beta-viewer`: 574 → 574 passed, `failed=0` (все target'ы).
+## MODULARIZE-001-C1 — split `beta-view/src/lib.rs` в `view/` module tree (эта сессия)
+
+- Задача: `MODULARIZE-001-C1` (серия C, исполнитель C1) только. Worktree
+  `/home/andrew/173st/modularize-c01`, ветка `agents/modularize-c01`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. Полностью прочитаны
+  `docs/tasks/MODULARIZE-001.md` (включая пример `block.rs`), `AGENTS.md`,
+  `docs/workflow.md`; инвентарь `/tmp/opencode/inventory_view.tsv` сверен с
+  файлом построчно перед переносом. `config/local.toml` присутствует. Чужие
+  worktree/refs/status не трогались; полный `tools/check.py` не запускался.
+- **SHA коммита с кодом: `7f8d4cd79223739a1474b7d56d759a74d8f32bfb`**
+  (`MODULARIZE-001-C1: split beta-view lib.rs into view module tree`). Этот
+  handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Файлы (13): `crates/beta-view/src/lib.rs` (3524 → 96 строк), новые
+  `crates/beta-view/src/view/{mod,error,mapping,scene,vertex,camera}.rs` и
+  `crates/beta-view/src/view/tests/{mod,scene,mesh,vertex,camera,atlas}.rs`,
+  этот handoff. Публичные пути `beta_view::X` сохранены: `lib.rs` содержит
+  `mod view; pub use view::*;`, а `view/mod.rs` — `pub use` всех подмодулей.
+
+### Что сделано
+
+- `view/mapping.rs` ← lib.rs 104–136: `BlockStateKey`, `BlockMapping`,
+  `impl BlockMapping::is_renderable_cube`.
+- `view/error.rs` ← 201–277: `ViewError`, `Display`, `Error`,
+  `From<ChunkError>`.
+- `view/scene.rs` ← 138–199 (`SceneChunk`, `SceneBounds` + impl), 279–1550
+  (`Scene` + весь `impl Scene`: mesh/fluid/portal, collision/motion/spawn,
+  `render_light`, `mapping_for`), 1865–1918 (`door_collision`,
+  `thin_block_collision`, `partial_block_collision`).
+- `view/vertex.rs` ← 1552–1590 (`MeshLimits` + `Default`, `Vertex`, `Mesh`),
+  1592–1736 (`glass_face_visible`, `face_delta`, `face_shade`,
+  `append_face` (`#[cfg(test)]`), `color_tint`, `append_face_tinted`).
+- `view/camera.rs` ← 1738–1863: `Camera` + `impl Camera`.
+- `view/tests/*` ← 1604 строки `mod tests` (1921–3524), по домену:
+  `mod.rs` — общие helper'ы (`mapping`, `one_block_scene`, `blocks_scene`);
+  `scene.rs` — 15 тестов; `mesh.rs` — 16; `vertex.rs` — 1; `camera.rs` — 1;
+  `atlas.rs` — 2. Имена тестов и ассерты не менялись, изменились только
+  `use`-пути и модуль.
+- `lib.rs` сохранил docs, `mod`-декларации, `pub use`, константы 40–102 и
+  функции `terrain_tile_uv`/`padded_terrain_uv`.
+- Механические правки только трёх видов: (1) `use`/`mod`-обвязка; (2)
+  видимость `pub(crate)` у внутренних helper'ов, к которым теперь обращаются
+  sibling-тесты: `Scene::render_light`, `door_collision`,
+  `thin_block_collision`, `partial_block_collision`, `glass_face_visible`,
+  `color_tint`, `append_face_tinted`, `append_face`; (3) `include_str!` пути
+  `../../../tests/…` → `../../../../../tests/…` (на один уровень глубже из-за
+  переноса в `view/tests/`; файлы существуют). Логика не менялась.
+- Проверка переноса: независимый скрипт сравнил поток символов каждого
+  нового файла с соответствующими диапазонами `HEAD:lib.rs` (без пробелов,
+  после удаления import-заголовков, добавленных `pub(crate)` и нормализации
+  `include_str!`-путей) — все 12 групп совпали.
+
+Таблица строк:
+
+| файл | до (lib.rs) | после |
+| --- | ---: | ---: |
+| `lib.rs` | 3524 | 96 |
+| `view/mod.rs` | — | 19 |
+| `view/error.rs` | 201–277 | 86 |
+| `view/mapping.rs` | 104–136 | 33 |
+| `view/scene.rs` | 138–199, 279–1550, 1865–1918 | 1412 |
+| `view/vertex.rs` | 1552–1590, 1592–1736 | 187 |
+| `view/camera.rs` | 1738–1863 | 130 |
+| `view/tests/mod.rs` | 2018–2089 | 82 |
+| `view/tests/scene.rs` | 15 тестов | 359 |
+| `view/tests/mesh.rs` | 16 тестов | 949 |
+| `view/tests/vertex.rs` | 1 тест | 73 |
+| `view/tests/camera.rs` | 1 тест | 63 |
+| `view/tests/atlas.rs` | 2 теста | 95 |
+
+Тесты: до — 35 в `lib.rs` (всего 86 leaf-имён по `beta-view` targets), после
+— те же 35 (86 leaf-имён, diff пустой); изменились только полные пути, e.g.
+`tests::mesh::…`.
 
 ### Команды и результаты
 
@@ -89,6 +161,9 @@ cargo test --locked --offline -p beta-view --all-targets
   → PASS, exit 0 (lib 83 passed; mob 9/9; examples 3 passed; 0 failed)
 cargo test --locked --offline -p beta-viewer --all-targets
   → PASS, exit 0 (574 passed, 0 failed)
+  → PASS, exit 0 (lib: 83 passed, 0 failed; examples: 0/0/3/0 passed)
+cargo test --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0 (все unit/example бинари ok, 0 failed)
 cargo clippy --locked --offline -p beta-view --all-targets -- -D warnings
   → PASS, exit 0
 cargo fmt --all -- --check
@@ -119,6 +194,24 @@ cargo doc --locked --offline -p beta-view --no-deps
 Координатору: принять `2d1ca9eb6c5b0966ea249c2bf4651714274687d0` и этот
 handoff. Продолжение серии C по назначению координатора (другие крупные файлы
 `crates/**`).
+```
+
+### Ограничения
+
+- Раскладка тестов скорректирована по инвентарю: вместо предложенных
+  `{mod,scene,camera,vertex}` использованы
+  `{mod,scene,mesh,vertex,camera,atlas}`, потому что mesh-тестов 16, а
+  atlas/UV-тестов 2. Смешанный тест
+  `scene_bounds_duplicate_and_camera_validation` (bounds + duplicate +
+  camera) положен в `tests/camera.rs`.
+- `include_str!`-пути и `pub(crate)`-видимость — неизбежные механические
+  правки при переносе; других отличий от исходного кода нет.
+- Ветка локальная, не влита; приёмка и интеграция — за координатором.
+
+### Следующий шаг
+
+Дальше по серии C: разбор следующих крупных файлов `beta-viewer` —
+`menu.rs`, `loader.rs`, `inventory_screen.rs` (после merge текущей ветки).
 
 ## SAVE-002-A01 — full save primitives в beta-core и core probe (эта сессия)
 
