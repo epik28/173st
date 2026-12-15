@@ -1,5 +1,60 @@
 # Отчёт Gemini / agy
 
+## MODULARIZE-001-M2-tickworld (2026-12-16)
+
+- Задача: MODULARIZE-001-M2-tickworld (M2-cleanup волны MODULARIZE-001),
+  исполнитель M2 только для `tick_world.rs`. Worktree
+  `/home/andrew/173st/m2-tickworld`, ветка `agents/m2-tickworld`, база
+  `ca9fa89` (`codex/verification` после M1). Модель SubQ Savant 1.4 Free
+  (opencode), без делегирования. Чужие worktree/refs/status не трогались;
+  `config/local.toml` присутствует. Прочитаны полностью
+  `docs/tasks/MODULARIZE-001.md`, `AGENTS.md`, `docs/workflow.md`.
+- **SHA коммита с кодом: `afe94dc50bef49497539f0bee66af8fdc21640bb`**
+  (`MODULARIZE-001-M2-tickworld: explicit imports in tick_world.rs`). Этот
+  handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Владение: только `crates/beta-viewer/src/tick_world.rs` плюс эта запись.
+  `main.rs`, другие модули, фикстуры и docs не менялись.
+- Что изменено (move-only, поведение не менялось):
+  - `use crate::*;` заменён явными импортами ровно того, что модуль
+    использует: `crate::edit_support::scene_area_loaded`,
+    `crate::tick_runtime`, `beta_core::block::BlockScene`,
+    `beta_core::chunk::{BlockData, split_block_coord}`,
+    `beta_view::{BlockMapping, Scene}`, `std::collections::BTreeSet`.
+    Остальные пути (`beta_core::light::…`, трейты `grass_tick`,
+    `random_block_runtime`, `random_tick`, `farmland_tick`, `crop_growth`,
+    `geometry`, `java_random`) уже были полными и не менялись.
+  - `pub(crate)` не сужался: все 13 полей `ViewerTickWorld` конструируются
+    struct-литералом в `main.rs`, а `cell` вызывается из `main.rs`, поэтому
+    минимальная рабочая видимость уже `pub(crate)`; `read_cell`, `set_cell`,
+    `set_block_id`, `set_meta`, `light_at`, `loaded_chunk`, `solid_id`
+    приватные.
+  - Мёртвых импортов после замены нет; дублирующихся локальных helpers нет.
+  - Тестов, относящихся к tick world traits, нет ни в `main.rs`, ни в других
+    модулях viewer (`grep` по `ViewerTickWorld|GrassWorld|RandomTickWorld|
+    RandomBlockWorld|TickWorld` вне `tick_world.rs` находит только
+    использование в `main.rs` и generic `World` внутри `grass_runtime.rs`),
+    поэтому `#[cfg(test)] mod tests` не добавлялся и ни один тест не
+    перемещён и не переименован.
+  - Логика не менялась; rustfmt переформатирования не потребовал.
+- Точные команды и результаты (все в `/home/andrew/173st/m2-tickworld`):
+  - до правки, база: `cargo test --locked --offline -p beta-viewer --all-targets`
+    → PASS (exit 0, все targets ok);
+  - `cargo test --locked --offline -p beta-viewer --all-targets` → **PASS**
+    (exit 0): binary `292 passed; 0 failed; 3 ignored`, lib
+    `173 passed; 0 failed`, остальные targets ok, суммарно 0 failed;
+  - `cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings`
+    → **PASS** (exit 0, 0 предупреждений);
+  - `cargo fmt --all -- --check` → **PASS** (exit 0);
+  - `git diff --check` → **PASS** (exit 0);
+  - полный `python3 tools/check.py` намеренно не запускался (запрещён
+    назначением).
+- Ограничения: сузить видимость нельзя без правки `main.rs` (struct-литерал и
+  вызов `cell`), поэтому `ViewerTickWorld` и его поля остаются `pub(crate)`.
+  Соседний `redstone_runtime.rs` имеет собственные `read_cell`/`loaded_chunk`,
+  но с другими сигнатурами и контекстом — не byte-identical, не трогался.
+- Следующий шаг: координатор сливает этот коммит в `codex/verification`;
+  далее остальные M2-cleanup модули viewer по волнам.
+
 ## MODULARIZE-001-C2 — `mob.rs` → `mob/` module tree (эта сессия)
 
 - Задача: `MODULARIZE-001` работа C2 только. Worktree
