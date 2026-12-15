@@ -1,5 +1,165 @@
 # Отчёт Gemini / agy
 
+## SAVE-002-A01 — full save primitives в beta-core и core probe (эта сессия)
+
+- Задача: `SAVE-002-A01` только (A02 viewer и C02 не выполнялись). Worktree
+  `/home/andrew/173st/save-full-a01`, ветка `agents/save-full-a01`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. Предпосылка `SAVE-002-C01`
+  (коммит `7ca92399bc146111b88c90dfc151beb0318011ee` в codex/verification)
+  принята и не переоткрывалась: fixtures `tests/fixtures/save-full/` не
+  изменялись (`full.tsv` `7e68d969…fc87`, `native.tsv` `37610e92…a319`),
+  `provenance.md` и `tools/parity/save_full_run.py` прочитаны. Чужие
+  worktree/refs/status не трогались; `docs/tasks/status/agy.json` не изменялся
+  (владение этой сессии его не включает). `config/local.toml` присутствует;
+  пользовательский мир только читался/хешировался/копировался в `artifacts/`.
+- **SHA коммита с кодом: `578dfb9248c9a41935dd7d99e930033843dd370d`**
+  (`SAVE-002-A01: full save primitives and core probe`). Этот handoff
+  зафиксирован следующим коммитом; его SHA выводится Git.
+- Файлы: `crates/beta-core/src/save.rs` (+630),
+  `crates/beta-core/src/height_map.rs` (+32),
+  `crates/beta-core/src/region_edit.rs` (+140),
+  `crates/beta-core/examples/save_full_core_probe.rs` (новый, 1984),
+  `crates/beta-core/tests/save_full_core.rs` (новый, 836), этот handoff.
+  `crates/beta-core/src/lib.rs` не менялся: новые модули не добавлялись.
+  SAVE-001 функции не переписаны: `native_level_tag`, `native_chunk_nbt`,
+  `with_native_chunk_fields`, `with_level_metadata`,
+  `with_supported_player_fields`, `replace_native`, `replace_local`,
+  `height_after_block_edit`/`apply_height_after_block_edit` и их тесты не
+  изменялись, только дополнены.
+
+### Что сделано
+
+- `save.rs`:
+  - `NativePlayerState` + `NativeInventoryStack` и `native_player_tag`:
+    свежий compound в native insertion order `sn.d`/`ls.b`/`gs.b`
+    (`Pos eye point, Motion, Rotation, FallDistance, Fire, Air, OnGround,
+    Health, HurtTime, DeathTime, AttackTime, Inventory, Dimension, Sleeping,
+    SleepTimer, SpawnX/Y/Z`); `SpawnX/Y/Z` только при `spawn=Some`. Inventory
+    main 0–35 по возрастанию, затем armor 100–103; stack пишется как
+    `Slot,id,Count,Damage` с бит-точными сужениями `i32->i16` (id, Damage) и
+    `i32->i8` (Count). `native_player_nbt`, `named_tag_sha256`,
+    `player_nbt_sha256` дают точные байты `Data.Player`.
+  - `NativeLevelState` + `from_data_fields` (типы `ei`; отсутствие поля даёт
+    native default, неверный тип — ошибку), `data_tag`/`root`/`native_level_gzip`:
+    поле-набор `ei.a(nu,nu)` (`RandomSeed, SpawnX/Y/Z, Time, SizeOnDisk,
+    LastPlayed, LevelName, version, rainTime, raining, thunderTime,
+    thundering, Player?`) в native insertion order; `version` штампуется
+    `mx` как `19132`.
+  - `NativeChunkSaveState`, `native_chunk_needs_save` (`lm.a(Z)`: `p`, затем
+    `q && (all ? time != r : time >= r+600)`, затем `o`) и
+    `native_quit_plan`: точная симуляция `while (!fd.a(i++)) {}` — первый
+    вызов пишет `level.dat`, `kx.a(false,null)` сохраняет не более двух
+    dirty чанков в native local-slot порядке, пустой лишний вызов после
+    ровно двух сохранённых.
+  - Канонические проекции всего сохранения: `chunk_projection`
+    (`exact:<sha Level bytes>` либо
+    `normalized:<sha>:e=<multiset>:t=<multiset>`),
+    `chunks_projection` (25 строк в порядке Python `cz,cx`, absent),
+    `regions_projection` (sorted `rx,rz:slot:payload_sha256;...`),
+    `last_played_status`, `size_on_disk_status`, `level_dat_old_status`,
+    `new_region_status`.
+- `height_map.rs`: `scan_chunk_height_map` — точный `lm.b()`/`lm.c()` скан
+  (`blocks[base + y - 1]`, старт y=127, map `(z<<4)|x`, минимум `lm.i`).
+- `region_edit.rs`: `NativeRegionState` (persistent free-sector state одного
+  `qj`, `create_missing` = header 8192, pending header delta) и
+  `NativeRegionTransaction` (мультирегион/мультислот, `save_chunk(cx,cz,…)`,
+  создание отсутствующего региона, накопление delta). `replace_native`
+  переиспользуется без изменений.
+- `save_full_core_probe.rs`: строгий парсер `full.tsv` (зеркало
+  Java/Python: canonical integers, hex f32/f64 bits, контракты всех 10
+  cases), сессия на `--work-root/case-<id>-rust/world`: загрузка 25 чанков и
+  `level.dat`, clock/weather, block edits с replay HeightMap, полный player,
+  quit-path (`D()` → двухчанковые порции → multi-region transaction),
+  rotation `level.dat -> level.dat_old -> level.dat_new`, reload через
+  исходный read path, continuation edit+save+reload, `second-save` без
+  перечитывания `ei`. Stdout — raw rows протокола `save_full_run.py`;
+  `--audit` JSON содержит canonical 11-колоночную строку каждого case и все
+  поля, которые читает `save_full_corpus.canonical_row`. Любая поздняя
+  ошибка → пустой stdout, exit 2 (rows печатаются только после всех cases).
+- `tests/save_full_core.rs` (13 тестов): pinned native `5bb27ead…`/`ef5aba…`
+  для player bytes, pinned `level_known` `3438031c…`/`2aa9bb8c…`, round-trip
+  level/player/chunk, unknown tags (fresh tree vs preserved), opaque
+  entity/tile preservation, HashMap field order, narrowing casts, height
+  scan vs replay, quit plan 2-чанковые порции и `p/q/r`, new-region header,
+  second-save accumulation, chunk/region projections и статусы.
+
+### Команды и результаты
+
+```text
+cargo test --locked --offline -p beta-core
+  → PASS, exit 0 (lib 295; все integration-бинари ok, включая новый
+    save_full_core 13 passed; 0 failed)
+cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+git diff --check
+  → PASS, exit 0
+python3 tools/parity/run.py save --strict --timeout 600   # SAVE-001 regression
+  → pass: all canonical save rows match; exit 0
+```
+
+Канонический прогон core probe на pristine copy закреплённого мира
+(`artifacts/core-a01/run-20261215-223806`, `--now-ms` не задан):
+
+```text
+save_full_core_probe --pristine … --work-root … --retained … --audit …
+  → exit 0; canonical rows:
+    все 10 cases: поля 0–8 (level_known, player bytes, chunks, regions,
+    last_played, size_on_disk, level.dat_old, new_region) совпадают с
+    tests/fixtures/save-full/native.tsv побайтово/по значению
+    (index 9/10 — reload_native/reload_rust — заполняются сторонами по
+    протоколу: native `ok/-`, rust `-/ok`)
+  → audit: height_scan_mismatches=0 во всех cases;
+    new-region first_alloc_delta=12288 (header 8192 + 1 sector);
+    second-save point=second, SizeOnDisk source+first delta,
+    level.dat_old=first-save; player case dropped field Score
+```
+
+Native cross-load написанных core probe копий (`SaveFullVerify` из
+закреплённого JAR, по всем 10 cases):
+
+```text
+java … SaveFullVerify <JAR> <verify-world> full.tsv <case_id> audit.json
+  → all25 ok, cross-region ok, entity ok, player ok, both ok, no-edit ok,
+    metadata ok, new-region ok (3 отсутствующих чанка r.0.0 документированы),
+    tile-entity ok, second-save ok; exit 0
+```
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением).
+
+### Ограничения
+
+- Core probe не зарегистрирован в `save_full_run.py`: там `PROBE` —
+  viewer-путь A02 (`crates/beta-viewer/examples/save_full_probe.rs`). Мои row
+  fields/audit совместимы с `parse_oracle_rows`/`canonical_row`, но
+  `--canonical` файла нет: canonical строки лежат в audit.
+- В `save_full_run.compare_canonical` сравниваются и колонки reload: на
+  стадии core probe index 9 = `-`, index 10 = `ok`; runner добивает index 9
+  после native cross-verify. Без cross-verify все 10 rows отличаются только
+  этими двумя колонками.
+- `new-region` теряет 3 незагруженных чанка r.0.0 (native поведение,
+  документировано C01); это не продолжение всего мира.
+- Численный SizeOnDisk second-save delta в этом мире равен 0 (переиспользование
+  секторов); ненулевой delta проверяется формулой/мутациями C01, не этим
+  прогоном. `first_alloc_delta=12288` продемонстрирован на new-region.
+- HeightMap: map в этом corpus совпадает с полным сканом (0 mismatches), но
+  native скан не видит блок на y=127 (`blocks[y-1]`); для правок используется
+  принятое SAVE-001 incremental правило, полный скан добавлен отдельно.
+- Entities/tile entities сохраняются opaque; runtime-сущности и содержимое
+  сундуков/печей вне области. `session.lock` и map storage не моделируются
+  (исключены протоколом; `data/` в копиях нет); DIM-1/Nether не читается.
+- Unit-тесты и core probe не являются приёмкой; native cross-load подтверждает
+  только один 25-чанковый сценарий и один player.
+
+### Следующий шаг
+
+A02: `save_full_probe` в beta-viewer поверх viewer save pipeline (F6 +
+reopen/continue) с тем же raw-row/audit контрактом и `save_full_run.py`;
+затем C02: `python3 tools/parity/run.py save-full --strict`,
+`verify_report.py … --protocol`. Координатору: принять
+`578dfb9248c9a41935dd7d99e930033843dd370d` и этот handoff.
+
 ## MODULARIZE-001-B06 — тесты → `block/tests/{mod,scene,raycast,edit,relight}.rs` (эта сессия)
 
 - Задача: `MODULARIZE-001-B06` только. Worktree
