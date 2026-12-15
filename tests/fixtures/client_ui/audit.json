@@ -1,0 +1,971 @@
+{
+  "behavior": {
+    "folder_sanitizer": {
+      "blank": "World",
+      "characters": "/\n\r\t\u0000\f`?*\\<>|\":",
+      "collision": "append '-' while nl.b(name) != null",
+      "replacement": "_"
+    },
+    "level_dat": {
+      "last_played": "written from System.currentTimeMillis(), masked as 'now'",
+      "root": "Data",
+      "version": 19132,
+      "version_writer": "mx.a(ei,List) -> ei.d(19132)"
+    },
+    "mouse_sensitivity": {
+      "formula": "f=0.6*s+0.2; scale=f*f*f*8.0; dx=MouseDX*scale; dy=MouseDY*scale",
+      "invert": "kv.d flips the dy sign; kv.E swaps the look axes",
+      "method": "px.b(F)",
+      "scale_bits": {
+        "0.0": "3d83126f",
+        "0.5": "3f800000",
+        "1.0": "4083126f"
+      }
+    },
+    "options_screen": {
+      "button_ids": {
+        "controls": 100,
+        "done": 200,
+        "video": 101
+      },
+      "click_controls": "100: kv.b() then open up",
+      "click_done": "200: kv.b() then reopen parent",
+      "click_setting": "ab id<100: kv.a(ht,1) then label=kv.c(ht)",
+      "click_video": "101: kv.b() then open nj",
+      "done_geometry": "200x20 at (w/2-100, h/6+168)",
+      "setting_ids": [
+        0,
+        1,
+        2,
+        3,
+        9
+      ],
+      "settings": [
+        "MUSIC",
+        "SOUND",
+        "INVERT_MOUSE",
+        "SENSITIVITY",
+        "DIFFICULTY"
+      ],
+      "title": "Options",
+      "title_anchor": "(w/2, 20)",
+      "widget_geometry": "x=w/2-155+(k%2)*160, y=h/6+24*(k>>1), 150x20"
+    },
+    "seed_resolution": {
+      "empty": "new Random().nextLong()",
+      "non_number": "(long) text.hashCode()",
+      "parse": "Long.parseLong(text)",
+      "zero": "keeps the random seed"
+    },
+    "window": {
+      "canvas_preferred_size": "854x480",
+      "display_parent": "Minecraft.a() calls Display.setParent then Display.create",
+      "enter_world": "Minecraft.a(fd) contains no Frame/Display construction",
+      "frame_class": "Minecraft",
+      "frame_construction_sites": 1,
+      "frame_holder": "kq.a",
+      "frame_method": "a(String,String,String)"
+    },
+    "world_create_screen": {
+      "cancel_id": 1,
+      "create_id": 0,
+      "folder_label": "(w/2-100, 85)",
+      "name_field": {
+        "height": 20,
+        "max_length": 32,
+        "width": 200,
+        "x": "w/2-100",
+        "y": 60
+      },
+      "name_label": "(w/2-100, 47)",
+      "seed_field": {
+        "height": 20,
+        "max_length": 0,
+        "width": 200,
+        "x": "w/2-100",
+        "y": 116
+      },
+      "seed_info": "(w/2-100, 140)",
+      "seed_label": "(w/2-100, 104)",
+      "title": "Create New World",
+      "title_anchor": "(w/2, h/4-40)"
+    }
+  },
+  "bytecode_evidence": {
+    "ab_init": {
+      "class": "ab",
+      "snippet": "public ab(int, int, int, ht, java.lang.String); descriptor: (IIILht;Ljava/lang/String;)V Code: aload_0 iload_1 iload_2 iload_3 sipush 150 bipush 20 aload 5 invokespecial #7 // Method ke.\"<init>\":(IIIIILjava/lang/String;)V"
+    },
+    "ab_setting": {
+      "class": "ab",
+      "snippet": "public ht a(); descriptor: ()Lht; Code: aload_0 getfield #5 // Field i:Lht; areturn"
+    },
+    "co_button": {
+      "class": "co",
+      "snippet": "ab.\"<init>\":(IIILht;Ljava/lang/String;)V"
+    },
+    "co_click_controls": {
+      "class": "co",
+      "snippet": "bipush 100 if_icmpne 133 aload_0 getfield #20 // Field b:Lnet/minecraft/client/Minecraft; getfield #36 // Field net/minecraft/client/Minecraft.z:Lkv; invokevirtual #49 // Method kv.b:()V aload_0 getfield #20 // Field b:Lnet/minecraft/client/Minecraft; new #17 // class up dup aload_0 aload_0 getfield #26 // Field j:Lkv; invokespecial #55 // Method up.\"<init>\":(Lda;Lkv;)V invokevirtual #51 // Method net/minecraft/client/Minecraft.a:(Lda;)V"
+    },
+    "co_click_done": {
+      "class": "co",
+      "snippet": "sipush 200 if_icmpne 164 aload_0 getfield #20 // Field b:Lnet/minecraft/client/Minecraft; getfield #36 // Field net/minecraft/client/Minecraft.z:Lkv; invokevirtual #49 // Method kv.b:()V aload_0 getfield #20 // Field b:Lnet/minecraft/client/Minecraft; aload_0 getfield #25 // Field i:Lda; invokevirtual #51 // Method net/minecraft/client/Minecraft.a:(Lda;)V"
+    },
+    "co_click_setting": {
+      "class": "co",
+      "snippet": "bipush 100 if_icmpge 57 aload_1 instanceof #7 // class ab ifeq 57 aload_0 getfield #26 // Field j:Lkv; aload_1 checkcast #7 // class ab invokevirtual #38 // Method ab.a:()Lht; iconst_1 invokevirtual #48 // Method kv.a:(Lht;I)V aload_1 aload_0 getfield #26 // Field j:Lkv; aload_1 getfield #34 // Field ke.f:I invokestatic #44 // Method ht.a:(I)Lht; invokevirtual #50 // Method kv.c:(Lht;)Ljava/lang/String; putfield #33 // Field ke.e:Ljava/lang/String;"
+    },
+    "co_click_video": {
+      "class": "co",
+      "snippet": "bipush 101 if_icmpne 95 aload_0 getfield #20 // Field b:Lnet/minecraft/client/Minecraft; getfield #36 // Field net/minecraft/client/Minecraft.z:Lkv; invokevirtual #49 // Method kv.b:()V aload_0 getfield #20 // Field b:Lnet/minecraft/client/Minecraft; new #16 // class nj dup aload_0 aload_0 getfield #26 // Field j:Lkv; invokespecial #54 // Method nj.\"<init>\":(Lda;Lkv;)V invokevirtual #51 // Method net/minecraft/client/Minecraft.a:(Lda;)V"
+    },
+    "co_ctor": {
+      "class": "co",
+      "snippet": "public co(da, kv); descriptor: (Lda;Lkv;)V Code: aload_0 invokespecial #41 // Method da.\"<init>\":()V aload_0 ldc #2 // String Options putfield #19 // Field a:Ljava/lang/String; aload_0 aload_1 putfield #25 // Field i:Lda; aload_0 aload_2 putfield #26 // Field j:Lkv;"
+    },
+    "co_ids": {
+      "class": "co",
+      "snippet": "invokevirtual #45 // Method ht.c:()I"
+    },
+    "co_position": {
+      "class": "co",
+      "snippet": "aload_0 getfield #21 // Field c:I iconst_2 idiv sipush 155 isub iload_2 iconst_2 irem sipush 160 imul iadd aload_0 getfield #22 // Field d:I bipush 6 idiv bipush 24 iload_2 iconst_1 ishr imul iadd"
+    },
+    "co_settings": {
+      "class": "co",
+      "snippet": "iconst_5 anewarray #10 // class ht dup iconst_0 getstatic #28 // Field ht.a:Lht; aastore dup iconst_1 getstatic #29 // Field ht.b:Lht; aastore dup iconst_2 getstatic #30 // Field ht.c:Lht; aastore dup iconst_3 getstatic #31 // Field ht.d:Lht; aastore dup iconst_4 getstatic #32 // Field ht.j:Lht; aastore putstatic #27 // Field l:[Lht;"
+    },
+    "co_slider": {
+      "class": "co",
+      "snippet": "vz.\"<init>\":(IIILht;Ljava/lang/String;F)V"
+    },
+    "co_title": {
+      "class": "co",
+      "snippet": "aload_0 getfield #24 // Field g:Lsj; aload_0 getfield #19 // Field a:Ljava/lang/String; aload_0 getfield #21 // Field c:I iconst_2 idiv bipush 20 ldc #1 // int 16777215 invokevirtual #39 // Method a:(Lsj;Ljava/lang/String;III)V"
+    },
+    "da_fields": {
+      "class": "da",
+      "snippet": "public int c; descriptor: I public int d; descriptor: I protected java.util.List e; descriptor: Ljava/util/List; public boolean f; descriptor: Z"
+    },
+    "da_init": {
+      "class": "da",
+      "snippet": "public da(); descriptor: ()V Code: aload_0 invokespecial #80 // Method ub.\"<init>\":()V aload_0 new #15 // class java/util/ArrayList dup invokespecial #56 // Method java/util/ArrayList.\"<init>\":()V putfield #30 // Field e:Ljava/util/List;"
+    },
+    "ei_ctor": {
+      "class": "ei",
+      "snippet": "public ei(long, java.lang.String); descriptor: (JLjava/lang/String;)V Code: aload_0 invokespecial #39 // Method java/lang/Object.\"<init>\":()V aload_0 lload_1 putfield #22 // Field a:J aload_0 aload_3 putfield #31 // Field j:Ljava/lang/String;"
+    },
+    "ei_data": {
+      "class": "ei",
+      "snippet": "private void a(nu, nu); descriptor: (Lnu;Lnu;)V Code: aload_1 ldc #5 // String RandomSeed aload_0 getfield #22 // Field a:J invokevirtual #43 // Method nu.a:(Ljava/lang/String;J)V aload_1 ldc #7 // String SpawnX aload_0 getfield #23 // Field b:I invokevirtual #42 // Method nu.a:(Ljava/lang/String;I)V aload_1 ldc #8 // String SpawnY aload_0 getfield #24 // Field c:I invokevirtual #42 // Method nu.a:(Ljava/lang/String;I)V aload_1 ldc #9 // String SpawnZ aload_0 getfield #25 // Field d:I invokevirtual #42 // Method nu.a:(Ljava/lang/String;I)V aload_1 ldc #10 // String Time aload_0 getfield #26 // Field e:J invokevirtual #43 // Method nu.a:(Ljava/lang/String;J)V aload_1 ldc #6 // String SizeOnDisk aload_0 getfield #28 // Field g:J invokevirtual #43 // Method nu.a:(Ljava/lang/String;J)V aload_1 ldc #2 // String LastPlayed invokestatic #40 // Method java/lang/System.currentTimeMillis:()J invokevirtual #43 // Method nu.a:(Ljava/lang/String;J)V aload_1 ldc #3 // String LevelName aload_0 getfield #31 // Field j:Ljava/lang/String; invokevirtual #44 // Method nu.a:(Ljava/lang/String;Ljava/lang/String;)V aload_1 ldc #15 // String version aload_0 getfield #32 // Field k:I invokevirtual #42 // Method nu.a:(Ljava/lang/String;I)V aload_1 ldc #11 // String rainTime aload_0 getfield #34 // Field m:I invokevirtual #42 // Method nu.a:(Ljava/lang/String;I)V aload_1 ldc #12 // String raining aload_0 getfield #33 // Field l:Z invokevirtual #46 // Method nu.a:(Ljava/lang/String;Z)V aload_1 ldc #13 // String thunderTime aload_0 getfield #36 // Field o:I invokevirtual #42 // Method nu.a:(Ljava/lang/String;I)V aload_1 ldc #14 // String thundering aload_0 getfield #35 // Field n:Z invokevirtual #46 // Method nu.a:(Ljava/lang/String;Z)V"
+    },
+    "ei_player": {
+      "class": "ei",
+      "snippet": "aload_2 ifnull 140 aload_1 ldc #4 // String Player aload_2 invokevirtual #45 // Method nu.a:(Ljava/lang/String;Lnu;)V"
+    },
+    "fj_blank": {
+      "class": "fj",
+      "snippet": "aload_0 getfield #39 // Field l:Ljava/lang/String; invokestatic #55 // Method in.a:(Ljava/lang/String;)Z ifeq 70 aload_0 ldc #6 // String World putfield #39 // Field l:Ljava/lang/String;"
+    },
+    "fj_cancel": {
+      "class": "fj",
+      "snippet": "iconst_1 aload_0 getfield #33 // Field c:I iconst_2 idiv bipush 100 isub aload_0 getfield #34 // Field d:I iconst_4 idiv bipush 120 iadd bipush 12 iadd"
+    },
+    "fj_collision": {
+      "class": "fj",
+      "snippet": "public static java.lang.String a(nl, java.lang.String); descriptor: (Lnl;Ljava/lang/String;)Ljava/lang/String; Code: aload_0 aload_1 invokeinterface #85, 2 // InterfaceMethod nl.b:(Ljava/lang/String;)Lei; ifnull 33 new #21 // class java/lang/StringBuilder dup invokespecial #61 // Method java/lang/StringBuilder.\"<init>\":()V aload_1 invokevirtual #62 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; ldc #5 // String - invokevirtual #62 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; invokevirtual #63 // Method java/lang/StringBuilder.toString:()Ljava/lang/String; astore_1 goto 0 aload_1 areturn"
+    },
+    "fj_create": {
+      "class": "fj",
+      "snippet": "iconst_0 aload_0 getfield #33 // Field c:I iconst_2 idiv bipush 100 isub aload_0 getfield #34 // Field d:I iconst_4 idiv bipush 96 iadd bipush 12 iadd"
+    },
+    "fj_folder_label": {
+      "class": "fj",
+      "snippet": "ldc #12 // String selectWorld.resultFolder invokevirtual #71 // Method nh.a:(Ljava/lang/String;)Ljava/lang/String; invokevirtual #62 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; ldc #4 // String  invokevirtual #62 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; aload_0 getfield #39 // Field l:Ljava/lang/String; invokevirtual #62 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; invokevirtual #63 // Method java/lang/StringBuilder.toString:()Ljava/lang/String; aload_0 getfield #33 // Field c:I iconst_2 idiv bipush 100 isub bipush 85 ldc #1 // int 10526880 invokevirtual #52 // Method b:(Lsj;Ljava/lang/String;III)V"
+    },
+    "fj_folder_loop": {
+      "class": "fj",
+      "snippet": "getstatic #41 // Field fp.b:[C astore_1 aload_1 arraylength istore_2 iconst_0 istore_3 iload_3 iload_2 if_icmpge 54 aload_1 iload_3 caload istore 4 aload_0 aload_0 getfield #39 // Field l:Ljava/lang/String; iload 4 bipush 95 invokevirtual #59 // Method java/lang/String.replace:(CC)Ljava/lang/String; putfield #39 // Field l:Ljava/lang/String;"
+    },
+    "fj_init": {
+      "class": "fj",
+      "snippet": "public fj(da); descriptor: (Lda;)V Code: aload_0 invokespecial #46 // Method da.\"<init>\":()V aload_0 aload_1 putfield #31 // Field a:Lda;"
+    },
+    "fj_name": {
+      "class": "fj",
+      "snippet": "new #30 // class ro dup aload_0 aload_0 getfield #36 // Field g:Lsj; aload_0 getfield #33 // Field c:I iconst_2 idiv bipush 100 isub bipush 60 sipush 200 bipush 20 aload_1 ldc #11 // String selectWorld.newWorld"
+    },
+    "fj_name_label": {
+      "class": "fj",
+      "snippet": "ldc #9 // String selectWorld.enterName invokevirtual #71 // Method nh.a:(Ljava/lang/String;)Ljava/lang/String; aload_0 getfield #33 // Field c:I iconst_2 idiv bipush 100 isub bipush 47"
+    },
+    "fj_name_max": {
+      "class": "fj",
+      "snippet": "bipush 32 invokevirtual #77 // Method ro.a:(I)V"
+    },
+    "fj_seed": {
+      "class": "fj",
+      "snippet": "bipush 116 sipush 200 bipush 20 ldc #3 // String"
+    },
+    "fj_seed_exception": {
+      "class": "fj",
+      "snippet": "Exception table: from to target type 86 103 106 Class java/lang/NumberFormatException"
+    },
+    "fj_seed_hash": {
+      "class": "fj",
+      "snippet": "invokevirtual #57 // Method java/lang/String.hashCode:()I i2l lstore_2"
+    },
+    "fj_seed_info": {
+      "class": "fj",
+      "snippet": "ldc #13 // String selectWorld.seedInfo invokevirtual #71 // Method nh.a:(Ljava/lang/String;)Ljava/lang/String; aload_0 getfield #33 // Field c:I iconst_2 idiv bipush 100 isub sipush 140"
+    },
+    "fj_seed_label": {
+      "class": "fj",
+      "snippet": "ldc #10 // String selectWorld.enterSeed invokevirtual #71 // Method nh.a:(Ljava/lang/String;)Ljava/lang/String; aload_0 getfield #33 // Field c:I iconst_2 idiv bipush 100 isub bipush 104"
+    },
+    "fj_seed_parse": {
+      "class": "fj",
+      "snippet": "aload 4 invokestatic #55 // Method in.a:(Ljava/lang/String;)Z ifne 115 aload 4 invokestatic #56 // Method java/lang/Long.parseLong:(Ljava/lang/String;)J lstore 5 lload 5 lconst_0 lcmp ifeq 103 lload 5 lstore_2"
+    },
+    "fj_seed_random": {
+      "class": "fj",
+      "snippet": "new #23 // class java/util/Random dup invokespecial #64 // Method java/util/Random.\"<init>\":()V invokevirtual #65 // Method java/util/Random.nextLong:()J lstore_2"
+    },
+    "fj_title": {
+      "class": "fj",
+      "snippet": "aload_0 getfield #36 // Field g:Lsj; aload 4 ldc #8 // String selectWorld.create invokevirtual #71 // Method nh.a:(Ljava/lang/String;)Ljava/lang/String; aload_0 getfield #33 // Field c:I iconst_2 idiv aload_0 getfield #34 // Field d:I iconst_4 idiv bipush 60 isub bipush 20 iadd"
+    },
+    "fm_atomic": {
+      "class": "fm",
+      "snippet": "aload 6 invokevirtual #52 // Method java/io/File.exists:()Z ifeq 96 aload 6 invokevirtual #51 // Method java/io/File.delete:()Z pop aload 7 aload 6 invokevirtual #54 // Method java/io/File.renameTo:(Ljava/io/File;)Z pop aload 7 invokevirtual #52 // Method java/io/File.exists:()Z ifeq 118 aload 7 invokevirtual #51 // Method java/io/File.delete:()Z"
+    },
+    "fm_atomic_new": {
+      "class": "fm",
+      "snippet": "ldc #9 // String level.dat_new invokespecial #50 // Method java/io/File.\"<init>\":(Ljava/io/File;Ljava/lang/String;)V"
+    },
+    "fm_atomic_old": {
+      "class": "fm",
+      "snippet": "ldc #10 // String level.dat_old invokespecial #50 // Method java/io/File.\"<init>\":(Ljava/io/File;Ljava/lang/String;)V"
+    },
+    "fm_data": {
+      "class": "fm",
+      "snippet": "ldc #3 // String Data aload_3 invokevirtual #67 // Method nu.a:(Ljava/lang/String;Lij;)V"
+    },
+    "fm_data_dir": {
+      "class": "fm",
+      "snippet": "new #18 // class java/io/File dup aload_0 getfield #34 // Field b:Ljava/io/File; ldc #7 // String data invokespecial #50 // Method java/io/File.\"<init>\":(Ljava/io/File;Ljava/lang/String;)V putfield #36 // Field d:Ljava/io/File;"
+    },
+    "fm_session": {
+      "class": "fm",
+      "snippet": "ldc #12 // String session.lock invokespecial #50 // Method java/io/File.\"<init>\":(Ljava/io/File;Ljava/lang/String;)V astore_1 new #17 // class java/io/DataOutputStream dup new #20 // class java/io/FileOutputStream dup aload_1 invokespecial #56 // Method java/io/FileOutputStream.\"<init>\":(Ljava/io/File;)V invokespecial #47 // Method java/io/DataOutputStream.\"<init>\":(Ljava/io/OutputStream;)V astore_2 aload_2 aload_0 getfield #37 // Field e:J invokevirtual #49 // Method java/io/DataOutputStream.writeLong:(J)V"
+    },
+    "fp_chars": {
+      "class": "fp",
+      "snippet": "bipush 15 newarray char dup iconst_0 bipush 47 castore dup iconst_1 bipush 10 castore dup iconst_2 bipush 13 castore dup iconst_3 bipush 9 castore dup iconst_4 iconst_0 castore dup iconst_5 bipush 12 castore dup bipush 6 bipush 96 castore dup bipush 7 bipush 63 castore dup bipush 8 bipush 42 castore dup bipush 9 bipush 92 castore dup bipush 10 bipush 60 castore dup bipush 11 bipush 62 castore dup bipush 12 bipush 124 castore dup bipush 13 bipush 34 castore dup bipush 14 bipush 58 castore putstatic #14 // Field b:[C"
+    },
+    "hi_open": {
+      "class": "hi",
+      "snippet": "new #24 // class mx dup aload_0 getfield #34 // Field a:Ljava/io/File; aload_1 iload_2 invokespecial #80 // Method mx.\"<init>\":(Ljava/io/File;Ljava/lang/String;Z)V"
+    },
+    "ht_ctor": {
+      "class": "ht",
+      "snippet": "private ht(java.lang.String, int, java.lang.String, boolean, boolean); descriptor: (Ljava/lang/String;ILjava/lang/String;ZZ)V Code: aload_0 aload_1 iload_2 invokespecial #53 // Method java/lang/Enum.\"<init>\":(Ljava/lang/String;I)V aload_0 aload_3 putfield #46 // Field p:Ljava/lang/String; aload_0 iload 4 putfield #44 // Field n:Z aload_0 iload 5 putfield #45 // Field o:Z"
+    },
+    "ht_difficulty": {
+      "class": "ht",
+      "snippet": "ldc #4 // String DIFFICULTY bipush 9 ldc #17 // String options.difficulty iconst_0 iconst_0 invokespecial #49 // Method \"<init>\":(Ljava/lang/String;ILjava/lang/String;ZZ)V"
+    },
+    "ht_id": {
+      "class": "ht",
+      "snippet": "public int c(); descriptor: ()I Code: aload_0 invokevirtual #51 // Method ordinal:()I ireturn"
+    },
+    "ht_key": {
+      "class": "ht",
+      "snippet": "public java.lang.String d(); descriptor: ()Ljava/lang/String; Code: aload_0 getfield #46 // Field p:Ljava/lang/String; areturn"
+    },
+    "ht_music": {
+      "class": "ht",
+      "snippet": "ldc #9 // String MUSIC iconst_0 ldc #22 // String options.music iconst_1 iconst_0 invokespecial #49 // Method \"<init>\":(Ljava/lang/String;ILjava/lang/String;ZZ)V"
+    },
+    "ht_slider": {
+      "class": "ht",
+      "snippet": "public boolean a(); descriptor: ()Z Code: aload_0 getfield #44 // Field n:Z ireturn"
+    },
+    "ht_toggle": {
+      "class": "ht",
+      "snippet": "public boolean b(); descriptor: ()Z Code: aload_0 getfield #45 // Field o:Z ireturn"
+    },
+    "ht_values": {
+      "class": "ht",
+      "snippet": "bipush 13 anewarray #28 // class ht"
+    },
+    "ke_fields": {
+      "class": "ke",
+      "snippet": "public int c; descriptor: I public int d; descriptor: I public java.lang.String e; descriptor: Ljava/lang/String; public int f; descriptor: I public boolean g; descriptor: Z"
+    },
+    "ke_init": {
+      "class": "ke",
+      "snippet": "public ke(int, int, int, java.lang.String); descriptor: (IIILjava/lang/String;)V Code: aload_0 iload_1 iload_2 iload_3 sipush 200 bipush 20 aload 4 invokespecial #21 // Method \"<init>\":(IIIIILjava/lang/String;)V"
+    },
+    "kq_frame_field": {
+      "class": "kq",
+      "snippet": "final java.awt.Frame a; descriptor: Ljava/awt/Frame;"
+    },
+    "kq_screen": {
+      "class": "kq",
+      "snippet": "public void a(mh); descriptor: (Lmh;)V Code: aload_0 getfield #6 // Field a:Ljava/awt/Frame; invokevirtual #9 // Method java/awt/Frame.removeAll:()V aload_0 getfield #6 // Field a:Ljava/awt/Frame; new #2 // class cb dup aload_1 invokespecial #7 // Method cb.\"<init>\":(Lmh;)V ldc #1 // String Center invokevirtual #8 // Method java/awt/Frame.add:(Ljava/awt/Component;Ljava/lang/Object;)V aload_0 getfield #6 // Field a:Ljava/awt/Frame; invokevirtual #10 // Method java/awt/Frame.validate:()V"
+    },
+    "kv_float_parse": {
+      "class": "kv",
+      "snippet": "private float a(java.lang.String); descriptor: (Ljava/lang/String;)F Code: aload_1 ldc #74 // String true invokevirtual #181 // Method java/lang/String.equals:(Ljava/lang/Object;)Z ifeq 11 fconst_1 freturn aload_1 ldc #22 // String false invokevirtual #181 // Method java/lang/String.equals:(Ljava/lang/Object;)Z ifeq 22 fconst_0 freturn aload_1 invokestatic #178 // Method java/lang/Float.parseFloat:(Ljava/lang/String;)F freturn"
+    },
+    "kv_label_minmax": {
+      "class": "kv",
+      "snippet": "fload 4 fconst_1 fcmpl ifne 114 new #91 // class java/lang/StringBuilder dup invokespecial #183 // Method java/lang/StringBuilder.\"<init>\":()V aload_3 invokevirtual #186 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; aload_2 ldc #64 // String options.sensitivity.max"
+    },
+    "kv_label_off": {
+      "class": "kv",
+      "snippet": "ldc #58 // String options.off"
+    },
+    "kv_label_on": {
+      "class": "kv",
+      "snippet": "ldc #59 // String options.on"
+    },
+    "kv_label_slider": {
+      "class": "kv",
+      "snippet": "fload 4 ldc #3 // float 200.0f fmul f2i invokevirtual #185 // Method java/lang/StringBuilder.append:(I)Ljava/lang/StringBuilder; ldc #5 // String %"
+    },
+    "kv_load_bool": {
+      "class": "kv",
+      "snippet": "ldc #29 // String invertYMouse invokevirtual #181 // Method java/lang/String.equals:(Ljava/lang/Object;)Z ifeq 138 aload_0 aload_3 iconst_1 aaload ldc #74 // String true invokevirtual #181 // Method java/lang/String.equals:(Ljava/lang/Object;)Z putfield #133 // Field d:Z"
+    },
+    "kv_load_catch": {
+      "class": "kv",
+      "snippet": "ldc #11 // String Skipping bad option: invokevirtual #186 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; aload_2 invokevirtual #186 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; invokevirtual #188 // Method java/lang/StringBuilder.toString:()Ljava/lang/String; invokevirtual #173 // Method java/io/PrintStream.println:(Ljava/lang/String;)V"
+    },
+    "kv_load_keys": {
+      "class": "kv",
+      "snippet": "ldc #41 // String key_ invokevirtual #186 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; aload_0 getfield #152 // Field w:[Lqb; iload 4 aaload getfield #159 // Field qb.a:Ljava/lang/String; invokevirtual #186 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; invokevirtual #188 // Method java/lang/StringBuilder.toString:()Ljava/lang/String; invokevirtual #181 // Method java/lang/String.equals:(Ljava/lang/Object;)Z ifeq 445 aload_0 getfield #152 // Field w:[Lqb; iload 4 aaload aload_3 iconst_1 aaload invokestatic #179 // Method java/lang/Integer.parseInt:(Ljava/lang/String;)I putfield #160 // Field qb.b:I"
+    },
+    "kv_load_lastserver": {
+      "class": "kv",
+      "snippet": "ldc #42 // String lastServer invokevirtual #181 // Method java/lang/String.equals:(Ljava/lang/Object;)Z ifeq 379 aload_3 arraylength iconst_2 if_icmplt 379"
+    },
+    "kv_load_music": {
+      "class": "kv",
+      "snippet": "ldc #46 // String music invokevirtual #181 // Method java/lang/String.equals:(Ljava/lang/Object;)Z ifeq 71 aload_0 aload_0 aload_3 iconst_1 aaload invokespecial #192 // Method a:(Ljava/lang/String;)F putfield #130 // Field a:F"
+    },
+    "kv_noarg": {
+      "class": "kv",
+      "snippet": "public kv(); descriptor: ()V Code: aload_0 invokespecial #180 // Method java/lang/Object.\"<init>\":()V"
+    },
+    "kv_save_bool": {
+      "class": "kv",
+      "snippet": "ldc #30 // String invertYMouse: invokevirtual #186 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; aload_0 getfield #133 // Field d:Z invokevirtual #187 // Method java/lang/StringBuilder.append:(Z)Ljava/lang/StringBuilder;"
+    },
+    "kv_save_key": {
+      "class": "kv",
+      "snippet": "ldc #41 // String key_ invokevirtual #186 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; aload_0 getfield #152 // Field w:[Lqb; iload_2 aaload getfield #159 // Field qb.a:Ljava/lang/String; invokevirtual #186 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; ldc #6 // String : invokevirtual #186 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; aload_0 getfield #152 // Field w:[Lqb; iload_2 aaload getfield #160 // Field qb.b:I invokevirtual #185 // Method java/lang/StringBuilder.append:(I)Ljava/lang/StringBuilder;"
+    },
+    "kv_save_music": {
+      "class": "kv",
+      "snippet": "ldc #47 // String music: invokevirtual #186 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; aload_0 getfield #130 // Field a:F invokevirtual #184 // Method java/lang/StringBuilder.append:(F)Ljava/lang/StringBuilder;"
+    },
+    "kv_split": {
+      "class": "kv",
+      "snippet": "ldc #6 // String : invokevirtual #182 // Method java/lang/String.split:(Ljava/lang/String;)[Ljava/lang/String;"
+    },
+    "mc_canvas": {
+      "class": "Minecraft",
+      "snippet": "new #116 // class java/awt/Canvas dup invokespecial #437 // Method java/awt/Canvas.\"<init>\":()V astore 6 aload 5 new #115 // class java/awt/BorderLayout dup invokespecial #436 // Method java/awt/BorderLayout.\"<init>\":()V invokevirtual #447 // Method java/awt/Frame.setLayout:(Ljava/awt/LayoutManager;)V aload 5 aload 6 ldc #34 // String Center invokevirtual #444 // Method java/awt/Frame.add:(Ljava/awt/Component;Ljava/lang/Object;)V aload 6 new #118 // class java/awt/Dimension dup sipush 854 sipush 480 invokespecial #442 // Method java/awt/Dimension.\"<init>\":(II)V invokevirtual #441 // Method java/awt/Canvas.setPreferredSize:(Ljava/awt/Dimension;)V"
+    },
+    "mc_display_create": {
+      "class": "Minecraft",
+      "snippet": "ldc #44 // String Minecraft Minecraft Beta 1.7.3 invokestatic #605 // Method org/lwjgl/opengl/Display.setTitle:(Ljava/lang/String;)V invokestatic #596 // Method org/lwjgl/opengl/Display.create:()V"
+    },
+    "mc_display_parent": {
+      "class": "Minecraft",
+      "snippet": "aload_0 getfield #311 // Field m:Ljava/awt/Canvas; invokestatic #604 // Method org/lwjgl/opengl/Display.setParent:(Ljava/awt/Canvas;)V"
+    },
+    "mc_enter_world": {
+      "class": "Minecraft",
+      "snippet": "public void a(fd); descriptor: (Lfd;)V"
+    },
+    "mc_frame": {
+      "class": "Minecraft",
+      "snippet": "new #119 // class java/awt/Frame dup ldc #43 // String Minecraft invokespecial #443 // Method java/awt/Frame.\"<init>\":(Ljava/lang/String;)V"
+    },
+    "mc_kq": {
+      "class": "Minecraft",
+      "snippet": "new #145 // class kq dup aload 5 aload 6 aconst_null sipush 854 sipush 480 iload_3 aload 5 invokespecial #503 // Method kq.\"<init>\":(Ljava/awt/Component;Ljava/awt/Canvas;Lnet/minecraft/client/MinecraftApplet;IIZLjava/awt/Frame;)V"
+    },
+    "mc_listener": {
+      "class": "Minecraft",
+      "snippet": "aload 5 new #142 // class kj dup aload 7 aload 8 invokespecial #500 // Method kj.\"<init>\":(Lnet/minecraft/client/Minecraft;Ljava/lang/Thread;)V invokevirtual #445 // Method java/awt/Frame.addWindowListener:(Ljava/awt/event/WindowListener;)V"
+    },
+    "mc_visible": {
+      "class": "Minecraft",
+      "snippet": "aload 5 iconst_1 invokevirtual #449 // Method java/awt/Frame.setVisible:(Z)V"
+    },
+    "mx_init": {
+      "class": "mx",
+      "snippet": "public mx(java.io.File, java.lang.String, boolean); descriptor: (Ljava/io/File;Ljava/lang/String;Z)V"
+    },
+    "mx_version": {
+      "class": "mx",
+      "snippet": "aload_1 sipush 19132 invokevirtual #8 // Method ei.d:(I)V"
+    },
+    "nj_settings": {
+      "class": "nj",
+      "snippet": "bipush 8 anewarray #7 // class ht dup iconst_0 getstatic #21 // Field ht.k:Lht; aastore dup iconst_1 getstatic #16 // Field ht.e:Lht; aastore dup iconst_2 getstatic #22 // Field ht.l:Lht; aastore dup iconst_3 getstatic #20 // Field ht.i:Lht; aastore dup iconst_4 getstatic #18 // Field ht.g:Lht; aastore dup iconst_5 getstatic #17 // Field ht.f:Lht; aastore dup bipush 6 getstatic #23 // Field ht.m:Lht; aastore dup bipush 7 getstatic #19 // Field ht.h:Lht; aastore putstatic #38 // Field l:[Lht;"
+    },
+    "oz_buttons": {
+      "class": "oz",
+      "snippet": "iconst_4 aload_0 getfield #37 // Field c:I iconst_2 idiv bipush 100 isub aload_0 getfield #38 // Field d:I iconst_4 idiv bipush 24 iadd iload_1 iadd ldc #7 // String Back to game"
+    },
+    "oz_layout": {
+      "class": "oz",
+      "snippet": "bipush -16 istore_1 aload_0 getfield #39 // Field e:Ljava/util/List; new #24 // class ke dup iconst_1 aload_0 getfield #37 // Field c:I iconst_2 idiv bipush 100 isub aload_0 getfield #38 // Field d:I iconst_4 idiv bipush 120 iadd iload_1 iadd"
+    },
+    "oz_options": {
+      "class": "oz",
+      "snippet": "iconst_0 aload_0 getfield #37 // Field c:I iconst_2 idiv bipush 100 isub aload_0 getfield #38 // Field d:I iconst_4 idiv bipush 96 iadd iload_1 iadd ldc #10 // String Options..."
+    },
+    "px_sensitivity": {
+      "class": "px",
+      "snippet": "getfield #189 // Field net/minecraft/client/Minecraft.z:Lkv; getfield #143 // Field kv.c:F ldc #22 // float 0.6f fmul ldc #17 // float 0.2f fadd fstore_2 fload_2 fload_2 fmul fload_2 fmul ldc #31 // float 8.0f fmul fstore_3 aload_0 getfield #214 // Field j:Lnet/minecraft/client/Minecraft; getfield #174 // Field net/minecraft/client/Minecraft.C:Lvy; getfield #240 // Field vy.a:I i2f fload_3 fmul fstore 4 aload_0 getfield #214 // Field j:Lnet/minecraft/client/Minecraft; getfield #174 // Field net/minecraft/client/Minecraft.C:Lvy; getfield #241 // Field vy.b:I i2f fload_3 fmul fstore 5"
+    },
+    "ro_append_limit": {
+      "class": "ro",
+      "snippet": "aload_0 getfield #21 // Field h:Ljava/lang/String; invokevirtual #28 // Method java/lang/String.length:()I aload_0 getfield #22 // Field i:I if_icmplt 176 aload_0 getfield #22 // Field i:I ifne 201"
+    },
+    "ro_init": {
+      "class": "ro",
+      "snippet": "public ro(da, sj, int, int, int, int, java.lang.String); descriptor: (Lda;Lsj;IIIILjava/lang/String;)V"
+    },
+    "ro_max": {
+      "class": "ro",
+      "snippet": "public void a(int); descriptor: (I)V Code: aload_0 iload_1 putfield #22 // Field i:I"
+    },
+    "up_buttons": {
+      "class": "up",
+      "snippet": "iload_3 iload_2 iload_3 iconst_2 irem sipush 160 imul iadd aload_0 getfield #22 // Field d:I bipush 6 idiv bipush 24 iload_3 iconst_1 ishr imul iadd bipush 70 bipush 20"
+    },
+    "up_grid": {
+      "class": "up",
+      "snippet": "private int k(); descriptor: ()I Code: aload_0 getfield #21 // Field c:I iconst_2 idiv sipush 155 isub ireturn"
+    },
+    "vz_clamp": {
+      "class": "vz",
+      "snippet": "iload_2 aload_0 getfield #9 // Field c:I iconst_4 iadd isub i2f aload_0 getfield #8 // Field a:I bipush 8 isub i2f fdiv putfield #13 // Field i:F aload_0 getfield #13 // Field i:F fconst_0 fcmpg ifge 51 aload_0 fconst_0 putfield #13 // Field i:F aload_0 getfield #13 // Field i:F fconst_1 fcmpl ifle 65 aload_0 fconst_1 putfield #13 // Field i:F"
+    },
+    "vz_click": {
+      "class": "vz",
+      "snippet": "public boolean c(net.minecraft.client.Minecraft, int, int); descriptor: (Lnet/minecraft/client/Minecraft;II)Z"
+    },
+    "vz_init": {
+      "class": "vz",
+      "snippet": "public vz(int, int, int, ht, java.lang.String, float); descriptor: (IIILht;Ljava/lang/String;F)V Code: aload_0 iload_1 iload_2 iload_3 sipush 150 bipush 20 aload 5 invokespecial #16 // Method ke.\"<init>\":(IIIIILjava/lang/String;)V aload_0 fconst_1 putfield #13 // Field i:F aload_0 iconst_0 putfield #14 // Field j:Z aload_0 aconst_null putfield #15 // Field l:Lht; aload_0 aload 4 putfield #15 // Field l:Lht; aload_0 fload 6 putfield #13 // Field i:F"
+    }
+  },
+  "capture_command": "python3 tools/oracle/client_ui_audit.py --jar ../.local/minecraft/client-b1.7.3.jar --write",
+  "class_roles": {
+    "Minecraft": "window/Display/enter-world entry points",
+    "ab": "GuiSmallButton/option button",
+    "as": "NBT stream IO",
+    "co": "GuiOptions",
+    "da": "GuiScreen",
+    "do": "translation helper",
+    "ei": "WorldInfo/level.dat Data",
+    "fd": "World",
+    "fj": "GuiCreateWorld",
+    "fm": "SaveHandler/McRegion level.dat IO",
+    "fp": "allowed file-name characters",
+    "fq": "enum switch map",
+    "hi": "SaveFormatOld",
+    "ht": "settings enum",
+    "ij": "NBT tag base",
+    "in": "trig/blank helper",
+    "ke": "GuiButton base",
+    "kq": "Minecraft subclass holding the single Frame",
+    "kv": "GameSettings/options.txt",
+    "mx": "SaveHandler (version 19132)",
+    "nh": "I18n translations",
+    "nj": "GuiVideoSettings",
+    "nl": "save-format interface (session stub)",
+    "nu": "NBT compound",
+    "os": "PlayerController stub target",
+    "oz": "GuiIngameMenu (pause)",
+    "px": "mouse-look sensitivity formula",
+    "qb": "KeyBinding",
+    "ro": "GuiTextField",
+    "up": "GuiControls",
+    "vz": "GuiSlider"
+  },
+  "class_sha256": {
+    "Minecraft": "db99df969e5f30d01ad4424a4d63d3b1f4a11832055dd291e65d476cfa4c38b3",
+    "ab": "b4b91aad80872be436a356cd57d7254bea9250349e53bb16fd14a3623eab7ced",
+    "as": "c840daad77df4a1ad92367abce5b3d2035362bc2b010df1ff7b4faee3bbfb652",
+    "co": "fbed2b85003f6657636b82d7c38b288fbe9905d33876f72e4e40c7da5b1b9edf",
+    "da": "55349b76fb6119d1ea841fb3488b19b387a32abae0b2ce94b5e11706cc4b6890",
+    "do": "c361dd8c809f5986c6d70a45c8e47a823d559316e5cc44228d4b9ee16f81bb41",
+    "ei": "5d01d1dda7be346c57fd00846d2425615186c3ef1c65c06aa0bd0f45aa9f7fef",
+    "fd": "b91d4726c43ed2dad1a72fd8d925eaded8a7c365af5d9f37c3ad101b957a4100",
+    "fj": "08f5fdc97bd5ea61ad89e7c4555f84ef2e65f51e974300a870bada283b99b4e7",
+    "fm": "82f848599887eaf5cd033d6886db167a3abdf1680151ac9e61fd4ca71a22b529",
+    "fp": "3749b3ed11fd0ab6fd46c68645a897d6132350aa87346c745c220ce42f696e77",
+    "fq": "3f7aa8b27bb2075fd9e9a1414d5664248072a9c894a2a214cd55c6a795bbc40a",
+    "hi": "f4a89d4268ba827357b151cc73c404be042d76132090224a3834a4ef2b5f43cf",
+    "ht": "9ec64f7211d02d1add19a93f12dcd8a0d7927a4c0e67918acaf345ddd8a6ee9d",
+    "ij": "9db862e2ee83e95a2db7a8495594d2c0e0bbe904d96c3f09f167f2b47b72b8d0",
+    "in": "8693f3179fb0ff1df382e1d3388d23ab688ad3e26415454655da88f10b054f63",
+    "ke": "579a6c6f21a32752f3debc8d17f66abba9a7581f288f0e06603930ff7efef8d9",
+    "kq": "8ad0e039fb5636595214188cd83ac15a9cafad775802e788ccb2559ee9d4c6e5",
+    "kv": "fd62ebcc36e2f2a1428cb41b2f1f8ebd86fee9855ec1b7f7055ba307d6577102",
+    "mx": "a0b3d564fd55705c52fc2fca350afcad516b224d03ca21ea9485908764f85417",
+    "nh": "31a2a0650ae239f216faf7c26b45c94b3db07964b453a40baea6ee408ed3e9a4",
+    "nj": "5ce441179afad9c700c9be8d86028434137c4412abc66f4492874b9a9fb76bf1",
+    "nl": "80b95efa75075475687b8f121adb0df4f551f9d2a1d09fb27997eaad48ab6815",
+    "nu": "a1a5701ec2180d01ddc604cc8c2e5aff1176b10faf83bdb64d2f1cc8c806ac4a",
+    "os": "d53eb2ca4c005c2dbc2fbdb752611f33615ebf403d031109b901482814238b1f",
+    "oz": "cc8f7789e10db045a9760df75705b342f5c52dc93c30b82d8734da3b8b67ca7e",
+    "px": "18055a199b913c956e5f816be5195fd86814927a93299b3ca1b913d6070c90fa",
+    "qb": "4c1524aeb93b82f91517c5ed5a3dcce02c1b110a9d65b3db7089cfc8a37cd7aa",
+    "ro": "a2116d3ef14a01fe4c8f0244906e191419b4d526bd99cdb41afb005c463dbe67",
+    "up": "481e40e519915877fc4c085579b0aa82a0201ce795faefb475f1b72ff3293b2d",
+    "vz": "52eb7589330ff6cd492f16df54054201971e866e1033ccba63e3f634e1c72f6b"
+  },
+  "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+  "jar_size": 1465375,
+  "jar_source": "../.local/minecraft/client-b1.7.3.jar",
+  "layout": {
+    "key_codes": [
+      17,
+      30,
+      31,
+      32,
+      57,
+      42,
+      16,
+      18,
+      20,
+      33
+    ],
+    "options_order": [
+      "MUSIC",
+      "SOUND",
+      "INVERT_MOUSE",
+      "SENSITIVITY",
+      "DIFFICULTY"
+    ],
+    "rows": 156,
+    "video_order": [
+      "GRAPHICS",
+      "RENDER_DISTANCE",
+      "AMBIENT_OCCLUSION",
+      "FRAMERATE_LIMIT",
+      "ANAGLYPH",
+      "VIEW_BOBBING",
+      "GUI_SCALE",
+      "ADVANCED_OPENGL"
+    ]
+  },
+  "method_descriptors": {
+    "ab_init": {
+      "class": "ab",
+      "descriptor": "(IIILht;Ljava/lang/String;)V",
+      "name": "<init>"
+    },
+    "ab_setting": {
+      "class": "ab",
+      "descriptor": "()Lht;",
+      "name": "a"
+    },
+    "co_action": {
+      "class": "co",
+      "descriptor": "(Lke;)V",
+      "name": "a"
+    },
+    "co_draw": {
+      "class": "co",
+      "descriptor": "(IIF)V",
+      "name": "a"
+    },
+    "co_init": {
+      "class": "co",
+      "descriptor": "(Lda;Lkv;)V",
+      "name": "<init>"
+    },
+    "co_init_gui": {
+      "class": "co",
+      "descriptor": "()V",
+      "name": "b"
+    },
+    "da_click": {
+      "class": "da",
+      "descriptor": "(III)V",
+      "name": "a"
+    },
+    "da_draw_widgets": {
+      "class": "da",
+      "descriptor": "(IIF)V",
+      "name": "a"
+    },
+    "da_init": {
+      "class": "da",
+      "descriptor": "()V",
+      "name": "<init>"
+    },
+    "ei_init": {
+      "class": "ei",
+      "descriptor": "(JLjava/lang/String;)V",
+      "name": "<init>"
+    },
+    "ei_nbt": {
+      "class": "ei",
+      "descriptor": "(Ljava/util/List;)Lnu;",
+      "name": "a"
+    },
+    "fj_action": {
+      "class": "fj",
+      "descriptor": "(Lke;)V",
+      "name": "a"
+    },
+    "fj_close": {
+      "class": "fj",
+      "descriptor": "()V",
+      "name": "j"
+    },
+    "fj_draw": {
+      "class": "fj",
+      "descriptor": "(IIF)V",
+      "name": "a"
+    },
+    "fj_folder": {
+      "class": "fj",
+      "descriptor": "(Lnl;Ljava/lang/String;)Ljava/lang/String;",
+      "name": "a"
+    },
+    "fj_init": {
+      "class": "fj",
+      "descriptor": "(Lda;)V",
+      "name": "<init>"
+    },
+    "fj_init_gui": {
+      "class": "fj",
+      "descriptor": "()V",
+      "name": "b"
+    },
+    "fj_key": {
+      "class": "fj",
+      "descriptor": "(CI)V",
+      "name": "a"
+    },
+    "fj_mouse": {
+      "class": "fj",
+      "descriptor": "(III)V",
+      "name": "a"
+    },
+    "fm_init": {
+      "class": "fm",
+      "descriptor": "(Ljava/io/File;Ljava/lang/String;Z)V",
+      "name": "<init>"
+    },
+    "fm_level": {
+      "class": "fm",
+      "descriptor": "()Lei;",
+      "name": "c"
+    },
+    "fm_save": {
+      "class": "fm",
+      "descriptor": "(Lei;Ljava/util/List;)V",
+      "name": "a"
+    },
+    "hi_init": {
+      "class": "hi",
+      "descriptor": "(Ljava/io/File;)V",
+      "name": "<init>"
+    },
+    "hi_world": {
+      "class": "hi",
+      "descriptor": "(Ljava/lang/String;Z)Lwt;",
+      "name": "a"
+    },
+    "ht_id": {
+      "class": "ht",
+      "descriptor": "()I",
+      "name": "c"
+    },
+    "ht_key": {
+      "class": "ht",
+      "descriptor": "()Ljava/lang/String;",
+      "name": "d"
+    },
+    "ht_lookup": {
+      "class": "ht",
+      "descriptor": "(I)Lht;",
+      "name": "a"
+    },
+    "ht_slider": {
+      "class": "ht",
+      "descriptor": "()Z",
+      "name": "a"
+    },
+    "ht_toggle": {
+      "class": "ht",
+      "descriptor": "()Z",
+      "name": "b"
+    },
+    "ke_init": {
+      "class": "ke",
+      "descriptor": "(IIILjava/lang/String;)V",
+      "name": "<init>"
+    },
+    "ke_init_full": {
+      "class": "ke",
+      "descriptor": "(IIIIILjava/lang/String;)V",
+      "name": "<init>"
+    },
+    "kv_get_bool": {
+      "class": "kv",
+      "descriptor": "(Lht;)Z",
+      "name": "b"
+    },
+    "kv_get_float": {
+      "class": "kv",
+      "descriptor": "(Lht;)F",
+      "name": "a"
+    },
+    "kv_key_name": {
+      "class": "kv",
+      "descriptor": "(I)Ljava/lang/String;",
+      "name": "b"
+    },
+    "kv_label": {
+      "class": "kv",
+      "descriptor": "(Lht;)Ljava/lang/String;",
+      "name": "c"
+    },
+    "kv_load": {
+      "class": "kv",
+      "descriptor": "()V",
+      "name": "a"
+    },
+    "kv_noarg": {
+      "class": "kv",
+      "descriptor": "()V",
+      "name": "<init>"
+    },
+    "kv_save": {
+      "class": "kv",
+      "descriptor": "()V",
+      "name": "b"
+    },
+    "kv_set_float": {
+      "class": "kv",
+      "descriptor": "(Lht;F)V",
+      "name": "a"
+    },
+    "kv_set_int": {
+      "class": "kv",
+      "descriptor": "(Lht;I)V",
+      "name": "a"
+    },
+    "mc_create_world": {
+      "class": "Minecraft",
+      "descriptor": "(Ljava/lang/String;Ljava/lang/String;J)V",
+      "name": "a"
+    },
+    "mc_display_init": {
+      "class": "Minecraft",
+      "descriptor": "()V",
+      "name": "a"
+    },
+    "mc_enter_world": {
+      "class": "Minecraft",
+      "descriptor": "(Lfd;)V",
+      "name": "a"
+    },
+    "mc_launch": {
+      "class": "Minecraft",
+      "descriptor": "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+      "name": "a"
+    },
+    "mc_set_screen": {
+      "class": "Minecraft",
+      "descriptor": "(Lda;)V",
+      "name": "a"
+    },
+    "mx_init": {
+      "class": "mx",
+      "descriptor": "(Ljava/io/File;Ljava/lang/String;Z)V",
+      "name": "<init>"
+    },
+    "mx_save": {
+      "class": "mx",
+      "descriptor": "(Lei;Ljava/util/List;)V",
+      "name": "a"
+    },
+    "nj_init": {
+      "class": "nj",
+      "descriptor": "(Lda;Lkv;)V",
+      "name": "<init>"
+    },
+    "nj_init_gui": {
+      "class": "nj",
+      "descriptor": "()V",
+      "name": "b"
+    },
+    "oz_init": {
+      "class": "oz",
+      "descriptor": "()V",
+      "name": "<init>"
+    },
+    "oz_init_gui": {
+      "class": "oz",
+      "descriptor": "()V",
+      "name": "b"
+    },
+    "px_mouse": {
+      "class": "px",
+      "descriptor": "(F)V",
+      "name": "b"
+    },
+    "ro_init": {
+      "class": "ro",
+      "descriptor": "(Lda;Lsj;IIIILjava/lang/String;)V",
+      "name": "<init>"
+    },
+    "ro_max": {
+      "class": "ro",
+      "descriptor": "(I)V",
+      "name": "a"
+    },
+    "ro_text": {
+      "class": "ro",
+      "descriptor": "()Ljava/lang/String;",
+      "name": "a"
+    },
+    "up_init": {
+      "class": "up",
+      "descriptor": "(Lda;Lkv;)V",
+      "name": "<init>"
+    },
+    "up_init_gui": {
+      "class": "up",
+      "descriptor": "()V",
+      "name": "b"
+    },
+    "up_key": {
+      "class": "up",
+      "descriptor": "(CI)V",
+      "name": "a"
+    },
+    "vz_click": {
+      "class": "vz",
+      "descriptor": "(Lnet/minecraft/client/Minecraft;II)Z",
+      "name": "c"
+    },
+    "vz_init": {
+      "class": "vz",
+      "descriptor": "(IIILht;Ljava/lang/String;F)V",
+      "name": "<init>"
+    }
+  },
+  "negative_evidence": {
+    "mc_enter_world_no_window": {
+      "class": "Minecraft",
+      "forbidden": [
+        "java/awt/Frame",
+        "org/lwjgl/opengl/Display"
+      ],
+      "method": "public void a(fd);"
+    }
+  },
+  "oracle_sources": {
+    "ClientUiOracle.java": "0f77437fbccb96be1137b4454295280d9672f48f0f8fbacb87d01e5467a078d5",
+    "client_ui_stubs/org/lwjgl/LWJGLException.java": "cce94ebd4d32eb889a9150e0faf4bdbd1a0964ffe7b494a4f1e4a52629e4023a",
+    "client_ui_stubs/org/lwjgl/input/Controllers.java": "2dcbd0d86b086327a5c4f83ffe287229d7fb726e8c019ee5464ca491956bbec7",
+    "client_ui_stubs/org/lwjgl/input/Keyboard.java": "d6e4ae5994fb9c6a981058fcf26bf4035e846c17fe48b6629d5423e4f79fd1a8",
+    "client_ui_stubs/org/lwjgl/input/Mouse.java": "031da74c2a343a9677b2e3dd56db75b0b2905bb1cd061bc3536a99b37418f57e",
+    "client_ui_stubs/org/lwjgl/opengl/Display.java": "871db85627bbd37547e0c07a906516299a76e31b32a791861fd257df8cd1f802",
+    "client_ui_stubs/org/lwjgl/opengl/DisplayMode.java": "fd25f2be4655ceb65720a15edd5969485fa47bd88b84bdf38887ec6cccf14841",
+    "client_ui_stubs/org/lwjgl/opengl/GL.java": "40c3aaa033d71727a7a6e72b9f0382beb00f9f085f5712a0ae92b50f85f88adb",
+    "client_ui_stubs/org/lwjgl/util/glu/GLU.java": "614bc2d440f06887645237fcc4802319e3db634b8d5cdbbb529c91d0fb4e77d8"
+  },
+  "row_sources": {
+    "controls_title": "text native, anchor bytecode",
+    "controls_widgets": "layout native, key label stub_lwjgl",
+    "folder": "native fp.b + native fj.k/fj.a loop",
+    "level_dat": "native mx/fm write + as read-back",
+    "options_title": "text native, anchor bytecode",
+    "options_txt": "native",
+    "options_widgets": "native",
+    "pause_label": "native",
+    "pause_widgets": "native",
+    "seed": "native fj.a(ke) branch classification",
+    "settings_ht": "native",
+    "settings_label": "native",
+    "video_title": "text native, anchor bytecode",
+    "video_widgets": "native",
+    "window": "bytecode",
+    "world_create_anchor": "bytecode",
+    "world_create_field": "native",
+    "world_create_text": "native",
+    "world_create_widgets": "native"
+  },
+  "runtime_oracle": {
+    "command": "java -cp <compiled-classes>:../.local/minecraft/client-b1.7.3.jar ClientUiOracle ../.local/minecraft/client-b1.7.3.jar",
+    "documents": {
+      "layout": {
+        "rows": 156,
+        "sha256": "9e6de6db1bb36779382d36ef4e9379f3f84cdd3160ab352a9bbe7384a5eb57ad"
+      },
+      "settings": {
+        "rows": 173,
+        "sha256": "884ed228af5ba29e4c65794428b72c9f53c9ba8f5fd95a5c52bc80457f2e1f1a"
+      },
+      "world_create": {
+        "rows": 67,
+        "sha256": "3e68e70b2d236484744d910cb315144ddf002ade0a9e3f7cf3ad8983f845a075"
+      }
+    },
+    "output_sha256": "abf03b50e12128ce7591be07e98e112f2d0af5c07f72f1a1aebd7fea6fbe4a56",
+    "outputs_identical": true,
+    "runs": 2,
+    "timeout_seconds": 60
+  },
+  "schema_version": 1,
+  "settings": {
+    "ht_rows": 13,
+    "label_rows": 27,
+    "options_default_lines": 25,
+    "options_field_rows": 25,
+    "options_input_lines": 30,
+    "options_save_lines": 25
+  },
+  "source_file": "SourceFile",
+  "suite": "client_ui",
+  "task": "CLIENT-UI-001-C01",
+  "verifier_command": "python3 tools/oracle/client_ui_audit.py --jar ../.local/minecraft/client-b1.7.3.jar",
+  "viewports": [
+    [
+      320,
+      240
+    ],
+    [
+      854,
+      480
+    ],
+    [
+      1024,
+      768
+    ]
+  ],
+  "world_create": {
+    "fp_chars": 15,
+    "level_dat_fields": 13,
+    "seed_rows": 7
+  }
+}

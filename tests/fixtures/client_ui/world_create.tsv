@@ -1,0 +1,68 @@
+#CLIENT_UI_WORLD_CREATE 1 af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+fp_char	0	47	/	a_b
+fp_char	1	10	\n	a_b
+fp_char	2	13	\r	a_b
+fp_char	3	9	\t	a_b
+fp_char	4	0	\0	a_b
+fp_char	5	12	\f	a_b
+fp_char	6	96	`	a_b
+fp_char	7	63	?	a_b
+fp_char	8	42	*	a_b
+fp_char	9	92	\\	a_b
+fp_char	10	60	<	a_b
+fp_char	11	62	>	a_b
+fp_char	12	124	|	a_b
+fp_char	13	34	"	a_b
+fp_char	14	58	:	a_b
+fp_combined	17	a_______________b
+fp_blank	World	World
+folder_collision	-	World	World
+folder_collision	World	World	World-
+folder_collision	World,World-	World	World--
+folder_collision	a_b	a_b	a_b-
+seed	(empty)	random
+seed	'0'	random
+seed	'123'	123
+seed	'-42'	-42
+seed	'abc'	96354
+seed	' 123 '	31062094
+seed	'0x10'	1546855
+level_dat_file	data	dir	0
+level_dat_file	level.dat	file	gzip
+level_dat_file	level.dat_old	file	3
+level_dat_file	session.lock	file	8
+level_dat_file	level.dat_old	content	OLD
+level_dat_file	level.dat_new	exists	false
+level_dat_file	level.dat	magic	1f8b
+level_dat_root	Data
+level_dat	LastPlayed	4	long	now
+level_dat	LevelName	8	string	Test World
+level_dat	RandomSeed	4	long	1234
+level_dat	SizeOnDisk	4	long	4096
+level_dat	SpawnX	3	int	10
+level_dat	SpawnY	3	int	64
+level_dat	SpawnZ	3	int	-3
+level_dat	Time	4	long	6000
+level_dat	rainTime	3	int	100
+level_dat	raining	1	byte	1
+level_dat	thunderTime	3	int	200
+level_dat	thundering	1	byte	0
+level_dat	version	3	int	19132
+level_dat_readback	RandomSeed	1234
+level_dat_readback	SpawnX	10
+level_dat_readback	SpawnY	64
+level_dat_readback	SpawnZ	-3
+level_dat_readback	Time	6000
+level_dat_readback	SizeOnDisk	4096
+level_dat_readback	LevelName	Test World
+level_dat_readback	version	19132
+level_dat_readback	thundering	false
+level_dat_readback	thunderTime	200
+level_dat_readback	raining	true
+level_dat_readback	rainTime	100
+window	frame_sites	1
+window	frame_class	Minecraft
+window	frame_method	a(String,String,String)
+window	frame_holder	kq.a
+window	display_parent	Minecraft.a()
+window	enter_world	Minecraft.a(fd) creates no Frame/Display

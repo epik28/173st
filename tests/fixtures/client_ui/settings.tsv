@@ -1,0 +1,174 @@
+#CLIENT_UI_SETTINGS 1 af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+ht	0	MUSIC	1	0	options.music
+ht	1	SOUND	1	0	options.sound
+ht	2	INVERT_MOUSE	0	1	options.invertMouse
+ht	3	SENSITIVITY	1	0	options.sensitivity
+ht	4	RENDER_DISTANCE	0	0	options.renderDistance
+ht	5	VIEW_BOBBING	0	1	options.viewBobbing
+ht	6	ANAGLYPH	0	1	options.anaglyph
+ht	7	ADVANCED_OPENGL	0	1	options.advancedOpengl
+ht	8	FRAMERATE_LIMIT	0	0	options.framerateLimit
+ht	9	DIFFICULTY	0	0	options.difficulty
+ht	10	GRAPHICS	0	0	options.graphics
+ht	11	AMBIENT_OCCLUSION	0	1	options.ao
+ht	12	GUI_SCALE	0	0	options.guiScale
+label	MUSIC	default	-	Music: 100%
+label	SOUND	default	-	Sound: 100%
+label	INVERT_MOUSE	default	-	Invert Mouse: OFF
+label	SENSITIVITY	default	-	Sensitivity: 100%
+label	RENDER_DISTANCE	default	-	Render Distance: Far
+label	VIEW_BOBBING	default	-	View Bobbing: ON
+label	ANAGLYPH	default	-	3D Anaglyph: OFF
+label	ADVANCED_OPENGL	default	-	Advanced OpenGL: OFF
+label	FRAMERATE_LIMIT	default	-	Performance: Balanced
+label	DIFFICULTY	default	-	Difficulty: Normal
+label	GRAPHICS	default	-	Graphics: Fancy
+label	AMBIENT_OCCLUSION	default	-	Smooth Lighting: ON
+label	GUI_SCALE	default	-	GUI Scale: Auto
+label	MUSIC	variant_a	bits:00000000	Music: OFF
+label	SOUND	variant_b	bits:3f000000	Sound: 50%
+label	SENSITIVITY	variant_c	bits:00000000	Sensitivity: *yawn*
+label	SENSITIVITY	variant_c	bits:3f800000	Sensitivity: HYPERSPEED!!!
+label	INVERT_MOUSE	variant_d	int:1	Invert Mouse: ON
+label	VIEW_BOBBING	variant_f	int:0	View Bobbing: OFF
+label	ANAGLYPH	variant_g	int:1	3D Anaglyph: ON
+label	ADVANCED_OPENGL	variant_h	int:1	Advanced OpenGL: ON
+label	GRAPHICS	variant_j	int:0	Graphics: Fast
+label	AMBIENT_OCCLUSION	variant_k	int:0	Smooth Lighting: OFF
+label	RENDER_DISTANCE	variant_e	int:2	Render Distance: Short
+label	DIFFICULTY	variant_y	int:3	Difficulty: Hard
+label	GUI_SCALE	variant_I	int:3	GUI Scale: Large
+label	FRAMERATE_LIMIT	variant_i	int:0	Performance: Max FPS
+options_default	0	music:1.0
+options_default	1	sound:1.0
+options_default	2	invertYMouse:false
+options_default	3	mouseSensitivity:0.5
+options_default	4	viewDistance:0
+options_default	5	guiScale:0
+options_default	6	bobView:true
+options_default	7	anaglyph3d:false
+options_default	8	advancedOpengl:false
+options_default	9	fpsLimit:1
+options_default	10	difficulty:2
+options_default	11	fancyGraphics:true
+options_default	12	ao:true
+options_default	13	skin:Default
+options_default	14	lastServer:
+options_default	15	key_key.forward:17
+options_default	16	key_key.left:30
+options_default	17	key_key.back:31
+options_default	18	key_key.right:32
+options_default	19	key_key.jump:57
+options_default	20	key_key.sneak:42
+options_default	21	key_key.drop:16
+options_default	22	key_key.inventory:18
+options_default	23	key_key.chat:20
+options_default	24	key_key.fog:33
+options_skipped	Skipping bad option: viewDistance:abc
+options_skipped	Skipping bad option: music
+options_skipped	Skipping bad option: sound:
+options_input	0	music:0.5
+options_input	1	sound:true
+options_input	2	mouseSensitivity:0.25
+options_input	3	invertYMouse:true
+options_input	4	viewDistance:3
+options_input	5	guiScale:2
+options_input	6	bobView:false
+options_input	7	anaglyph3d:true
+options_input	8	advancedOpengl:false
+options_input	9	fpsLimit:0
+options_input	10	difficulty:3
+options_input	11	fancyGraphics:false
+options_input	12	ao:true
+options_input	13	skin:test/skin.png
+options_input	14	lastServer:example.com:25565
+options_input	15	key_forward:17
+options_input	16	key_left:30
+options_input	17	key_back:31
+options_input	18	key_right:32
+options_input	19	key_jump:57
+options_input	20	key_sneak:42
+options_input	21	key_drop:16
+options_input	22	key_inventory:18
+options_input	23	key_chat:20
+options_input	24	key_fog:33
+options_input	25	unknownKey:42
+options_input	26	music:0.75
+options_input	27	viewDistance:abc
+options_input	28	music
+options_input	29	sound:
+options_field	a	float	3f400000
+options_field	b	float	3f800000
+options_field	c	float	3e800000
+options_field	d	bool	1
+options_field	e	int	3
+options_field	f	bool	0
+options_field	g	bool	1
+options_field	h	bool	0
+options_field	i	int	0
+options_field	j	bool	0
+options_field	k	bool	1
+options_field	l	string	test/skin.png
+options_field	C	string	example.com
+options_field	I	int	2
+options_field	y	int	3
+options_field	key_forward	int	17
+options_field	key_left	int	30
+options_field	key_back	int	31
+options_field	key_right	int	32
+options_field	key_jump	int	57
+options_field	key_sneak	int	42
+options_field	key_drop	int	16
+options_field	key_inventory	int	18
+options_field	key_chat	int	20
+options_field	key_fog	int	33
+options_save	0	music:0.75
+options_save	1	sound:1.0
+options_save	2	invertYMouse:true
+options_save	3	mouseSensitivity:0.25
+options_save	4	viewDistance:3
+options_save	5	guiScale:2
+options_save	6	bobView:false
+options_save	7	anaglyph3d:true
+options_save	8	advancedOpengl:false
+options_save	9	fpsLimit:0
+options_save	10	difficulty:3
+options_save	11	fancyGraphics:false
+options_save	12	ao:true
+options_save	13	skin:test/skin.png
+options_save	14	lastServer:example.com
+options_save	15	key_key.forward:17
+options_save	16	key_key.left:30
+options_save	17	key_key.back:31
+options_save	18	key_key.right:32
+options_save	19	key_key.jump:57
+options_save	20	key_key.sneak:42
+options_save	21	key_key.drop:16
+options_save	22	key_key.inventory:18
+options_save	23	key_key.chat:20
+options_save	24	key_key.fog:33
+options_roundtrip	a	float	3f400000	1
+options_roundtrip	b	float	3f800000	1
+options_roundtrip	c	float	3e800000	1
+options_roundtrip	d	bool	1	1
+options_roundtrip	e	int	3	1
+options_roundtrip	f	bool	0	1
+options_roundtrip	g	bool	1	1
+options_roundtrip	h	bool	0	1
+options_roundtrip	i	int	0	1
+options_roundtrip	j	bool	0	1
+options_roundtrip	k	bool	1	1
+options_roundtrip	l	string	test/skin.png	1
+options_roundtrip	C	string	example.com	1
+options_roundtrip	I	int	2	1
+options_roundtrip	y	int	3	1
+options_roundtrip	key_forward	int	17	1
+options_roundtrip	key_left	int	30	1
+options_roundtrip	key_back	int	31	1
+options_roundtrip	key_right	int	32	1
+options_roundtrip	key_jump	int	57	1
+options_roundtrip	key_sneak	int	42	1
+options_roundtrip	key_drop	int	16	1
+options_roundtrip	key_inventory	int	18	1
+options_roundtrip	key_chat	int	20	1
+options_roundtrip	key_fog	int	33	1

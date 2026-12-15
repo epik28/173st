@@ -1,0 +1,157 @@
+#CLIENT_UI_LAYOUT 1 af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+options	320x240	0	slider	0	5	40	150	20	MUSIC	0	3f800000	Music: 100%	native
+options	320x240	1	slider	1	165	40	150	20	SOUND	1	3f800000	Sound: 100%	native
+options	320x240	2	button	2	5	64	150	20	INVERT_MOUSE	2	-	Invert Mouse: OFF	native
+options	320x240	3	slider	3	165	64	150	20	SENSITIVITY	3	3f000000	Sensitivity: 100%	native
+options	320x240	4	button	9	5	88	150	20	DIFFICULTY	9	-	Difficulty: Normal	native
+options	320x240	5	plain	101	60	148	200	20	-	-	-	Video Settings...	native
+options	320x240	6	plain	100	60	172	200	20	-	-	-	Controls...	native
+options	320x240	7	plain	200	60	208	200	20	-	-	-	Done	native
+options_title	320x240	Options	160	20	bytecode_anchor
+video	320x240	0	button	10	5	40	150	20	GRAPHICS	10	-	Graphics: Fancy	native
+video	320x240	1	button	4	165	40	150	20	RENDER_DISTANCE	4	-	Render Distance: Far	native
+video	320x240	2	button	11	5	64	150	20	AMBIENT_OCCLUSION	11	-	Smooth Lighting: ON	native
+video	320x240	3	button	8	165	64	150	20	FRAMERATE_LIMIT	8	-	Performance: Balanced	native
+video	320x240	4	button	6	5	88	150	20	ANAGLYPH	6	-	3D Anaglyph: OFF	native
+video	320x240	5	button	5	165	88	150	20	VIEW_BOBBING	5	-	View Bobbing: ON	native
+video	320x240	6	button	12	5	112	150	20	GUI_SCALE	12	-	GUI Scale: Auto	native
+video	320x240	7	button	7	165	112	150	20	ADVANCED_OPENGL	7	-	Advanced OpenGL: OFF	native
+video	320x240	8	plain	200	60	208	200	20	-	-	-	Done	native
+video_title	320x240	Video Settings	160	20	bytecode_anchor
+controls	320x240	0	button	0	5	40	70	20	-	-	-	KEY17	stub_lwjgl
+controls	320x240	1	button	1	165	40	70	20	-	-	-	KEY30	stub_lwjgl
+controls	320x240	2	button	2	5	64	70	20	-	-	-	KEY31	stub_lwjgl
+controls	320x240	3	button	3	165	64	70	20	-	-	-	KEY32	stub_lwjgl
+controls	320x240	4	button	4	5	88	70	20	-	-	-	KEY57	stub_lwjgl
+controls	320x240	5	button	5	165	88	70	20	-	-	-	KEY42	stub_lwjgl
+controls	320x240	6	button	6	5	112	70	20	-	-	-	KEY16	stub_lwjgl
+controls	320x240	7	button	7	165	112	70	20	-	-	-	KEY18	stub_lwjgl
+controls	320x240	8	button	8	5	136	70	20	-	-	-	KEY20	stub_lwjgl
+controls	320x240	9	button	9	165	136	70	20	-	-	-	KEY33	stub_lwjgl
+controls	320x240	10	plain	200	60	208	200	20	-	-	-	Done	native
+controls_title	320x240	Controls	160	20	bytecode_anchor
+pause	320x240	0	plain	1	60	164	200	20	-	-	-	Save and quit to title	native
+pause	320x240	1	plain	4	60	68	200	20	-	-	-	Back to game	native
+pause	320x240	2	plain	0	60	140	200	20	-	-	-	Options...	native
+pause	320x240	3	plain	5	60	92	98	20	-	-	-	Achievements	native
+pause	320x240	4	plain	6	162	92	98	20	-	-	-	Statistics	native
+pause_label	320x240	1	Disconnect
+world_create	320x240	0	plain	0	60	168	200	20	-	-	-	Create New World	native
+world_create	320x240	1	plain	1	60	192	200	20	-	-	-	Cancel	native
+world_create_field	320x240	name	60	60	200	20	32	New World	native
+world_create_field	320x240	seed	60	116	200	20	0		native
+world_create_text	320x240	title	selectWorld.create	Create New World
+world_create_text	320x240	name_label	selectWorld.enterName	World Name
+world_create_text	320x240	folder_prefix	selectWorld.resultFolder	Will be saved in:
+world_create_text	320x240	seed_label	selectWorld.enterSeed	Seed for the World Generator
+world_create_text	320x240	seed_info	selectWorld.seedInfo	Leave blank for a random seed
+world_create_text	320x240	folder_value	-	New World
+world_create_anchor	320x240	title	160	20
+world_create_anchor	320x240	name_label	60	47
+world_create_anchor	320x240	folder_label	60	85
+world_create_anchor	320x240	seed_label	60	104
+world_create_anchor	320x240	seed_info	60	140
+options	854x480	0	slider	0	272	80	150	20	MUSIC	0	3f800000	Music: 100%	native
+options	854x480	1	slider	1	432	80	150	20	SOUND	1	3f800000	Sound: 100%	native
+options	854x480	2	button	2	272	104	150	20	INVERT_MOUSE	2	-	Invert Mouse: OFF	native
+options	854x480	3	slider	3	432	104	150	20	SENSITIVITY	3	3f000000	Sensitivity: 100%	native
+options	854x480	4	button	9	272	128	150	20	DIFFICULTY	9	-	Difficulty: Normal	native
+options	854x480	5	plain	101	327	188	200	20	-	-	-	Video Settings...	native
+options	854x480	6	plain	100	327	212	200	20	-	-	-	Controls...	native
+options	854x480	7	plain	200	327	248	200	20	-	-	-	Done	native
+options_title	854x480	Options	427	20	bytecode_anchor
+video	854x480	0	button	10	272	80	150	20	GRAPHICS	10	-	Graphics: Fancy	native
+video	854x480	1	button	4	432	80	150	20	RENDER_DISTANCE	4	-	Render Distance: Far	native
+video	854x480	2	button	11	272	104	150	20	AMBIENT_OCCLUSION	11	-	Smooth Lighting: ON	native
+video	854x480	3	button	8	432	104	150	20	FRAMERATE_LIMIT	8	-	Performance: Balanced	native
+video	854x480	4	button	6	272	128	150	20	ANAGLYPH	6	-	3D Anaglyph: OFF	native
+video	854x480	5	button	5	432	128	150	20	VIEW_BOBBING	5	-	View Bobbing: ON	native
+video	854x480	6	button	12	272	152	150	20	GUI_SCALE	12	-	GUI Scale: Auto	native
+video	854x480	7	button	7	432	152	150	20	ADVANCED_OPENGL	7	-	Advanced OpenGL: OFF	native
+video	854x480	8	plain	200	327	248	200	20	-	-	-	Done	native
+video_title	854x480	Video Settings	427	20	bytecode_anchor
+controls	854x480	0	button	0	272	80	70	20	-	-	-	KEY17	stub_lwjgl
+controls	854x480	1	button	1	432	80	70	20	-	-	-	KEY30	stub_lwjgl
+controls	854x480	2	button	2	272	104	70	20	-	-	-	KEY31	stub_lwjgl
+controls	854x480	3	button	3	432	104	70	20	-	-	-	KEY32	stub_lwjgl
+controls	854x480	4	button	4	272	128	70	20	-	-	-	KEY57	stub_lwjgl
+controls	854x480	5	button	5	432	128	70	20	-	-	-	KEY42	stub_lwjgl
+controls	854x480	6	button	6	272	152	70	20	-	-	-	KEY16	stub_lwjgl
+controls	854x480	7	button	7	432	152	70	20	-	-	-	KEY18	stub_lwjgl
+controls	854x480	8	button	8	272	176	70	20	-	-	-	KEY20	stub_lwjgl
+controls	854x480	9	button	9	432	176	70	20	-	-	-	KEY33	stub_lwjgl
+controls	854x480	10	plain	200	327	248	200	20	-	-	-	Done	native
+controls_title	854x480	Controls	427	20	bytecode_anchor
+pause	854x480	0	plain	1	327	224	200	20	-	-	-	Save and quit to title	native
+pause	854x480	1	plain	4	327	128	200	20	-	-	-	Back to game	native
+pause	854x480	2	plain	0	327	200	200	20	-	-	-	Options...	native
+pause	854x480	3	plain	5	327	152	98	20	-	-	-	Achievements	native
+pause	854x480	4	plain	6	429	152	98	20	-	-	-	Statistics	native
+pause_label	854x480	1	Disconnect
+world_create	854x480	0	plain	0	327	228	200	20	-	-	-	Create New World	native
+world_create	854x480	1	plain	1	327	252	200	20	-	-	-	Cancel	native
+world_create_field	854x480	name	327	60	200	20	32	New World	native
+world_create_field	854x480	seed	327	116	200	20	0		native
+world_create_text	854x480	title	selectWorld.create	Create New World
+world_create_text	854x480	name_label	selectWorld.enterName	World Name
+world_create_text	854x480	folder_prefix	selectWorld.resultFolder	Will be saved in:
+world_create_text	854x480	seed_label	selectWorld.enterSeed	Seed for the World Generator
+world_create_text	854x480	seed_info	selectWorld.seedInfo	Leave blank for a random seed
+world_create_text	854x480	folder_value	-	New World
+world_create_anchor	854x480	title	427	80
+world_create_anchor	854x480	name_label	327	47
+world_create_anchor	854x480	folder_label	327	85
+world_create_anchor	854x480	seed_label	327	104
+world_create_anchor	854x480	seed_info	327	140
+options	1024x768	0	slider	0	357	128	150	20	MUSIC	0	3f800000	Music: 100%	native
+options	1024x768	1	slider	1	517	128	150	20	SOUND	1	3f800000	Sound: 100%	native
+options	1024x768	2	button	2	357	152	150	20	INVERT_MOUSE	2	-	Invert Mouse: OFF	native
+options	1024x768	3	slider	3	517	152	150	20	SENSITIVITY	3	3f000000	Sensitivity: 100%	native
+options	1024x768	4	button	9	357	176	150	20	DIFFICULTY	9	-	Difficulty: Normal	native
+options	1024x768	5	plain	101	412	236	200	20	-	-	-	Video Settings...	native
+options	1024x768	6	plain	100	412	260	200	20	-	-	-	Controls...	native
+options	1024x768	7	plain	200	412	296	200	20	-	-	-	Done	native
+options_title	1024x768	Options	512	20	bytecode_anchor
+video	1024x768	0	button	10	357	128	150	20	GRAPHICS	10	-	Graphics: Fancy	native
+video	1024x768	1	button	4	517	128	150	20	RENDER_DISTANCE	4	-	Render Distance: Far	native
+video	1024x768	2	button	11	357	152	150	20	AMBIENT_OCCLUSION	11	-	Smooth Lighting: ON	native
+video	1024x768	3	button	8	517	152	150	20	FRAMERATE_LIMIT	8	-	Performance: Balanced	native
+video	1024x768	4	button	6	357	176	150	20	ANAGLYPH	6	-	3D Anaglyph: OFF	native
+video	1024x768	5	button	5	517	176	150	20	VIEW_BOBBING	5	-	View Bobbing: ON	native
+video	1024x768	6	button	12	357	200	150	20	GUI_SCALE	12	-	GUI Scale: Auto	native
+video	1024x768	7	button	7	517	200	150	20	ADVANCED_OPENGL	7	-	Advanced OpenGL: OFF	native
+video	1024x768	8	plain	200	412	296	200	20	-	-	-	Done	native
+video_title	1024x768	Video Settings	512	20	bytecode_anchor
+controls	1024x768	0	button	0	357	128	70	20	-	-	-	KEY17	stub_lwjgl
+controls	1024x768	1	button	1	517	128	70	20	-	-	-	KEY30	stub_lwjgl
+controls	1024x768	2	button	2	357	152	70	20	-	-	-	KEY31	stub_lwjgl
+controls	1024x768	3	button	3	517	152	70	20	-	-	-	KEY32	stub_lwjgl
+controls	1024x768	4	button	4	357	176	70	20	-	-	-	KEY57	stub_lwjgl
+controls	1024x768	5	button	5	517	176	70	20	-	-	-	KEY42	stub_lwjgl
+controls	1024x768	6	button	6	357	200	70	20	-	-	-	KEY16	stub_lwjgl
+controls	1024x768	7	button	7	517	200	70	20	-	-	-	KEY18	stub_lwjgl
+controls	1024x768	8	button	8	357	224	70	20	-	-	-	KEY20	stub_lwjgl
+controls	1024x768	9	button	9	517	224	70	20	-	-	-	KEY33	stub_lwjgl
+controls	1024x768	10	plain	200	412	296	200	20	-	-	-	Done	native
+controls_title	1024x768	Controls	512	20	bytecode_anchor
+pause	1024x768	0	plain	1	412	296	200	20	-	-	-	Save and quit to title	native
+pause	1024x768	1	plain	4	412	200	200	20	-	-	-	Back to game	native
+pause	1024x768	2	plain	0	412	272	200	20	-	-	-	Options...	native
+pause	1024x768	3	plain	5	412	224	98	20	-	-	-	Achievements	native
+pause	1024x768	4	plain	6	514	224	98	20	-	-	-	Statistics	native
+pause_label	1024x768	1	Disconnect
+world_create	1024x768	0	plain	0	412	300	200	20	-	-	-	Create New World	native
+world_create	1024x768	1	plain	1	412	324	200	20	-	-	-	Cancel	native
+world_create_field	1024x768	name	412	60	200	20	32	New World	native
+world_create_field	1024x768	seed	412	116	200	20	0		native
+world_create_text	1024x768	title	selectWorld.create	Create New World
+world_create_text	1024x768	name_label	selectWorld.enterName	World Name
+world_create_text	1024x768	folder_prefix	selectWorld.resultFolder	Will be saved in:
+world_create_text	1024x768	seed_label	selectWorld.enterSeed	Seed for the World Generator
+world_create_text	1024x768	seed_info	selectWorld.seedInfo	Leave blank for a random seed
+world_create_text	1024x768	folder_value	-	New World
+world_create_anchor	1024x768	title	512	152
+world_create_anchor	1024x768	name_label	412	47
+world_create_anchor	1024x768	folder_label	412	85
+world_create_anchor	1024x768	seed_label	412	104
+world_create_anchor	1024x768	seed_info	412	140
