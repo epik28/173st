@@ -57,6 +57,57 @@
 - `commit` при удержанном курсоре возвращает
   `InvalidSource(ChestError("cursor held"))`: отдельного варианта ошибки
   карточка не задаёт.
+## TEXTURE-GRID-001-A01 — padded terrain atlas и per-tile mip-обновление (эта сессия)
+
+- Задача: `TEXTURE-GRID-001-A01` только (C02 не выполнялся). Worktree
+  `/home/andrew/173st/texture-grid-a01`, ветка `agents/texture-grid-a01`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. Чужие worktree/refs/status
+  не трогались; `docs/tasks/status/agy.json` не изменялся (владение этой сессии
+  его не включает).
+- **SHA коммита с кодом: `c7dfc823f4a864a57dbb69b2064d15315e4f3719`**
+  (`TEXTURE-GRID-001-A01: padded terrain atlas with per-tile mip updates`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью `docs/tasks/TEXTURE-GRID-001.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/handoffs/agy.md`, `config/local.toml`.
+- Файлы: `crates/beta-view/src/lib.rs` (padded-константы и UV-помощники,
+  аддитивные тесты), `crates/beta-viewer/src/main.rs` (padded атлас, мипы,
+  sampler, анимация, переключение bind-группы, тесты), этот handoff.
+  `tests/fixtures`, `shader.wgsl`, `texture_animation.rs`, `Cargo.toml`,
+  `Cargo.lock` и зависимости не менялись.
+
+### Что сделано
+
+- **Padded-атлас 512×512**: каждый нативный 16×16 тайл скопирован в центр
+  ячейки 32×32; гуттер 8 px по всем сторонам клонирует края тайла
+  (`PaddedAtlas::from_native`). Индекс тайла не менялся: тайл `t` → ячейка
+  `(t%16, t/16)`.
+- **Мипы**: цепочка 0..=4 (512…32) строится box-усреднением 2×2 по padded
+  атласу; границы ячеек чётные на каждом уровне, поэтому усреднение никогда не
+  пересекает границу ячейки (`downsample_half`, тест на однотонных тайлах).
+  Уровень 4 — последний: ячейка 2×2, дальше тайлы слились бы.
+- **UV-помощники в beta-view**: `terrain_tile_uv(tile)` даёт
+  `u0=(tx*32+8)/512`, `u1=u0+(16−0.01)/512` (и v аналогично);
+  `padded_terrain_uv(native)` переводит любой нативный UV в padded-схему
+  (`tile=floor(u*16)`, offset сохраняется, вычисление в f64, чтобы границы
+  текселей не переползали в соседний тайл). Тест проверяет, что на всех
+  границах текселей и на углах тайла nearest выбирает тот же content-тексель,
+  а bilinear-выборка на каждом LOD остаётся внутри своей ячейки.
+- **Один точка конверсии для section mesh**: все UV-продюсеры beta-view
+  (кубы, fluid, portal, торч, растения, ступени, …) по-прежнему выдают
+  нативные UV, пиннутые native-fixtures; `pack_opaque_mesh` в `main.rs`
+  применяет `padded_terrain_uv` только при `BETA_TEXTURE_MIPMAPS=1`. Поэтому
+  все прежние fixture-тесты остались зелёными без ослабления сравнений.
+- **Две копии атласа**: нативный 256×256 атлас остаётся для HUD-иконок, воды,
+  портала, дропов и оверлея разрушения (их UV нативные); padded 512×512
+  биндится только opaque terrain draw через отдельную bind-группу.
+- **Анимация**: на каждый тик обе цепочки (нативная tile-isolated и padded)
+  перестраивают все уровни только у анимированных тайлов
+  (`NativeAtlasMips::update_tile`, `PaddedAtlas::update_tile`,
+  `rebuild_mip_region`); остальные тайлы побайтово не меняются, инкрементальный
+  результат равен полному пересчёту (тесты).
+- **Sampler**: address mode `Repeat` для u/v (нативно GL_REPEAT; wgpu дефолт
+  ClampToEdge). Замер показал, что на кадр это не влияет. Mip-фильтр Linear и
+  `lod_max_clamp=4` только в opt-in режиме; дефолт остаётся nearest/LOD 0.
 
 ### Команды и результаты
 
@@ -66,6 +117,12 @@ cargo test --locked --offline -p beta-viewer --test chest_view
 cargo test --locked --offline -p beta-viewer --test chest_runtime
   → PASS: 11 passed, 0 failed
 cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
+cargo test --locked --offline --workspace --all-targets
+  → PASS (все цели, 0 failed) после
+    cargo build --locked --offline -p beta-protocol --examples:
+    в свежем target пример network_probe тест ожидает уже собранный бинарь
+    (существующая особенность порядка сборки, не связана с правкой)
+cargo clippy --locked --offline --workspace --all-targets -- -D warnings
   → PASS, exit 0
 cargo fmt --all -- --check
   → PASS, exit 0
@@ -108,6 +165,53 @@ A02: `chest_screen.rs` (вершины двух hp-blit'ов, 63 слота), `h
 (container.png), `main.rs` (routing, Escape/E, cursor return, commit on close)
 против этого API. Координатору: принять
 `aaf7e5d2b890301e9bc2b17166b6e55cd32ab381` и этот handoff.
+Парный захват (Xvfb 1400×900, окно игры 1280×720, `viewer_smoke.py
+--enter-world`): disposable-копия мира в
+`artifacts/texture-grid/prism/minecraft/saves/New World`, в её `level.dat`
+Rotation = (-449.39984, **-20.0**) (только копия; игнорируемый
+`config/local.toml` временно указывал `prism_instance` на неё и восстановлен).
+Метрика та же, что в диагнозе: яркость Rec.601, 4-соседний Laplacian RMS и HF
+RMS (изображение минус биномиальное 3×3 размытие) в полосе y200–260, отношение
+on/off.
+
+| Прогон | OFF PNG | ON PNG | far Laplacian | far HF | full Laplacian |
+|---|---|---|---|---|---|
+| baseline (старые мипы без гуттеров) | `5b19792d…` | `4a510a1a…` | **0.8937** | 0.9169 | 0.9608 |
+| padded atlas (эта работа) | `5b19792d…` | `2683046a…` | **0.8957** | 0.9185 | 0.9549 |
+
+- OFF-кадр побайтово равен baseline (`5b19792d6c26…`): дефолтный путь не
+  изменился. Цель far-band Laplacian **< 0.5 не достигнута**; padding в пределах
+  шума (~0.2%) не улучшает дальнюю полосу.
+- Контрольные опыты (временные, не закоммичены): однотонный серый атлас даёт
+  far-band Lap RMS 0.049 (пол геометрии/света); принудительный LOD 2 —
+  отношение **0.3901**, LOD 4 — **0.3731**. То есть остаток сетки — это детали
+  базового уровня текстуры при LOD 0–1 на гранях, а не протекание между
+  тайлами: гуттеры не являются узким местом, а LOD bias (через
+  `textureSampleBias` в `shader.wgsl`) достигает цели.
+- Дополнительно сохранённая поза (pitch −64.35): full Laplacian 0.9797
+  (в карточке 0.980), far 0.9915 (в карточке 0.986) — метод совпадает с
+  диагностикой.
+
+### Ограничения
+
+- Padding сам по себе не устраняет сетку; оптимизация остаётся opt-in
+  (`BETA_TEXTURE_MIPMAPS=1`), дефолт не менялся.
+- Padded-путь применяется только к opaque terrain draw; HUD, вода, портал,
+  дропы и оверлей разрушения остаются на нативном атласе, потому что их
+  UV-продюсеры пиннят нативные fixtures.
+- LOD bias не реализован: нужен `shader.wgsl` (вне владения A01).
+- Метрика — прокси (Laplacian/HF), не семантический детектор линий; измерена
+  одна поза.
+- Doc-комментарий `texture_animation.rs` про «только mip 0» устарел (файл вне
+  владения), поведение мипов теперь в `main.rs`.
+- Mip-фильтр Linear в ON-режиме — намеренное отклонение от нативного nearest.
+
+### Следующий шаг
+
+Координатору: по измерению дефолт менять не следует; при желании закрыть сетку
+нужна отдельная карточка на LOD bias в шейдере (контроль 0.39 при LOD 2) с
+повторным парным захватом. C02: принять `c7dfc82` и этот handoff, прогнать
+`python3 tools/check.py` и повторный парный захват.
 
 ## PRESENT-004-A02 — viewer overlay resources и draw path (эта сессия)
 
