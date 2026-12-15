@@ -1,5 +1,125 @@
 # Отчёт Gemini / agy
 
+## MODULARIZE-001-C2 — `mob.rs` → `mob/` module tree (эта сессия)
+
+- Задача: `MODULARIZE-001` работа C2 только. Worktree
+  `/home/andrew/173st/modularize-c02`, ветка `agents/modularize-c02`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. Чужие worktree/refs/status
+  не трогались; `docs/tasks/status/agy.json` не изменялся (владение этой сессии
+  его не включает). `config/local.toml` присутствует.
+- **SHA коммита с кодом: `2d1ca9eb6c5b0966ea249c2bf4651714274687d0`**
+  (`MODULARIZE-001-C2: split mob.rs into mob/ module tree`). Этот handoff
+  зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью: `docs/tasks/MODULARIZE-001.md`, `AGENTS.md`,
+  `docs/workflow.md`.
+- Файлы: `crates/beta-view/src/mob.rs` → `crates/beta-view/src/mob/mod.rs`,
+  новые `crates/beta-view/src/mob/{model,geometry}.rs` и
+  `crates/beta-view/src/mob/tests/{mod,model,geometry}.rs`, этот handoff.
+  Другие крейты/файлы не менялись; `beta-viewer` только проверен тестами.
+
+### Инвентаризация до (4158 строк)
+
+| строки | элемент |
+| --- | --- |
+| 1–14 | module docs + `use` |
+| 16–23 | `POSE_SCALE`, `CORNERS_PER_QUAD`, `QUADS_PER_PART`, `MAX_POSED_VERTICES` |
+| 25–63 | `MobVertex`, `MobQuad`, `MobPart`, `MobModel` |
+| 65–88 | `MobError` + `Display` + `Error` |
+| 90–99 | `model(kind)` |
+| 101–134 | `append_posed_vertices` |
+| 136–156 | `posed_position` |
+| 158–182 | `rotate_axis` |
+| 184–1106 | `CREEPER_PARTS` + `CREEPER_MODEL` |
+| 1108–1899 | `PIG_PARTS` + `PIG_MODEL` |
+| 1901–2692 | `SHEEP_PARTS` + `SHEEP_MODEL` |
+| 2694–3878 | `ZOMBIE_PARTS` + `ZOMBIE_MODEL` |
+| 3880–4158 | `mod tests`: 9 тестов |
+
+### Раскладка после
+
+- `mob/mod.rs` (18): docs, `mod geometry; mod model; #[cfg(test)] mod tests;`
+  и `pub use` всех 11 публичных имён: `MobVertex`, `MobQuad`, `MobPart`,
+  `MobModel`, `MobError`, `model`, `append_posed_vertices`, `POSE_SCALE`,
+  `CORNERS_PER_QUAD`, `QUADS_PER_PART`, `MAX_POSED_VERTICES`. Публичные пути
+  `beta_view::mob::X` сохранены (проверено сборкой examples и beta-viewer).
+- `mob/model.rs` (3753): константы формы таблиц, типы `Mob*`, `MobError` нет
+  (в geometry), `model()` и все четыре таблицы частей/квадов с `MobModel`.
+- `mob/geometry.rs` (125): `POSE_SCALE`, `MAX_POSED_VERTICES`, `MobError`
+  (+`Display`/`Error`), `append_posed_vertices`, `posed_position`,
+  `rotate_axis`. Две последние функции — `pub(super)` ради тестов
+  (внутренняя видимость, не публичный API).
+- `mob/tests/mod.rs` (27): общие helpers `FIXTURE`, `fixture_parts`,
+  `native_parts`, `hex`, `bits`; `mob/tests/model.rs` (121) — 3 теста таблиц;
+  `mob/tests/geometry.rs` (145) — 6 тестов позы + `synthetic_part`.
+
+### Строки по файлам
+
+| файл | до | после |
+| --- | ---: | ---: |
+| `mob.rs` / `mob/mod.rs` | 4158 | 18 |
+| `mob/model.rs` | — | 3753 |
+| `mob/geometry.rs` | — | 125 |
+| `mob/tests/mod.rs` | — | 27 |
+| `mob/tests/model.rs` | — | 121 |
+| `mob/tests/geometry.rs` | — | 145 |
+| итого | 4158 | 4189 (+31) |
+
+`+31` — заголовки/импорты новых файлов, объявления `mod` и реэкспорты; весь
+код перенесён без потерь. `git diff -M` видит `mob.rs → mob/model.rs` как
+rename на 89 % с чистыми удалениями (−405 строк, 0 добавлений), остальные
+файлы — additions. Перенесённые диапазоны сверены скриптом побайтово; отличия
+только там, где это механически необходимо:
+`pub(super)` + rustfmt-перенос сигнатур `posed_position`/`rotate_axis`,
+dedent тестов из `mod tests` на один уровень, путь `include_str!`
+(`../../../tests/…` → `../../../../../tests/…`, файл стал глубже на два
+каталога) и переписанные `use`.
+
+### Тесты до/после
+
+- `beta-view` lib: 83 → 83, `failed=0`.
+- `mob`: 9 → 9, имена функций не менялись; полный путь получил сегмент
+  группы: `mob::tests::model::*` (3), `mob::tests::geometry::*` (6) — тот же
+  приём, что в B06.
+- `beta-viewer`: 574 → 574 passed, `failed=0` (все target'ы).
+
+### Команды и результаты
+
+```text
+cargo test --locked --offline -p beta-view --all-targets
+  → PASS, exit 0 (lib 83 passed; mob 9/9; examples 3 passed; 0 failed)
+cargo test --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0 (574 passed, 0 failed)
+cargo clippy --locked --offline -p beta-view --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+git diff --check
+  → PASS, exit 0
+git diff --cached --check (перед коммитом)
+  → PASS, exit 0
+cargo doc --locked --offline -p beta-view --no-deps
+  → PASS, без warning'ов
+```
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением).
+
+### Ограничения
+
+- Полные пути тестов изменились на один сегмент группы; имена функций и тела
+  тестов — нет.
+- `model.rs` остаётся крупным (3753): это замороженные таблицы native-корпуса;
+  дальнейшее дробление по мобам возможно отдельной карточкой, здесь не делалось.
+- `posed_position`/`rotate_axis` теперь `pub(super)` внутри `mob`; снаружи
+  крейта они недоступны, публичный API не расширялся.
+- Путь `include_str!` привязан к глубине файла; при следующей реорганизации
+  тестов его снова нужно будет править.
+
+### Следующий шаг
+
+Координатору: принять `2d1ca9eb6c5b0966ea249c2bf4651714274687d0` и этот
+handoff. Продолжение серии C по назначению координатора (другие крупные файлы
+`crates/**`).
+
 ## SAVE-002-A01 — full save primitives в beta-core и core probe (эта сессия)
 
 - Задача: `SAVE-002-A01` только (A02 viewer и C02 не выполнялись). Worktree
