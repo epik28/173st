@@ -191,6 +191,81 @@ git diff --check
 
 Координатор проверяет коммит `09dda81` и сливает `agents/modularize-c04` в
 main. Других работ MODULARIZE-001 эта сессия не выполняла.
+## MODULARIZE-001-M2-client — очистка импортов и видимости `beta-viewer/src/client.rs` (эта сессия)
+
+- Задача: `MODULARIZE-001-M2-client` только (M2-волна, очистка `client.rs`).
+  Worktree `/home/andrew/173st/m2-client`, ветка `agents/m2-client`, база —
+  `codex/verification` после M1-разреза; модель SubQ Savant 1.4 Free (opencode),
+  без делегирования. Прочитаны полностью `docs/tasks/MODULARIZE-001.md`
+  (правила M2-волны), `AGENTS.md`, `docs/workflow.md`; `config/local.toml`
+  присутствует. Чужие worktree/refs/status не трогались;
+  `docs/tasks/status/agy.json` не изменялся (владение этой сессии его не включает).
+- **SHA коммита с кодом: `10f0fe0b8fc90316ab8a4492aefdf2f48ae8e1a8`**
+  (`MODULARIZE-001-M2: replace client.rs wildcard import with explicit imports`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Файлы: `crates/beta-viewer/src/client.rs` (только import-блок), этот handoff.
+  `main.rs`, другие модули, тесты, фикстуры и docs не менялись.
+
+### Что сделано
+
+- `use crate::*;` заменён на явные импорты ровно того, что использует файл:
+  - sibling-модули: `crate::gpu::{ChooserGpu, GpuCore}`,
+    `crate::scene_loader::load_world_app` (как было);
+  - корень крейта: `App, Controls, create_world_screen, loader, log_info,
+    menu, options_screen, settings, world_create` (+ `ApplicationHandler`,
+    `WindowId` — см. ограничения);
+  - напрямую из внешних крейтов: `std::{sync::Arc, time::Instant}` и
+    `winit::{dpi::PhysicalSize, event::{DeviceEvent, ElementState,
+    MouseButton, WindowEvent}, event_loop::ActiveEventLoop,
+    keyboard::{KeyCode, PhysicalKey}, window::{CursorGrabMode, Window}}`.
+- Мёртвых импортов не осталось; дублированных локальных helper'ов в
+  `client.rs` нет (все функции — методы `Client`), поэтому удалять нечего.
+- Сужение видимости: `type ChooserPage` уже private; `OptionsReturn` при
+  попытке сделать private даёт `private_interfaces` (вариант
+  `Screen::Options` доступен через `pub(crate) Screen`), а с `-D warnings`
+  это ошибка; поля `Client` инициализируются struct-литералом в `main.rs`,
+  поэтому все 21 обязаны остаться `pub(crate)`; `ChooserLayout`, `Screen`,
+  `Client` используются `main.rs`. Итог: минимум видимости уже достигнут,
+  код не менялся.
+- Тесты: в `client.rs` тестов нет; в `main.rs` (`mod tests`,
+  `viewer_save_tests`) нет тестов, относящихся к `Client`/`Screen`
+  (проверено grep'ом по `Client`/`Screen` и списку имён тестов), поэтому
+  переносить в `#[cfg(test)] mod tests` нечего; тесты не переименовывались.
+- Логика не менялась: diff — только import-блок (+15/−1 строк).
+
+### Команды и результаты
+
+```text
+cargo test --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0 (все target'ы ok, 0 failed; beta-viewer bin: 292 passed,
+    3 ignored)
+cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+git diff --check
+  → PASS, exit 0
+```
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением).
+
+### Ограничения
+
+- `ApplicationHandler` и `WindowId` импортируются из корня крейта
+  (`crate::{…}`), потому что `main.rs` до сих пор их ре-импортирует, а эта
+  задача не владеет `main.rs`: при прямом импорте из `winit` `clippy
+  -D warnings` падает на `unused_imports` в `main.rs`. После отдельной чистки
+  `main.rs` эти два имени можно перевести на прямые пути `winit`.
+- Дальнейшее сужение видимости невозможно без изменения `main.rs`
+  (struct-литерал `Client`) или формы `Screen` (private-тип в варианте).
+- Ветка локальная, не влита; приёмка и интеграция — за координатором.
+
+### Следующий шаг
+
+Координатору: принять `10f0fe0b8fc90316ab8a4492aefdf2f48ae8e1a8` и этот
+handoff. При чистовой уборке `main.rs` (A16) можно удалить его ре-импорты
+`ApplicationHandler`/`WindowId`, если `client.rs` перевести на прямые пути
+`winit`.
 
 ## MODULARIZE-001-C2 — `mob.rs` → `mob/` module tree (эта сессия)
 
