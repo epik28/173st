@@ -1,0 +1,15 @@
+#LOOPBACK 1 af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+seq	02,01,03,09,0a,0b,0c,0d,0e,10,65,00
+kind	id	handler	arg_class
+dispatch	02	a(mp)	mp
+dispatch	01	a(nz)	nz
+dispatch	03	a(pe)	pe
+dispatch	09	a(ox)	ox
+dispatch	0a	a(ig)	ig
+dispatch	0b	a(ig)	af
+dispatch	0c	a(ig)	vh
+dispatch	0d	a(ig)	ev
+dispatch	0e	a(jv)	jv
+dispatch	10	a(ho)	ho
+dispatch	65	a(mn)	mn
+disconnect	04	disconnect.genericReason	Internal exception: java.io.IOException: Bad packet id 4

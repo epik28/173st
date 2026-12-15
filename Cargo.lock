@@ -132,6 +132,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "beta-server"
+version = "0.1.0"
+dependencies = [
+ "beta-core",
+ "beta-protocol",
+]
+
+[[package]]
 name = "beta-view"
 version = "0.1.0"
 dependencies = [
