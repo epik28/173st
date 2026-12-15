@@ -1,5 +1,125 @@
 # Отчёт Gemini / agy
 
+## DIMENSIONS-003-A01 — Rust Hell worldgen в beta-core и Nether probe (эта сессия)
+
+- Задача: `DIMENSIONS-003-A01` только (A02 viewer и C02 не выполнялись). Worktree
+  `/home/andrew/173st/nether-a01`, ветка `agents/nether-a01`; модель SubQ Savant
+  1.4 Free (opencode), без делегирования. Предпосылка `DIMENSIONS-003-C01`
+  принята и не переоткрывалась: fixtures не изменялись (`input.tsv` SHA-256
+  `4de7362f783e46784d133458b46fa085dee8caca4674bd86a7fe5762f631cdc1`,
+  `native.tsv` `66fc34e005d3c97194d9c7ab49abf9de30c0fd1aa75110cc260bcc5e6da6c9a3`,
+  `summary.json` `a6818326…1419`, `provenance.json` `85069357…84f4`,
+  `provenance.md` `634b6899…51d7` — совпадают с пинами C01);
+  `provenance.md/json` и `tools/parity/nether_run.py` прочитаны. JAR только
+  читался (`javap`), не изменялся. Чужие worktree/refs/status не трогались;
+  `docs/tasks/status/agy.json` не изменялся (владение этой сессии его не
+  включает).
+- **SHA коммита с кодом/тестом/probe: `2eef6bf58caa0ca0a77939820f50a1bc0d3c9f15`**
+  (`DIMENSIONS-003-A01: Rust Hell worldgen in beta-core with Nether probe`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Файлы: `crates/beta-core/src/worldgen.rs` (аддитивно: `WorldType::Hell`,
+  `HellGenerator`, `HellNoise`, `GeneratedHellChunkDetail`,
+  `generate_hell_chunk_detail`; Normal-путь `generate_chunk_detail`/
+  `NativeNoise` не менялся), `crates/beta-core/examples/worldgen_nether_probe.rs`
+  (новый), `crates/beta-core/tests/worldgen_hell.rs` (новый), этот handoff.
+  Fixtures, `worldgen_probe.rs`, viewer, `Cargo.toml`/`Cargo.lock` не менялись.
+
+### Что сделано
+
+- `WorldType::Hell` аддитивно добавлен; `generate_chunk(seed,cx,cz,Hell)`
+  диспатчится в Hell-генератор, `generate_chunk_detail` остаётся
+  Normal-специфичным (`NativeNoise` не менялся) и для Hell возвращает
+  `UnsupportedWorldType`.
+- `HellGenerator` (внутри `worldgen.rs`) повторяет нативный `qn`:
+  - конструктор: один `JavaRandom(seed)`, затем семь `uf` в порядке
+    `16,16,8,4,4,10,16` (восьмого 8-октавного шума нет);
+  - плотность 5×17×5 с константами `684.412`/`2053.236`, делителями
+    `80/60/80` и `Math.cos`-формой; интерполяция 4×8×4 в нативном порядке
+    (y-подшаг, затем x, затем z); при `y < 32` и плотности `<= 0` — lava
+    (`uu.E`, id 11), иначе при плотности `> 0` — hellrock (87);
+  - колоночный проход: bedrock floor/ceiling (`127 - rand(5)`, `rand(5)`),
+    полоса `y=60..=65` с gravel (13)/hellsand (88), lava sea ниже 64 при
+    воздушной вершине, top/filler;
+  - Hell caves `pk`: `nextInt(10)`-распределение туннелей и 1/5 gate,
+    `y=nextInt(128)`, `start_width*2`, `height_scale=0.5`, тот же random-walk
+    скелет, что принятый `carve_caves`, но вырезаются в воздух только
+    hellrock/dirt/grass, lava (`uu.D`/`uu.E`) прерывает узел, refill лавы нет.
+- `GeneratedChunk` для Hell: blocks 32768, metadata нули (16384 nibble),
+  height_map по правилу нативного `lm.b()`, `biomes/temperature/rainfall/
+  mixing` — документированные нулевые sentinels (в Незере нет климата/биомов;
+  `hd` всегда отдаёт `kd.l`/Hell, `qn` эти массивы не заполняет).
+- Найден нативный нюанс: у `am.a` есть отдельная ветка `sy == 1`, которая
+  полностью игнорирует y-координату и scale (проверено по байткоду). Поэтому
+  `qn.q` (вызов с `109.0134`, `sy=1`) — чисто 2D-шум, и он воспроизводится
+  принятым `gen_2d`, а не 3D-вызовом с дробным origin; это записано в
+  комментарии. `qn.p` и `qn.r` — 3D-вызовы с `sz=1` (16×16×1).
+- Id-факты блоков сверены исполнением закреплённого JAR одноразовой пробой вне
+  репозитория: `uu.E=11`, `uu.D=10`, `uu.bc=87`, `uu.bd=88`, `uu.w=3`,
+  `uu.v=2`, `uu.G=13`, `uu.A=7`.
+- Probe `worldgen_nether_probe.rs`: тот же строгий 4-колоночный TSV-парсер
+  (ASCII/LF, финальный LF, ≤8 MiB, ≤100000 строк, канонические десятичные,
+  уникальный id); весь ввод разбирается до вывода. Печатает ровно
+  13-колоночную `chunk`-строку фикстуры (block ids, metadata, height,
+  density f64 bits, p/q/r f64 bits, histogram по возрастанию id).
+
+### Команды и результаты
+
+```text
+cargo test --locked --offline -p beta-core
+  → PASS: 429 passed, 0 failed (все цели, включая doc-tests)
+cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+git diff --check
+  → PASS, exit 0
+```
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением A01).
+
+### Сравнение с native fixture
+
+```text
+head -25 tests/fixtures/dimensions_nether/input.tsv | worldgen_nether_probe > rust_25.tsv
+tail -5  tests/fixtures/dimensions_nether/input.tsv | worldgen_nether_probe > rust_5.tsv
+cat rust_25.tsv rust_5.tsv | cmp - <(grep '^chunk' tests/fixtures/dimensions_nether/native.tsv)
+```
+
+- **PASS: побайтово равны**, ровно те же батчи 25+5, что у `nether_run.py`
+  (`chunk_rows_bytes`). SHA-256 обеих сторон:
+  `993ba871975d5c6a5357608559701bdbcea5a21009f425caf90426f655b9146f`.
+  Полный `native.tsv` (`66fc34e0…c9a3`) дополнительно содержит заголовки
+  документов и `wd`-строку; они сравниваются отдельно C02 и в A01 не
+  генерируются.
+- `crates/beta-core/tests/worldgen_hell.rs` дополнительно реплеит все 30 строк
+  фикстуры (каждый массив, включая density/p/q/r по raw bits, height,
+  metadata и histogram) и контрактные sentinels; **6/6 тестов PASS**.
+
+### Ограничения
+
+- Unit-тесты не заменяют native-паритет: доказательство — C01-фикстура (30/30
+  строк совпали), но это один закреплённый срез.
+- Populate Незера не реализован: в сгенерированных чанках нет glowstone, огня,
+  грибов и lava springs.
+- Нет viewer-переключения измерения (A02), нет загрузки/сохранения `DIM-1`,
+  region и `level.dat`.
+- `height_map` вычисляется правилом `lm.b()`, но сам `qn.b(II)` нативно `lm.b()`
+  не вызывает (height после getChunk нулевой); как и в фикстуре, он посчитан
+  явно.
+- Metadata всегда нулевая: `qn` не пишет nibble-массив.
+- `biomes/temperature/rainfall/mixing` — нулевые sentinels, а не климатические
+  значения; probe их не печатает.
+- Только закреплённый client JAR; server JAR, мир и save не читались.
+  Платформа: Linux/amd64, JDK 17.
+
+### Следующий шаг
+
+C02: `python3 tools/parity/run.py nether --strict` (probe теперь существует,
+ожидается `pass` вместо `not_implemented`) и
+`python3 tools/parity/verify_report.py artifacts/parity/nether/run-*/report.json
+--protocol`; затем A02 (viewer dimension switch) и `python3 tools/check.py`.
+Координатору: принять `2eef6bf58caa0ca0a77939820f50a1bc0d3c9f15` и этот handoff.
+
 ## CLIENT-UI-001-A01 — одно окно, Options из меню и pause, подключение invert/difficulty/sensitivity (эта сессия)
 
 - Задача: `CLIENT-UI-001-A01` только (A02 Create World и C02 не выполнялись).
