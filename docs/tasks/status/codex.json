@@ -1038,18 +1038,6 @@
         "GUI pixel smoke unavailable in this environment; no screenshot parity claimed. Lava, drowning, multiplayer and client keyboard scheduling remain outside scope.",
         "Wayland session play smoke reached the loaded viewer; stderr repeatedly showed water travel TooManyColliders (prior cap 128). Increased bounded local-collider cap to 512; regression accepts 129 colliders and atomically rejects 513. Full tools/check.py passes. Post-fix GUI retest remains outstanding."
       ]
-    },
-    "PRESENT-002-C01": {
-        "state": "done",
-        "summary": "Native particle oracle для закреплённого Beta 1.7.3 JAR: реальные конструкторы xw/xn/qu/gy/qm, 100 xw.w_() тиков на сценарий, dn.a(IIIII) block-destroy и xw.a(nw,...) billboard-буферы. StubWorld аллоцирован через Unsafe с ровно восемью overrides; sn.bs засеян через пустой native hook xw.b()V, Math.random() через holder, dn.d через reflection. Зафиксировано 808 tick, 192 spawn и 8 render строк; Rust-сторона (A01/A02) не выполнялась.",
-        "checks": [
-            "python3 tools/oracle/particles_audit.py --jar ../.local/minecraft/client-b1.7.3.jar --write → PASS: два побайтово одинаковых JVM прогона; 808 native, 192 spawn, 8 render",
-            "python3 tools/oracle/particles_audit.py --jar ../.local/minecraft/client-b1.7.3.jar → PASS: свежий live capture совпал с fixtures",
-            "python3 -m unittest tests.python.test_particles_audit -v → PASS: 20 tests (pins, strict parsing, guard и mutation)",
-            "native.tsv 636d1627a6a13b67523e249e2b0e07c1d1a803df6697202469037cd4254056e5; spawn.tsv 80c9ab6934b610927e9934fb147186fd90d4f50754f8707d85a1bfafdde67243; render.tsv b89e72e8e2878f38b320a2a8fa917418b6860f0b4d77bdf6cfb4549f87041310",
-            "git diff --check → PASS; полный tools/check.py по карточке C01 не запускался",
-            "Ограничения: 4 типа частиц и один вариант конструктора; мир-заглушка all-air; max_age/c/d/g исключены из spawn; только геометрия, без pixel parity и audio."
-        ]
     }
   }
 }
