@@ -6350,3 +6350,40 @@ arbitrary world/environment queries.
   (и следующий handoff-коммит) и выполнить C02: проверку diff/команд,
   `python3 tools/parity/run.py save --strict` + `verify_report --protocol`
   на чистой merged-ревизии, мутации C02, `python3 tools/check.py`.
+
+## MODULARIZE-001-M1 (2026-12-16)
+
+- Задача: MODULARIZE-001-M1 (подшаг MODULARIZE-001), исполнитель M1,
+  worktree `modularize-a01b`, ветка `agents/modularize-a01b`, база `88b9b39`.
+- Результат: `crates/beta-viewer/src/main.rs` механически разрезан на 9
+  модулей; логика не менялась. Перенос проверен нормализацией текста: отличия
+  только добавленные `pub(crate)`, импорты и переносы rustfmt (висячие
+  запятые). `mod tests` (1739 строк) и `mod viewer_save_tests` (47 строк)
+  остались в main.rs и побайтово идентичны прежним.
+- SHA результата: `92943144fbc1485fcdbb8d9594a3d2dddd498329` (коммит `MODULARIZE-001-M1: split viewer main.rs into modules`); это обновление handoff идёт отдельным коммитом поверх.
+- Файлы и строки:
+  - `main.rs` 10516 → 7120: остались `mod`-объявления, `TERRAIN_HASH`,
+    `HUD_NOTICE`, `MENU_SHADER`, `main`, `run`, `struct App`, оба `impl App`,
+    `mod viewer_save_tests`, `mod tests`;
+  - новые: `atlas.rs` 328, `client.rs` 724, `edit_support.rs` 275,
+    `gpu.rs` 352, `mesh_cache.rs` 419, `render.rs` 237, `save_ui.rs` 68,
+    `scene_loader.rs` 560, `tick_world.rs` 500.
+- Точные команды и результаты:
+  - `cargo check --locked --offline -p beta-viewer --all-targets` → **PASS**
+    (0 ошибок, 0 предупреждений);
+  - `cargo test --locked --offline -p beta-viewer --all-targets` → **PASS**
+    (все targets ok, 0 failed; binary: 292 passed, 3 ignored);
+  - `cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings`
+    → **PASS**;
+  - `cargo fmt --all -- --check` → **PASS**;
+  - `git diff --check` (и `--cached`) → **PASS**;
+  - `python3 tools/check.py` намеренно не запускался (запрещён назначением).
+- Что доказано: набор тестов не менялся (тестовый код не переносился и
+  побайтово совпадает), компилятор и clippy чистые, форматирование rustfmt.
+- Ограничения: в девяти новых модулях стоит минимальный `use crate::*;` плюс
+  явные импорты соседних модулей; M2 заменит wildcard на явные списки. App и
+  его методы, save-тесты и все тесты по условию остались в main.rs. Ни один
+  целевой диапазон не пропущен и не оставлен из-за неоднозначности.
+- Следующий шаг: M2 — per-file cleanup wave: явные импорты вместо
+  `use crate::*`, чистка `pub(crate)` до фактически нужной видимости,
+  разложение оставшихся тестов по модулям.
