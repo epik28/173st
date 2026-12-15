@@ -1,0 +1,13 @@
+#CONTAINER_UI_LAYOUT 1 af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+#row screen xsize ysize rows allow_user_input
+screen	hp	176	168	3	0
+screen	gq	176	166	0	0
+#row draw screen texture u v w h dx dy
+draw	hp	gui/container.png	0	0	176	71	0	0
+draw	hp	gui/container.png	0	126	176	96	0	71
+draw	gq	gui/trap.png	0	0	176	166	0	0
+#row title screen text x y source
+title	hp	Chest	8	6	tile_name
+title	hp	Inventory	8	74	player_name
+title	gq	Dispenser	60	6	constant
+title	gq	Inventory	8	72	player_name
