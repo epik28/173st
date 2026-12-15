@@ -319,6 +319,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         mining: mining_runtime::MiningRuntime::default(),
         mining_held: false,
         target_status: "no target".to_owned(),
+        atlas_mips: NativeAtlasMips::from_base(&image),
+        terrain_atlas: PaddedAtlas::from_native(&image),
         atlas: image,
         gui_atlas,
         icons_atlas,
@@ -1572,6 +1574,280 @@ fn local_world_manifest_path(
         .join("user-world-postplay.sha256"))
 }
 
+/// Native terrain atlas edge in texels.
+const NATIVE_ATLAS_DIMENSION: u32 = 256;
+/// Native terrain tile edge in texels.
+const NATIVE_TILE_SIZE: u32 = 16;
+/// Padded terrain atlas edge in texels (16x16 cells of 32x32).
+const PADDED_ATLAS_DIMENSION: u32 = 512;
+/// One padded cell: a 16x16 native tile plus two 8 texel gutters.
+const PADDED_TILE_PITCH: u32 = 32;
+/// Gutter width around each native tile in the padded atlas.
+const PADDED_TILE_GUTTER: u32 = 8;
+/// Padded mip levels: 0..=4 (512 down to 32). Level 4 still has 2x2 cells.
+const ATLAS_MIP_LEVELS: u32 = beta_view::TERRAIN_MIP_LEVELS;
+
+/// `BETA_TEXTURE_MIPMAPS=1` opts into the padded, mipmapped terrain path.
+/// Without it the viewer keeps the native nearest/LOD-0 sampling, native UVs
+/// and the native 256x256 atlas bind byte-for-byte.
+fn terrain_mipmapped() -> bool {
+    std::env::var_os("BETA_TEXTURE_MIPMAPS").is_some_and(|value| value == "1")
+}
+
+fn average_rgba(samples: [image::Rgba<u8>; 4]) -> image::Rgba<u8> {
+    let mut rgba = [0_u8; 4];
+    for (channel, value) in rgba.iter_mut().enumerate() {
+        let total: u16 = samples
+            .iter()
+            .map(|pixel| u16::from(pixel.0[channel]))
+            .sum();
+        *value = ((total + 2) / 4) as u8;
+    }
+    image::Rgba(rgba)
+}
+
+/// Halves an RGBA image with the same 2x2 box average used by the native atlas
+/// mips. Cell boundaries are even at every kept level, so no average crosses a
+/// padded cell boundary.
+fn downsample_half(previous: &image::RgbaImage) -> image::RgbaImage {
+    let (width, height) = previous.dimensions();
+    let mut next = image::RgbaImage::new(width / 2, height / 2);
+    for y in 0..height / 2 {
+        for x in 0..width / 2 {
+            next.put_pixel(
+                x,
+                y,
+                average_rgba([
+                    *previous.get_pixel(x * 2, y * 2),
+                    *previous.get_pixel(x * 2 + 1, y * 2),
+                    *previous.get_pixel(x * 2, y * 2 + 1),
+                    *previous.get_pixel(x * 2 + 1, y * 2 + 1),
+                ]),
+            );
+        }
+    }
+    next
+}
+
+/// One sub-rectangle of one atlas mip level that changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MipWrite {
+    level: u32,
+    x: u32,
+    y: u32,
+    size: u32,
+}
+
+/// Rebuilds one square region of `levels[level]` from the 2x2 box average of
+/// the matching region at the previous level. `origin` and `size` are in the
+/// target level's texels and `origin` is even-aligned in the previous level.
+fn rebuild_mip_region(levels: &mut [image::RgbaImage], level: u32, origin: [u32; 2], size: u32) {
+    let source = [origin[0] * 2, origin[1] * 2];
+    let previous = &levels[level as usize - 1];
+    let mut cell = image::RgbaImage::new(size, size);
+    for y in 0..size {
+        for x in 0..size {
+            cell.put_pixel(
+                x,
+                y,
+                average_rgba([
+                    *previous.get_pixel(source[0] + x * 2, source[1] + y * 2),
+                    *previous.get_pixel(source[0] + x * 2 + 1, source[1] + y * 2),
+                    *previous.get_pixel(source[0] + x * 2, source[1] + y * 2 + 1),
+                    *previous.get_pixel(source[0] + x * 2 + 1, source[1] + y * 2 + 1),
+                ]),
+            );
+        }
+    }
+    for y in 0..size {
+        for x in 0..size {
+            levels[level as usize].put_pixel(origin[0] + x, origin[1] + y, *cell.get_pixel(x, y));
+        }
+    }
+}
+
+/// Uploads one changed mip sub-rectangle of an atlas texture.
+fn upload_atlas_subregion(
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    mip: &image::RgbaImage,
+    write: MipWrite,
+) {
+    let full_width = mip.width();
+    let offset = ((write.y * full_width + write.x) * 4) as usize;
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: write.level,
+            origin: wgpu::Origin3d {
+                x: write.x,
+                y: write.y,
+                z: 0,
+            },
+            aspect: wgpu::TextureAspect::All,
+        },
+        &mip.as_raw()[offset..],
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(full_width * 4),
+            rows_per_image: Some(write.size),
+        },
+        wgpu::Extent3d {
+            width: write.size,
+            height: write.size,
+            depth_or_array_layers: 1,
+        },
+    );
+}
+
+/// CPU copy of the padded terrain atlas and its mip chain.
+///
+/// Every native 16x16 tile lives in the center of a 32x32 cell of a 512x512
+/// atlas; the 8 texel gutter repeats the tile edges. Mip level L keeps the
+/// same layout at half scale, so a bilinear tap from tile content can never
+/// reach a neighbouring tile. Only levels 0..=4 exist: at level 4 a cell is
+/// 2x2 texels and the next level would merge different tiles.
+struct PaddedAtlas {
+    levels: Vec<image::RgbaImage>,
+}
+
+impl PaddedAtlas {
+    fn from_native(native: &image::RgbaImage) -> Self {
+        assert_eq!(
+            native.dimensions(),
+            (NATIVE_ATLAS_DIMENSION, NATIVE_ATLAS_DIMENSION),
+            "native terrain atlas must be 256x256"
+        );
+        let mut base = image::RgbaImage::new(PADDED_ATLAS_DIMENSION, PADDED_ATLAS_DIMENSION);
+        for tile_y in 0..16 {
+            for tile_x in 0..16 {
+                Self::write_cell(&mut base, tile_x, tile_y, |x, y| {
+                    *native.get_pixel(tile_x * NATIVE_TILE_SIZE + x, tile_y * NATIVE_TILE_SIZE + y)
+                });
+            }
+        }
+        let mut levels = vec![base];
+        for _ in 1..ATLAS_MIP_LEVELS {
+            let next = downsample_half(levels.last().expect("previous mip level exists"));
+            levels.push(next);
+        }
+        Self { levels }
+    }
+
+    /// Fills one 32x32 cell: the 16x16 source is centered and its edges are
+    /// cloned into the 8 texel gutter on every side.
+    fn write_cell(
+        image: &mut image::RgbaImage,
+        tile_x: u32,
+        tile_y: u32,
+        source: impl Fn(u32, u32) -> image::Rgba<u8>,
+    ) {
+        for y in 0..PADDED_TILE_PITCH {
+            for x in 0..PADDED_TILE_PITCH {
+                let sx = x
+                    .saturating_sub(PADDED_TILE_GUTTER)
+                    .min(NATIVE_TILE_SIZE - 1);
+                let sy = y
+                    .saturating_sub(PADDED_TILE_GUTTER)
+                    .min(NATIVE_TILE_SIZE - 1);
+                image.put_pixel(
+                    tile_x * PADDED_TILE_PITCH + x,
+                    tile_y * PADDED_TILE_PITCH + y,
+                    source(sx, sy),
+                );
+            }
+        }
+    }
+
+    /// Writes one animated 16x16 tile into its cell of level 0 and rebuilds
+    /// that cell at every mip level. Other cells are untouched, so their bytes
+    /// stay identical.
+    fn update_tile(&mut self, tile_x: u32, tile_y: u32, image: &[u8; 1024]) -> Vec<MipWrite> {
+        Self::write_cell(&mut self.levels[0], tile_x, tile_y, |x, y| {
+            let index = ((y * NATIVE_TILE_SIZE + x) * 4) as usize;
+            image::Rgba([
+                image[index],
+                image[index + 1],
+                image[index + 2],
+                image[index + 3],
+            ])
+        });
+        let mut writes = vec![MipWrite {
+            level: 0,
+            x: tile_x * PADDED_TILE_PITCH,
+            y: tile_y * PADDED_TILE_PITCH,
+            size: PADDED_TILE_PITCH,
+        }];
+        for level in 1..ATLAS_MIP_LEVELS {
+            let size = PADDED_TILE_PITCH >> level;
+            let origin = [tile_x * size, tile_y * size];
+            rebuild_mip_region(&mut self.levels, level, origin, size);
+            writes.push(MipWrite {
+                level,
+                x: origin[0],
+                y: origin[1],
+                size,
+            });
+        }
+        writes
+    }
+}
+
+/// Native tile-isolated mip chain kept in sync with the animated 256x256 atlas.
+///
+/// Unlike the padded chain this is the original layout: level L has one
+/// `16 >> L` square per native tile and each level is averaged only inside its
+/// tile, exactly like [`build_atlas_mips`].
+struct NativeAtlasMips {
+    levels: Vec<image::RgbaImage>,
+}
+
+impl NativeAtlasMips {
+    fn from_base(base: &image::RgbaImage) -> Self {
+        Self {
+            levels: build_atlas_mips(base),
+        }
+    }
+
+    /// Writes one animated 16x16 tile into level 0 and rebuilds its region at
+    /// every mip level. Other tiles are untouched.
+    fn update_tile(&mut self, tile_x: u32, tile_y: u32, image: &[u8; 1024]) -> Vec<MipWrite> {
+        for y in 0..NATIVE_TILE_SIZE {
+            for x in 0..NATIVE_TILE_SIZE {
+                let index = ((y * NATIVE_TILE_SIZE + x) * 4) as usize;
+                self.levels[0].put_pixel(
+                    tile_x * NATIVE_TILE_SIZE + x,
+                    tile_y * NATIVE_TILE_SIZE + y,
+                    image::Rgba([
+                        image[index],
+                        image[index + 1],
+                        image[index + 2],
+                        image[index + 3],
+                    ]),
+                );
+            }
+        }
+        let mut writes = vec![MipWrite {
+            level: 0,
+            x: tile_x * NATIVE_TILE_SIZE,
+            y: tile_y * NATIVE_TILE_SIZE,
+            size: NATIVE_TILE_SIZE,
+        }];
+        for level in 1..ATLAS_MIP_LEVELS {
+            let size = NATIVE_TILE_SIZE >> level;
+            let origin = [tile_x * size, tile_y * size];
+            rebuild_mip_region(&mut self.levels, level, origin, size);
+            writes.push(MipWrite {
+                level,
+                x: origin[0],
+                y: origin[1],
+                size,
+            });
+        }
+        writes
+    }
+}
+
 /// Builds tile-isolated mip levels so minification does not alias and neighboring
 /// terrain atlas tiles cannot bleed into one another at lower levels.
 fn build_atlas_mips(base: &image::RgbaImage) -> Vec<image::RgbaImage> {
@@ -1756,6 +2032,13 @@ struct App {
     mining_held: bool,
     target_status: String,
     atlas: image::RgbaImage,
+    /// Tile-isolated mip chain of the native 256x256 `atlas`, kept in sync with
+    /// animated tiles for every native-atlas consumer.
+    atlas_mips: NativeAtlasMips,
+    /// Padded 512x512 terrain atlas and mip chain used by the opaque terrain
+    /// pass; the native 256x256 `atlas` above still feeds every other terrain
+    /// consumer (HUD icons, water, portals, breaking overlay).
+    terrain_atlas: PaddedAtlas,
     gui_atlas: image::RgbaImage,
     icons_atlas: image::RgbaImage,
     /// `misc/vignette.png` and `misc/pumpkinblur.png`, loaded in memory from
@@ -1857,6 +2140,14 @@ struct Gpu {
     bind: wgpu::BindGroup,
     /// Terrain atlas kept alive for the per-frame mip-0 animation writes.
     terrain_texture: wgpu::Texture,
+    /// Padded 512x512 terrain atlas with its mip chain; only the opaque
+    /// terrain draw binds it.
+    padded_terrain_texture: wgpu::Texture,
+    /// Padded terrain atlas, sampler and camera for the opaque terrain draw.
+    terrain_bind: wgpu::BindGroup,
+    /// Whether section meshes were packed with padded UVs and the terrain
+    /// draw binds `terrain_bind` (`BETA_TEXTURE_MIPMAPS=1`).
+    terrain_mipmapped: bool,
     mob_binds: [wgpu::BindGroup; 4],
     gui_bind: wgpu::BindGroup,
     icons_bind: wgpu::BindGroup,
@@ -1990,18 +2281,28 @@ fn pack_opaque_mesh(
     mesh: &Mesh,
     sky_subtraction: u8,
     dimension: LightDimension,
+    padded: bool,
 ) -> Result<Vec<[f32; 8]>, Box<dyn std::error::Error>> {
     mesh.vertices
         .iter()
         .map(|vertex| {
             let brightness = saved_vertex_brightness(vertex, sky_subtraction, dimension)?;
             let color = native_packed_vertex_color(vertex, brightness);
+            // beta-view keeps producing pinned native UVs. The padded terrain
+            // atlas expects the same tile at its padded cell, so the opt-in
+            // path converts here, the single conversion point for section
+            // meshes; the native path keeps the pinned UV unchanged.
+            let uv = if padded {
+                beta_view::padded_terrain_uv(vertex.uv)
+            } else {
+                vertex.uv
+            };
             Ok([
                 vertex.position[0],
                 vertex.position[1],
                 vertex.position[2],
-                vertex.uv[0],
-                vertex.uv[1],
+                uv[0],
+                uv[1],
                 color[0],
                 color[1],
                 color[2],
@@ -2015,8 +2316,9 @@ fn create_gpu_section_mesh(
     mesh: &Mesh,
     sky_subtraction: u8,
     dimension: LightDimension,
+    padded: bool,
 ) -> Result<GpuChunkMesh, Box<dyn std::error::Error>> {
-    let packed = pack_opaque_mesh(mesh, sky_subtraction, dimension)?;
+    let packed = pack_opaque_mesh(mesh, sky_subtraction, dimension, padded)?;
     let packed_bytes = packed.len() * std::mem::size_of::<[f32; 8]>();
     let index_bytes = mesh.indices.len() * std::mem::size_of::<u32>();
     if packed_bytes > 128 * 1024 * 1024 || index_bytes > 64 * 1024 * 1024 {
@@ -4200,6 +4502,7 @@ impl App {
                     mesh,
                     self.sky_subtraction,
                     self.light_dimension,
+                    gpu.terrain_mipmapped,
                 )?)
             } else {
                 None
@@ -5286,6 +5589,7 @@ impl App {
     }
 
     fn init(&mut self, el: &ActiveEventLoop) -> Result<(), Box<dyn std::error::Error>> {
+        let mipmapped = terrain_mipmapped();
         let w = Arc::new(
             el.create_window(
                 Window::default_attributes()
@@ -5335,7 +5639,7 @@ impl App {
             Ok::<_, Box<dyn std::error::Error>>((d, q, c))
         })?;
         surface.configure(&device, &config);
-        let atlas_mips = build_atlas_mips(&self.atlas);
+        let atlas_mips = &self.atlas_mips.levels;
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Beta terrain.png"),
             size: wgpu::Extent3d {
@@ -5373,13 +5677,54 @@ impl App {
             );
         }
         let view = tex.create_view(&Default::default());
+        // Padded terrain atlas: the same native tiles, each centered in a
+        // 32x32 cell with edge-cloned gutters, so minification filtering at a
+        // face edge can only reach the tile's own gutter. The opaque terrain
+        // draw binds this texture; every other terrain consumer keeps the
+        // native 256x256 layout above.
+        let padded_terrain_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Beta terrain.png (padded)"),
+            size: wgpu::Extent3d {
+                width: PADDED_ATLAS_DIMENSION,
+                height: PADDED_ATLAS_DIMENSION,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: ATLAS_MIP_LEVELS,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for (level, mip) in self.terrain_atlas.levels.iter().enumerate() {
+            let (width, height) = mip.dimensions();
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &padded_terrain_texture,
+                    mip_level: level as u32,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                mip.as_raw(),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: Some(height),
+                },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        let padded_view = padded_terrain_texture.create_view(&Default::default());
         // Native `ji.a` (the static flag that would select
         // GL_NEAREST_MIPMAP_LINEAR) is never set by the pinned client, so the
         // original always samples the base level with GL_NEAREST. That is the
         // default here. BETA_TEXTURE_MIPMAPS=1 opts into a smoother, mipmapped
         // minification using the tile-isolated atlas mips; it is a deliberate
         // quality deviation, not native parity.
-        let mipmapped = std::env::var_os("BETA_TEXTURE_MIPMAPS").is_some_and(|value| value == "1");
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Nearest,
             min_filter: if mipmapped {
@@ -5394,6 +5739,10 @@ impl App {
             } else {
                 wgpu::MipmapFilterMode::Nearest
             },
+            // Native terrain textures use GL_REPEAT; wgpu defaults to
+            // ClampToEdge.
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
             lod_min_clamp: 0.0,
             lod_max_clamp: if mipmapped { 4.0 } else { 0.0 },
             ..Default::default()
@@ -5454,6 +5803,24 @@ impl App {
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: camera_buffer.as_entire_binding(),
+                },
+            ],
+        });
+        let terrain_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("padded terrain atlas bind"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&padded_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -6040,6 +6407,7 @@ impl App {
                         mesh,
                         self.sky_subtraction,
                         self.light_dimension,
+                        mipmapped,
                     )?,
                 );
             }
@@ -6075,6 +6443,9 @@ impl App {
             depth: dep,
             bind,
             terrain_texture: tex,
+            padded_terrain_texture,
+            terrain_bind,
+            terrain_mipmapped: mipmapped,
             mob_binds,
             gui_bind,
             icons_bind,
@@ -6383,34 +6754,33 @@ impl App {
                 mob_render::MAX_VIEWER_MOB_VERTICES
             );
         }
-        let Some(g) = self.gpu.as_mut() else { return };
         // Native `ji.a()V` runs once per rendered frame: tick every `aw`,
-        // then upload its tile block to mip 0 (`aw.a(ji)V`). The viewer
-        // sampler clamps LOD to 0, so no mip is regenerated. `aw.c` stays
-        // false: the viewer has no fancy-graphics setting.
-        for tile in self.texture_animation.tick_frame(&mut self.atlas) {
-            g.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &g.terrain_texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d {
-                        x: tile.x,
-                        y: tile.y,
-                        z: 0,
-                    },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &tile.image,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(16 * 4),
-                    rows_per_image: Some(16),
-                },
-                wgpu::Extent3d {
-                    width: 16,
-                    height: 16,
-                    depth_or_array_layers: 1,
-                },
+        // then upload its tile block (`aw.a(ji)V`). Both atlas copies rebuild
+        // the whole mip chain of each animated tile so no level keeps a stale
+        // frame; `aw.c` stays false: the viewer has no fancy-graphics setting.
+        let animated = self.texture_animation.tick_frame(&mut self.atlas);
+        let mut native_writes = Vec::new();
+        let mut padded_writes = Vec::new();
+        for tile in &animated {
+            let (tile_x, tile_y) = (tile.x / NATIVE_TILE_SIZE, tile.y / NATIVE_TILE_SIZE);
+            native_writes.extend(self.atlas_mips.update_tile(tile_x, tile_y, &tile.image));
+            padded_writes.extend(self.terrain_atlas.update_tile(tile_x, tile_y, &tile.image));
+        }
+        let Some(g) = self.gpu.as_mut() else { return };
+        for write in native_writes {
+            upload_atlas_subregion(
+                &g.queue,
+                &g.terrain_texture,
+                &self.atlas_mips.levels[write.level as usize],
+                write,
+            );
+        }
+        for write in padded_writes {
+            upload_atlas_subregion(
+                &g.queue,
+                &g.padded_terrain_texture,
+                &self.terrain_atlas.levels[write.level as usize],
+                write,
             );
         }
         let dropped_buffer = (!dropped_vertices.is_empty()).then(|| {
@@ -7004,12 +7374,23 @@ impl App {
                         multiview_mask: None,
                     });
                     p.set_pipeline(&g.pipeline);
-                    p.set_bind_group(0, &g.bind, &[]);
+                    // The opt-in mipmapped terrain path uses the padded atlas;
+                    // every other draw keeps the native 256x256 atlas bind.
+                    p.set_bind_group(
+                        0,
+                        if g.terrain_mipmapped {
+                            &g.terrain_bind
+                        } else {
+                            &g.bind
+                        },
+                        &[],
+                    );
                     for section in g.section_meshes.values() {
                         p.set_vertex_buffer(0, section.vertex.slice(..));
                         p.set_index_buffer(section.index.slice(..), wgpu::IndexFormat::Uint32);
                         p.draw_indexed(0..section.index_count, 0, 0..1);
                     }
+                    p.set_bind_group(0, &g.bind, &[]);
                     // Textured mobs use the opaque terrain pipeline (alpha
                     // discard, no blend) after terrain and before dropped items.
                     if mob_fits && mob_vertex_count > 0 {
@@ -8066,11 +8447,13 @@ mod tests {
         assert!(super::difficulty_from_options("difficulty:bad\n").is_err());
     }
     use super::{
-        ChunkFluidMeshCache, FluidMesh, LightDimension, Mesh, SectionMeshCache, Vertex,
-        build_atlas_mips, captured_horizontal_water_edit, captured_seed_action_for_edit,
-        fluid_frame_upload_bytes, interaction_shape, local_world_manifest_path,
-        native_packed_vertex_color, preferred_surface_format, saved_vertex_brightness,
-        sort_fluid_quad_indices, srgb_to_linear, sync_edited_blocks,
+        ATLAS_MIP_LEVELS, ChunkFluidMeshCache, FluidMesh, LightDimension, Mesh, NATIVE_TILE_SIZE,
+        NativeAtlasMips, PADDED_ATLAS_DIMENSION, PADDED_TILE_GUTTER, PADDED_TILE_PITCH,
+        PaddedAtlas, SectionMeshCache, Vertex, build_atlas_mips, captured_horizontal_water_edit,
+        captured_seed_action_for_edit, downsample_half, fluid_frame_upload_bytes,
+        interaction_shape, local_world_manifest_path, native_packed_vertex_color,
+        preferred_surface_format, saved_vertex_brightness, sort_fluid_quad_indices, srgb_to_linear,
+        sync_edited_blocks,
     };
     use beta_core::{
         block::{BlockEdit, BlockScene, BlockSceneBounds, BlockSceneChunk, RayShape},
@@ -9281,5 +9664,188 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn padded_atlas_geometry_matches_beta_view_constants() {
+        assert_eq!(PADDED_ATLAS_DIMENSION as f32, beta_view::TERRAIN_ATLAS_SIZE);
+        assert_eq!(PADDED_TILE_PITCH as f32, beta_view::TERRAIN_TILE_PITCH);
+        assert_eq!(PADDED_TILE_GUTTER as f32, beta_view::TERRAIN_TILE_GUTTER);
+        assert_eq!(ATLAS_MIP_LEVELS, beta_view::TERRAIN_MIP_LEVELS);
+        assert_eq!(PADDED_ATLAS_DIMENSION, 16 * PADDED_TILE_PITCH);
+        assert_eq!(PADDED_TILE_PITCH, 16 + 2 * PADDED_TILE_GUTTER);
+    }
+
+    fn native_test_atlas() -> image::RgbaImage {
+        let mut atlas = image::RgbaImage::new(256, 256);
+        for tile_y in 0..16_u32 {
+            for tile_x in 0..16_u32 {
+                let color = image::Rgba([(tile_x + tile_y * 16) as u8, 80, 160, 255]);
+                for y in 0..16 {
+                    for x in 0..16 {
+                        atlas.put_pixel(tile_x * 16 + x, tile_y * 16 + y, color);
+                    }
+                }
+            }
+        }
+        atlas
+    }
+
+    #[test]
+    fn padded_atlas_centers_are_native_tiles_and_gutters_clone_edges() {
+        let native = native_test_atlas();
+        let padded = PaddedAtlas::from_native(&native);
+        let base = &padded.levels[0];
+        assert_eq!(base.dimensions(), (512, 512));
+        for tile_y in 0..16_u32 {
+            for tile_x in 0..16_u32 {
+                for y in 0..32_u32 {
+                    for x in 0..32_u32 {
+                        // The 16x16 native tile sits at local 8..24; every
+                        // gutter texel repeats the nearest tile edge.
+                        let sx = x.saturating_sub(8).min(NATIVE_TILE_SIZE - 1);
+                        let sy = y.saturating_sub(8).min(NATIVE_TILE_SIZE - 1);
+                        assert_eq!(
+                            *base.get_pixel(tile_x * 32 + x, tile_y * 32 + y),
+                            *native.get_pixel(tile_x * 16 + sx, tile_y * 16 + sy),
+                            "cell ({tile_x},{tile_y}) local ({x},{y})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn padded_atlas_mips_never_mix_neighbouring_tiles() {
+        let padded = PaddedAtlas::from_native(&native_test_atlas());
+        assert_eq!(padded.levels.len(), ATLAS_MIP_LEVELS as usize);
+        for (level, mip) in padded.levels.iter().enumerate() {
+            let pitch = PADDED_TILE_PITCH >> level as u32;
+            assert_eq!(mip.dimensions(), (512 >> level, 512 >> level));
+            for tile_y in 0..16_u32 {
+                for tile_x in 0..16_u32 {
+                    let expected = image::Rgba([(tile_x + tile_y * 16) as u8, 80, 160, 255]);
+                    for y in 0..pitch {
+                        for x in 0..pitch {
+                            assert_eq!(
+                                *mip.get_pixel(tile_x * pitch + x, tile_y * pitch + y),
+                                expected,
+                                "level {level} cell ({tile_x},{tile_y}) local ({x},{y})"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn padded_atlas_animation_rebuilds_one_cell_and_leaves_others_identical() {
+        let mut padded = PaddedAtlas::from_native(&native_test_atlas());
+        let before = padded.levels.clone();
+        let image: [u8; 1024] = std::array::from_fn(|index| (index % 251) as u8);
+        let writes = padded.update_tile(3, 7, &image);
+        assert_eq!(writes.len(), ATLAS_MIP_LEVELS as usize);
+        for (level, write) in writes.iter().enumerate() {
+            assert_eq!(write.level, level as u32);
+            assert_eq!(write.x, 3 * (PADDED_TILE_PITCH >> level as u32));
+            assert_eq!(write.y, 7 * (PADDED_TILE_PITCH >> level as u32));
+            assert_eq!(write.size, PADDED_TILE_PITCH >> level as u32);
+        }
+        // The whole cell, gutters included, is the animated image.
+        for y in 0..PADDED_TILE_PITCH {
+            for x in 0..PADDED_TILE_PITCH {
+                let sx = x
+                    .saturating_sub(PADDED_TILE_GUTTER)
+                    .min(NATIVE_TILE_SIZE - 1);
+                let sy = y
+                    .saturating_sub(PADDED_TILE_GUTTER)
+                    .min(NATIVE_TILE_SIZE - 1);
+                let index = ((sy * 16 + sx) * 4) as usize;
+                assert_eq!(
+                    padded.levels[0].get_pixel(3 * 32 + x, 7 * 32 + y).0,
+                    [
+                        image[index],
+                        image[index + 1],
+                        image[index + 2],
+                        image[index + 3]
+                    ]
+                );
+            }
+        }
+        // Every level outside that cell is byte-identical after the tick.
+        for (level, mip) in padded.levels.iter().enumerate() {
+            let pitch = PADDED_TILE_PITCH >> level as u32;
+            let (cell_x, cell_y) = (3 * pitch, 7 * pitch);
+            for y in 0..mip.height() {
+                for x in 0..mip.width() {
+                    if (cell_x..cell_x + pitch).contains(&x)
+                        && (cell_y..cell_y + pitch).contains(&y)
+                    {
+                        continue;
+                    }
+                    assert_eq!(
+                        *mip.get_pixel(x, y),
+                        *before[level].get_pixel(x, y),
+                        "level {level} at ({x},{y})"
+                    );
+                }
+            }
+        }
+        // Incremental updates equal a full rebuild from the updated base.
+        let mut rebuilt = vec![padded.levels[0].clone()];
+        for _ in 1..ATLAS_MIP_LEVELS {
+            rebuilt.push(downsample_half(rebuilt.last().expect("previous level")));
+        }
+        assert_eq!(padded.levels, rebuilt);
+    }
+
+    #[test]
+    fn native_atlas_animation_rebuilds_one_tile_and_leaves_others_identical() {
+        let mut mips = NativeAtlasMips::from_base(&native_test_atlas());
+        let before = mips.levels.clone();
+        let image: [u8; 1024] = std::array::from_fn(|index| (index % 251) as u8);
+        let writes = mips.update_tile(3, 7, &image);
+        assert_eq!(writes.len(), 5);
+        for (level, write) in writes.iter().enumerate() {
+            let size = 16_u32 >> level as u32;
+            assert_eq!(write.level, level as u32);
+            assert_eq!((write.x, write.y, write.size), (3 * size, 7 * size, size));
+        }
+        for y in 0..16_u32 {
+            for x in 0..16_u32 {
+                let index = ((y * 16 + x) * 4) as usize;
+                assert_eq!(
+                    mips.levels[0].get_pixel(3 * 16 + x, 7 * 16 + y).0,
+                    [
+                        image[index],
+                        image[index + 1],
+                        image[index + 2],
+                        image[index + 3]
+                    ]
+                );
+            }
+        }
+        // Every level outside that tile is byte-identical after the tick.
+        for (level, mip) in mips.levels.iter().enumerate() {
+            let size = 16_u32 >> level as u32;
+            let (tile_x, tile_y) = (3 * size, 7 * size);
+            for y in 0..mip.height() {
+                for x in 0..mip.width() {
+                    if (tile_x..tile_x + size).contains(&x) && (tile_y..tile_y + size).contains(&y)
+                    {
+                        continue;
+                    }
+                    assert_eq!(
+                        *mip.get_pixel(x, y),
+                        *before[level].get_pixel(x, y),
+                        "level {level} at ({x},{y})"
+                    );
+                }
+            }
+        }
+        // Incremental updates equal a full tile-isolated rebuild.
+        assert_eq!(mips.levels, build_atlas_mips(&mips.levels[0]));
     }
 }
