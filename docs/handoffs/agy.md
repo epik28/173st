@@ -54,6 +54,143 @@
   но с другими сигнатурами и контекстом — не byte-identical, не трогался.
 - Следующий шаг: координатор сливает этот коммит в `codex/verification`;
   далее остальные M2-cleanup модули viewer по волнам.
+## MODULARIZE-001-C4 — `loader.rs` → `loader/` module tree (эта сессия)
+
+- Задача: `MODULARIZE-001` работа C4 только. Worktree
+  `/home/andrew/173st/modularize-c04`, ветка `agents/modularize-c04`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. Чужие worktree/refs/status
+  не трогались; `docs/tasks/status/agy.json` не изменялся. `config/local.toml`
+  присутствует.
+- **SHA коммита с кодом: `09dda817dba1678b7d75edc64f30667430fb95e6`**
+  (`MODULARIZE-001-C4: split loader.rs into loader/ module tree`). Этот handoff
+  зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью: `docs/tasks/MODULARIZE-001.md`, `AGENTS.md`,
+  `docs/workflow.md`.
+
+### Инвентаризация до (3140 строк)
+
+| строки | элемент |
+| --- | --- |
+| 1–5 | module docs |
+| 7–21 | `use std`, `use beta_core`, `use beta_view`, `use sha2` |
+| 23–52 | `TERRAIN_SHA256`, `WORLD_MARKER`, `REGION_MARKER`, `FILES` |
+| 54–61 | `PreviewSourcePin` |
+| 63–94 | `ProbeError` + `Display`/`Error`/`From<io::Error>` |
+| 96–109 | `State`, `Neighbor` |
+| 111–124 | `ParsedScene`, `LoadedSceneInputs` |
+| 126–134 | `read_regular` |
+| 136–187 | `validate_copy` |
+| 189–282 | `validate_preview_copy` |
+| 284–378 | `validate_selected_world_copy` |
+| 380–390 | `valid_region_filename` |
+| 392–407 | `validate_terrain` |
+| 409–471 | `parse_scene` |
+| 473–496 | `parse_spawn_window` |
+| 498–543 | `load_scene` |
+| 545–551 | `required_region_coords` |
+| 553–563 | `load_scene_from_selected_files` |
+| 565–568 | `probe` |
+| 570–626 | `probe_with_files` |
+| 628–635 | `load_scene_inputs` |
+| 637–648 | `load_scene_from_files` |
+| 650–674 | `load_scene_for_preview_with_edit_data`, `load_scene_for_selected_world_with_edit_data` |
+| 676–716 | четыре `load_scene_for_viewer*` |
+| 718–726 | `light_dimension` |
+| 728–955 | `observed_rows`, `visibility`, `mapping_for_state`, `mapping_registry`, `native_registry` |
+| 957–966 | `run_args` |
+| 968–1002 | `run_preview_args` |
+| 1004–1006 | `sha256_hex` |
+| 1008–2677 | `NATIVE_REGISTRY` (raw string, 1670 строк) |
+| 2679–3140 | `mod tests`: 14 тестов |
+
+### Раскладка после
+
+- `loader/mod.rs` (129): docs, `mod`, `pub use` публичного API (пути
+  `loader::X` сохранены), общие `WORLD_MARKER`/`REGION_MARKER`/`FILES`,
+  `PreviewSourcePin`, `ProbeError` + impls, `ParsedScene`, `LoadedSceneInputs`,
+  `read_regular`, `sha256_hex`, `#[cfg(test)] mod tests`.
+- `loader/strict.rs` (141): исторический strict-протокол — `validate_copy`,
+  `probe`, `probe_with_files`, `run_args`.
+- `loader/preview.rs` (158): `validate_preview_copy`,
+  `load_scene_for_preview_with_edit_data`, `run_preview_args`.
+- `loader/selected_world.rs` (172): `validate_selected_world_copy`,
+  `valid_region_filename`, `parse_spawn_window`,
+  `load_scene_from_selected_files`,
+  `load_scene_for_selected_world_with_edit_data`.
+- `loader/scene.rs` (230): `TERRAIN_SHA256`, `validate_terrain`, `parse_scene`,
+  `load_scene`, `required_region_coords`, `load_scene_inputs`,
+  `load_scene_from_files`, четыре `load_scene_for_viewer*`, `light_dimension`.
+- `loader/registry.rs` (1924): `State`, `Neighbor`, `observed_rows`,
+  `visibility`, `mapping_for_state`, `mapping_registry`, `native_registry`,
+  `NATIVE_REGISTRY`.
+- `loader/tests/{mod,preview,selected_world,scene,registry}.rs`: 14 тестов
+  по доменам (2 + 2 + 3 + 2 + 5).
+
+Видимость: элементы подмодулей, нужные соседним модулям или тестам, помечены
+`pub(super)`; поля `State`/`Neighbor` тоже `pub(super)` (тесты конструируют их
+литералами). Общие элементы `mod.rs` остаются приватными — дочерние модули их
+видят. Публичный API не менялся: `pub use` в `mod.rs` сохраняет все прежние
+пути `loader::X`.
+
+### Строки по файлам
+
+| файл | до | после |
+| --- | ---: | ---: |
+| `loader.rs` | 3140 | — (удалён) |
+| `loader/mod.rs` | — | 129 |
+| `loader/strict.rs` | — | 141 |
+| `loader/preview.rs` | — | 158 |
+| `loader/selected_world.rs` | — | 172 |
+| `loader/scene.rs` | — | 230 |
+| `loader/registry.rs` | — | 1924 |
+| `loader/tests/mod.rs` | — | 26 |
+| `loader/tests/preview.rs` | — | 62 |
+| `loader/tests/selected_world.rs` | — | 89 |
+| `loader/tests/scene.rs` | — | 31 |
+| `loader/tests/registry.rs` | — | 286 |
+| итого | 3140 | 3248 |
+
+### Тесты
+
+- `loader`: 14 тестов до и 14 после, имена функций не менялись; полные пути
+  теперь `loader::tests::<домен>::<имя>`.
+- Весь `beta-viewer --all-targets`: 574 passed, 0 failed, 3 ignored до и после.
+
+### Команды и результаты (финальное дерево)
+
+```bash
+cargo test --locked --offline -p beta-viewer --all-targets
+# все наборы ok; 574 passed, 0 failed, 3 ignored; loader 14/14
+
+cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
+# Finished `dev` profile ... без предупреждений
+
+cargo fmt --all -- --check
+# exit 0
+
+git diff --check
+# exit 0
+```
+
+### Ограничения
+
+- `loader/registry.rs` остался крупным (1924 строки): `NATIVE_REGISTRY` —
+  единый raw-string const на 1670 строк; его дробление меняло бы данные/код.
+- Полные пути тестов получили префикс домена; имена тестовых функций и их
+  количество не менялись.
+- В двух тестах `include_str!` путь к фикстурам удлинён на два уровня
+  (`../../../../../tests/fixtures/view/...`), иначе после переезда в
+  `src/loader/tests/` путь не разрешается.
+- Добавлены только `use`/`mod`/`pub use` и `pub(super)`-видимость; rustfmt
+  переформатировал пару сигнатур после добавления `pub(super)`. Логика не
+  менялась; каждый перемещённый блок сверен как точная подстрока в файле
+  назначения, оставшиеся отличия — только перечисленные выше.
+- Полный `tools/check.py` не запускался по указанию задачи.
+
+### Следующий шаг
+
+Координатор проверяет коммит `09dda81` и сливает `agents/modularize-c04` в
+main. Других работ MODULARIZE-001 эта сессия не выполняла.
 
 ## MODULARIZE-001-C2 — `mob.rs` → `mob/` module tree (эта сессия)
 
