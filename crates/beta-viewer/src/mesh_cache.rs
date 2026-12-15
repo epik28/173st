@@ -1,5 +1,10 @@
+use std::collections::BTreeMap;
+
+use beta_core::{chunk::split_block_coord, light::LightDimension};
+use beta_view::{Mesh, Scene, SceneChunk, fluid::Mesh as FluidMesh};
+use wgpu::util::DeviceExt;
+
 use crate::render::{native_packed_vertex_color, saved_vertex_brightness};
-use crate::*;
 pub(crate) fn section_mesh_stats(cache: &SectionMeshCache) -> (usize, usize) {
     cache.values().fold((0, 0), |(faces, unsupported), mesh| {
         (
@@ -108,7 +113,7 @@ pub(crate) fn fluid_cache_changed(
         })
 }
 
-pub(crate) type ChunkPortalMeshCache = BTreeMap<(i32, i32), Mesh>;
+type ChunkPortalMeshCache = BTreeMap<(i32, i32), Mesh>;
 
 /// Fully prepared portal pass state; published only after the edit succeeds.
 pub(crate) struct PreparedPortal {
