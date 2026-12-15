@@ -1,5 +1,90 @@
 # Отчёт Gemini / agy
 
+## MODULARIZE-001-B05 — `BlockScene` и его состояние → `block/scene.rs` (эта сессия)
+
+- Задача: `MODULARIZE-001-B05` только (B06 не выполнялся). Worktree
+  `/home/andrew/173st/modularize-b01`, ветка `agents/modularize-b01`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. B04 принят координатором;
+  чужие worktree/refs/status не трогались; `docs/tasks/status/agy.json` не
+  изменялся (владение этой сессии его не включает).
+- **SHA коммита с кодом: `5d6576d55088bdac9af977dd9a78d7c903b4b054`**
+  (`MODULARIZE-001-B05: move BlockScene into block/scene.rs`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны: `docs/tasks/MODULARIZE-001.md` (B05 и разбор `block.rs`),
+  `AGENTS.md`, `docs/workflow.md`, `docs/handoffs/agy.md`;
+  `config/local.toml` присутствует.
+- Файлы: `crates/beta-core/src/block/mod.rs`,
+  `crates/beta-core/src/block/scene.rs`, этот handoff. Другие крейты/файлы не
+  менялись; `beta-viewer` только проверен сборкой.
+
+### Что сделано
+
+- Из `block/mod.rs` в `block/scene.rs` перенесены **байт-в-байт** (сверено
+  `diff`, пустой) строки 25–188: `struct BlockScene` и `impl BlockScene` с
+  `new`, `bounds`, `revision`, `source_height_map`, `block`,
+  `apply_block_states`, `torches_losing_support` — 164 строки.
+- Единственные правки перенесённого кода: поля `BlockScene` (`bounds`,
+  `chunks`, `revision`) стали `pub(super)` — к ним обращаются sibling-модули
+  `raycast` (`bounds`), `edit` и `relight` (`chunks`, `revision`), а раньше они
+  были приватны в одном файле. Это внутренняя видимость `block`, публичный API
+  не менялся: поля остаются скрытыми снаружи.
+- `mod.rs` теперь содержит docs, константы, объявления модулей, реэкспорты и
+  тесты: добавлен `pub use scene::BlockScene;` (путь `beta_core::block::BlockScene`
+  сохранён), удалены ставшие ненужными импорты `std::collections` и
+  `crate::chunk` (в тестовый модуль добавлен
+  `use crate::chunk::{BlockData, ChunkData, split_block_coord};`).
+- `scene.rs` импортирует `BTreeMap`/`BTreeSet`, `BlockData`/`ChunkData`/
+  `split_block_coord` и `super::{BlockEdit, BlockError, BlockSceneBounds,
+  BlockSceneChunk, FullCubeStates}`.
+- Тесты не редактировались, кроме одного `use`; 31 тест остаётся в `mod.rs`.
+
+### Строки
+
+- До: `mod.rs` 2078 + `scene.rs` 1 + `edit.rs` 281 + `raycast.rs` 305 +
+  `relight.rs` 592 = 3257.
+- После: `mod.rs` 1911 + `scene.rs` 172 + `edit.rs` 281 + `raycast.rs` 305 +
+  `relight.rs` 592 = 3261 (+4: 164 строки перенесены, остальное — заголовок
+  scene.rs и правки импортов/реэкспорта в mod.rs). В `mod.rs` осталось ~24
+  строки каркаса модуля, остальное (>1880) — тестовый модуль до B06.
+
+### Команды и результаты
+
+```text
+cargo test --locked --offline -p beta-core --all-targets
+  → PASS, exit 0 (78 test-target summary, все ok; block::tests 31/31,
+    имена совпадают с baseline)
+cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+git diff --check
+  → PASS, exit 0
+cargo check --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0 (публичные пути beta_core::block::* сохранены)
+git diff -M --stat --summary (до коммита)
+  → scene.rs +171, mod.rs −171 минус правки импортов; rename нет
+    (mod.rs остаётся), перенос подтверждён побайтовым diff диапазона 25–188
+```
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением).
+
+### Ограничения
+
+- 31 тест ещё в `mod.rs`; их разнесение по `block/tests/**` — B06.
+- При частичном переносе git не показывает rename; доказательство перемещения —
+  побайтовое сравнение диапазона.
+- Поля `BlockScene` теперь `pub(super)` внутри `block` (внутренняя видимость,
+  не публичный API).
+
+### Следующий шаг
+
+B06: тесты `block/mod.rs` → `block/tests/{scene,raycast,edit,relight}.rs` с
+общим `block/tests/mod.rs` (перенести и их `use`-импорты: `geometry::{Aabb,
+Vec3}`, `chunk::{BlockData, ChunkData, split_block_coord}`,
+`super::raycast::face_offset`); после этого `mod.rs` станет только docs +
+константы + объявления + реэкспорты. Координатору: принять
+`5d6576d55088bdac9af977dd9a78d7c903b4b054` и этот handoff.
+
 ## MODULARIZE-001-B04 — break/place/set_block → `block/edit.rs` (эта сессия)
 
 - Задача: `MODULARIZE-001-B04` только (B05–B06 не выполнялись). Worktree
