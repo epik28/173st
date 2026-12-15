@@ -1,5 +1,153 @@
 # Отчёт Gemini / agy
 
+## PRESENT-004-A02 — viewer overlay resources и draw path (эта сессия)
+
+- Задача: `PRESENT-004-A02` только (C02 не выполнялся). Worktree
+  `/home/andrew/173st/present004-a02`, ветка `agents/present004-a02`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. Предпосылки
+  `PRESENT-004-C01` (audit/fixtures) и `PRESENT-004-A01`
+  (`crates/beta-viewer/src/hud_overlay.rs`, 21/21 и 48/48 bit-exact)
+  приняты и не переоткрывались: их контракты и fixtures не изменялись
+  (`layout.tsv` SHA-256
+  `967f87a9bafda7555e1c4dd14cb969b93ed2577222169d1daddfa3a16f852f98`,
+  `vignette.tsv` `b420f2612c0e6173178871fdb719f31d6d2cc6c097e33eceb90bbdace991f587`,
+  `audit.json` `020e698c5ec866a92d7123c4f6b4f3f8985951e8392c5d332731ae4c427cd9d9`,
+  `provenance.md` `91f573edb33fe7f805a01d924d944daef08ff0a196e763b16ae39cbb0fff2187`
+  — совпадают с пинами C01). Чужие worktree/refs/status не трогались;
+  `docs/tasks/status/agy.json` не изменялся (владение этой сессии его не
+  включает).
+- **SHA коммита с кодом: `f06f93b8cd32b95c4654e43be07fe98779f9f9f3`**
+  (`PRESENT-004-A02: viewer overlay resources and draw path`). Этот handoff
+  зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью `docs/tasks/PRESENT-004.md` (раздел A02), `AGENTS.md`,
+  `docs/workflow.md`, handoff C01 в `docs/handoffs/codex.md`, handoff A01 в
+  `docs/handoffs/agy.md`, `config/local.toml`, `hud.rs`, `hud_overlay.rs`,
+  HUD/GPU-части `main.rs`, `menu.rs` (`Layout::with_gui_scale`),
+  `shader.wgsl` и `tests/fixtures/hud_overlay/*` (только чтение).
+- Файлы: `crates/beta-viewer/src/hud.rs`, `crates/beta-viewer/src/main.rs`,
+  этот handoff. Зависимости, `Cargo.toml`, `Cargo.lock`, `shader.wgsl`,
+  fixtures и принятые модули не менялись.
+
+### Что сделано
+
+`hud.rs`:
+
+- `OVERLAY_TEXTURE_DIMENSIONS = (256, 256)`, `VIGNETTE_SHA256 =
+  528f3cca…db71`, `PUMPKINBLUR_SHA256 = 621a2379…ce0c`.
+- `load_overlay_atlases(&Path) -> Result<(RgbaImage, RgbaImage)>`: читает
+  закреплённый JAR, проверяет его SHA, извлекает `misc/vignette.png` и
+  `misc/pumpkinblur.png` в память существующим `extract_zip_resource`,
+  проверяет SHA каждого PNG и 256x256 через `decode_atlas_sized`. Неверный
+  JAR, отсутствующий/изменённый ресурс или размер — ошибка; на диск ничего
+  не пишется.
+- `gui_scale`: снят cap `scale < 4`; остался целочисленный цикл
+  `width/(scale+1) >= 320 && height/(scale+1) >= 240` с нативным пределом
+  `scale < 1000` (`qq` auto = 1000). Существующие HUD-001 assertions не
+  менялись.
+- Новые тесты: матрица `(320,240)=1 (854,480)=2 (1280,720)=3 (1281,721)=3
+  (1920,1080)=4 (2560,1440)=6 (3840,2160)=9 (320000,240000)=1000` с
+  cross-check `crate::menu::Layout::with_gui_scale(w,h,0)`; cross-check
+  каждого из 6 viewport `layout.tsv`; загрузка обоих overlay-атласов из JAR
+  (skip без JAR) с проверкой отказа на изменённые байты и ненативный размер.
+
+`main.rs`:
+
+- Оба атласа загружаются на старте и хранятся в `App` (`vignette_atlas`,
+  `pumpkinblur_atlas`), добавлено поле `vignette: hud_overlay::Vignette`.
+- Linear sampler (`mag/min = Linear`, без мипмапов, wrap REPEAT как дефолт
+  GL; native `ji.k = true` выбирает `GL_LINEAR`) и отдельные bind groups для
+  обеих текстур.
+- `vignette_pipeline`: существующие `vs_hud_cube`/`fs_hud_cube`, blend
+  color `{Zero, OneMinusSrc, Add}`, alpha `{Zero, One, Add}` (native
+  `glBlendFunc(0, 769)`); pumpkin blur рисуется через существующий
+  `hud_cube_pipeline` (`ALPHA_BLENDING`). `shader.wgsl` не менялся.
+- Один 12-вершинный `overlay_vertex` буфер (28-байтный `OverlayVertex`):
+  виньетка 0..6, pumpkin blur 6..12.
+- В `show_hud` перед hotbar в нативном порядке: виньетка всегда (native
+  `kv.j` default true), затем pumpkin blur при gate. Hide-GUI фиксирован
+  false; настройки fancy graphics нет.
+- Состояние: `Vignette::tick(brightness)` ровно один раз за отрендеренный
+  кадр и только когда HUD рисуется; brightness =
+  `sample_brightness(block_light, sky_light, sky_subtraction, 0,
+  light_dimension)` блока камеры. Это ограниченная аппроксимация
+  `sn.a(F)F`: интерполяция по глазам, bounding-box правило и нативный
+  минимум яркости не заявляются.
+- Pumpkin gate: helmet из `fall_health.slots[3].id`, `PUMPKIN_ITEM_ID = 86`
+  (`uu.bb.bn`). `ArmorPiece` принимает только 298..=317, поэтому pumpkin
+  helmet сегодня непредставим: ветка реализована и покрыта unit-тестом, но
+  не может сработать до будущей карточки armor model.
+- Новые тесты: logical→clip преобразование quad (углы, UV, tint, нулевой
+  viewport) и gate по `slots[3]` (None, 298 → false; литерал 86 → true;
+  87 → false).
+
+### Команды и результаты
+
+```text
+cargo test --locked --offline -p beta-viewer --all-targets
+  → PASS: lib 160 passed, bin 273 passed (3 ignored), все integration/
+    example targets без падений, 0 failed
+cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0 (после cargo fmt --all)
+git diff --check
+  → PASS, exit 0
+python3 tools/check.py        (на чистом f06f93b8)
+  → PASS, exit 0: Python 638 tests OK (55 skipped); cargo fmt/check/clippy/
+    test --workspace --all-targets и --doc без ошибок
+```
+
+Guarded smoke (pinned-world guard пропустил, окно поднялось):
+
+```text
+env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1280x720x24" \
+  python3 tools/viewer_smoke.py --enter-world --binary target/debug/beta-viewer
+  → result "opened disposable world preview"; chooser 854x480
+    (logical 427x240), игровое окно 1280x720 (gui scale 3, logical 427x240)
+```
+
+```text
+artifacts/viewer-smoke/main-menu.png     854x480  mean 0.180083  sha256 8dd67594de829414153d8096afdbe26d68795ca343856fbcb689feddf5c52ef0
+artifacts/viewer-smoke/world-list.png    854x480  mean 0.0941326 sha256 2f374de2ef7265f5b947dd38035dc819743560bda8754603f404248daa7b0e37
+artifacts/viewer-smoke/world-preview.png 1280x720 mean 0.306118  sha256 3a2fce834067d385f0a30df434700302c998f26c9e6bda8598df53cc68a9fc8c
+```
+
+Viewer log содержит только известный WARN про unsupported saved armor;
+ошибок/паник wgpu нет. Это не pixel parity.
+
+### Что доказано
+
+- Оба оверлей-атласа загружаются из закреплённого JAR с проверкой SHA и
+  размера и отклоняют изменённые данные.
+- `gui_scale` совпадает с нативным `qq`-циклом и с `Layout::with_gui_scale`
+  для всех viewport `layout.tsv`, включая (1920,1080)=4, (2560,1440)=6,
+  (3840,2160)=9; cap 4 больше не ограничивает.
+- Draw path реально исполняется под Xvfb без ошибок валидации: виньетка
+  отдельным pipeline с нативным multiply-blend, pumpkin blur через
+  существующий alpha-pipeline, в нативном порядке до hotbar.
+
+### Ограничения
+
+- Нет pixel parity: содержимое текстур, фильтрация, порядок blend в
+  linear/sRGB output и depth не сравнивались попиксельно.
+- Brightness — приближение по блоку камеры, не `sn.a(F)F`.
+- Pumpkin blur не может сработать: armor model принимает только 298..=317.
+- `Vignette::new()` A01 = `0.0f` (старт ramp-фикстуры), тогда как нативный
+  конструктор `uq` ставит `1.0f`; ramp сходится к тому же target, но первые
+  кадры отличаются.
+- Оверлеи рисуются только при видимом HUD (не поверх inventory/crafting/
+  furnace); hide-GUI фиксирован false.
+- Wrap REPEAT выбран как GL-дефолт; карточка пиннит только `GL_LINEAR`.
+- Chat/debug/record/portal/damage-tint/item-name оверлеи и achievements
+  экран вне scope; единственный native вход — закреплённый JAR.
+
+### Следующий шаг
+
+C02: принять `f06f93b8cd32b95c4654e43be07fe98779f9f9f3` и этот handoff,
+прогнать audit verifier, Rust-тесты, `python3 tools/check.py` и guarded
+smoke, подтвердить неизменность fixtures и принятых HUD-модулей кроме
+bounded `gui_scale` fix.
+
 ## PRESENT-004-A01 — Rust overlay geometry и vignette state (эта сессия)
 
 - Задача: `PRESENT-004-A01` только (A02 и C02 не выполнялись). Worktree
