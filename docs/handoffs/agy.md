@@ -1,5 +1,145 @@
 # Отчёт Gemini / agy
 
+## MODULARIZE-001-B06 — тесты → `block/tests/{mod,scene,raycast,edit,relight}.rs` (эта сессия)
+
+- Задача: `MODULARIZE-001-B06` только. Worktree
+  `/home/andrew/173st/modularize-b01`, ветка `agents/modularize-b01`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. B05 принят координатором;
+  чужие worktree/refs/status не трогались; `docs/tasks/status/agy.json` не
+  изменялся (владение этой сессии его не включает).
+- **SHA коммита с кодом: `32df47f5defde9e91889d4cda7813e41e09dc737`**
+  (`MODULARIZE-001-B06: split block tests into block/tests by domain`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны: `docs/tasks/MODULARIZE-001.md` (B06 и разбор `block.rs`),
+  `AGENTS.md`, `docs/workflow.md`, `docs/handoffs/agy.md`;
+  `config/local.toml` присутствует.
+- Файлы: `crates/beta-core/src/block/mod.rs`,
+  `crates/beta-core/src/block/tests/{mod,scene,raycast,edit,relight}.rs`, этот
+  handoff. Другие крейты/файлы не менялись; `beta-viewer` только проверен сборкой.
+
+### Что сделано
+
+- Все **31 тест** перенесены из `block/mod.rs` без переименований, слияний и
+  удалений; тела и assert'ы не изменялись (проверено скриптом: для каждого теста
+  текст после dedent совпадает с исходным, кроме путей `include_str!`).
+- Группировка по модулю, который тест проверяет:
+  - `tests/raycast.rs` — 12: `cactus_ray_and_neighbor_break_match_native`,
+    `stairs_native_ray_and_break_use_full_selection_cube`,
+    `door_ray_bounds_match_native_fixture_and_raycast`,
+    `ray_hits_all_six_faces_and_reports_the_exact_full_cube_cell`,
+    `native_c01_segments_match_faces_ties_open_endpoints_and_unsupported_slab`,
+    `segment_rejects_a_voxel_path_that_exceeds_the_cell_visit_budget`,
+    `ray_supports_negative_world_coordinates_and_rejects_unknown_shapes_explicitly`,
+    `ray_enforces_five_block_reach_ties_misses_and_unloaded_cells`,
+    `sapling_raycast_matches_native_axis_probes`,
+    `wheat_raycast_matches_native_axis_probes`,
+    `torch_raycast_matches_native_axis_probes_and_break_clears_emitted_light`,
+    `construction_and_rays_reject_invalid_bounds_and_nonfinite_vectors`;
+  - `tests/edit.rs` — 12: `places_supported_inventory_block_variants`,
+    `torch_placement_matches_native_client_fixture`,
+    `breaking_sapling_requires_matching_current_state`,
+    `breaking_wheat_requires_matching_current_state`,
+    `edits_are_atomic_validated_and_report_chunks_to_rebuild`,
+    `tallgrass_break_removes_supported_variants_and_rejects_stale_hits`,
+    `tallgrass_placement_matches_every_captured_action_row`,
+    `tallgrass_placement_keeps_target_when_adjacent_cell_is_occupied`,
+    `corner_edits_mark_diagonal_chunk_dirty_for_neighbor_sampling`,
+    `three_sequential_breaks_keep_each_in_memory_edit_and_advance_revision`,
+    `placement_rejects_unloaded_and_stale_hits_without_partial_mutation`,
+    `placement_at_native_build_height_limit_is_rejected_atomically`;
+  - `tests/scene.rs` — 4:
+    `torch_neighbors_are_removed_only_when_loaded_support_is_lost`,
+    `torch_support_removal_matches_native_world_light_and_drop_fixture`,
+    `runtime_block_state_batches_are_atomic_and_advance_one_revision`,
+    `scene_keeps_original_height_snapshot_through_atomic_block_edit`;
+  - `tests/relight.rs` — 3:
+    `relight_queue_limit_is_atomic_and_reports_sorted_dirty_state`,
+    `relight_marks_loaded_neighbor_whose_mesh_samples_changed_light`,
+    `relight_does_not_schedule_unloaded_neighbor_meshes`.
+- Смешанные тесты отнесены по доминирующей функции: cactus/stairs/torch_raycast
+  (ray + break/relight) → raycast; torch support (torches_losing_support +
+  apply/set/relight) → scene; `construction_and_rays...` → raycast (2 из 3
+  проверок — raycast, 1 — `BlockSceneBounds::new`).
+- `tests/mod.rs` содержит общие импорты `use crate::block::*;`,
+  `use crate::chunk::{BlockData, ChunkData};`, `use crate::geometry::Vec3;`,
+  объявления `mod edit; mod raycast; mod relight; mod scene;` и общие helpers
+  `CUBES`, `scene`, `chunk_with`, `ray`. Каждый файл начинается с
+  `use super::*;` и только необходимых ему импортов
+  (`raycast.rs`: `BlockData`, `split_block_coord`, `Aabb`; `edit.rs`:
+  `face_offset`, `BlockData`, `split_block_coord`; `scene.rs`: `BlockData`).
+- `block/mod.rs` теперь 23 строки: docs + `BLOCK_REACH`/`MAX_SCENE_CHUNKS`/
+  `MAX_RAY_STEPS`/`MAX_RELIGHT_CELLS` + `mod types; pub(crate) mod …` +
+  `pub use scene::BlockScene; pub use types::*;` + `#[cfg(test)] mod tests;`.
+- Механическая правка путей: `include_str!("../../../../tests/…")` →
+  `"../../../../../tests/…"` (12 мест: 3 edit, 8 raycast, 1 scene), т.к. файлы
+  стали на каталог глубже.
+
+### Строки по файлам
+
+| файл | до | после |
+| --- | ---: | ---: |
+| `block/mod.rs` | 1911 | 23 |
+| `block/tests/mod.rs` | — | 45 |
+| `block/tests/raycast.rs` | — | 957 |
+| `block/tests/edit.rs` | — | 586 |
+| `block/tests/scene.rs` | — | 233 |
+| `block/tests/relight.rs` | — | 78 |
+| `block/types.rs` | 284 | 284 |
+| `block/scene.rs` | 172 | 172 |
+| `block/edit.rs` | 281 | 281 |
+| `block/raycast.rs` | 305 | 305 |
+| `block/relight.rs` | 592 | 592 |
+
+Итого по `block/`: 3545 → 3556 (+11: заголовки/импорты пяти новых файлов минус
+каркас mod.rs).
+
+### 31/31 тестов
+
+`cargo test -p beta-core --lib -- --list` до и после: 31 тест `block::tests::*`.
+Имена функций (последний сегмент) совпадают 31/31, без переименований; полный
+путь получает сегмент группы (`block::tests::raycast::…`, `edit`, `scene`,
+`relight`) — это следствие раскладки по файлам, предусмотренной планом B06.
+Распределение: raycast 12, edit 12, scene 4, relight 3. Lib-тесты: 295 passed.
+
+### Команды и результаты
+
+```text
+cargo test --locked --offline -p beta-core --all-targets
+  → PASS, exit 0 (78 test-target summary, все ok; lib 295 passed;
+    block::tests 31/31)
+cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+git diff --check
+  → PASS, exit 0
+cargo check --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0 (публичные пути beta_core::block::* сохранены)
+git diff -M --stat --summary (до коммита)
+  → mod.rs −1890, пять новых tests/*.rs (+1899); rename нет
+    (разрез одного файла на пять), тела тестов сверены скриптом
+```
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением).
+
+### Ограничения
+
+- Полные пути тестов изменились на один сегмент группы; имена функций и
+  содержимое тестов — нет.
+- `tests/mod.rs` использует glob `use crate::block::*`, поэтому тесты видят весь
+  публичный API `block`; это осознанно (как в примере назначения).
+- Пути `include_str!` привязаны к глубине файлов; при следующей реорганизации
+  тестов их снова нужно будет править.
+- `block/mod.rs` больше не содержит кода: только документация, константы,
+  объявления и реэкспорты.
+
+### Следующий шаг
+
+Серия B завершена (B01–B06). Следующее по плану — серия A viewer: A01
+(`app.rs`, `save_ui.rs`) после merge `CLIENT-UI-001-A02`, затем волна 1
+(A02–A07) и последующие волны. Координатору: принять
+`32df47f5defde9e91889d4cda7813e41e09dc737` и этот handoff.
+
 ## MODULARIZE-001-B05 — `BlockScene` и его состояние → `block/scene.rs` (эта сессия)
 
 - Задача: `MODULARIZE-001-B05` только (B06 не выполнялся). Worktree
