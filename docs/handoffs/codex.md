@@ -1,5 +1,105 @@
 # Отчёт Codex
 
+## PRESENT-004-C01 — native HUD overlay audit (vignette + pumpkin blur), fixtures и guard-тесты (эта сессия)
+
+- Задача: `PRESENT-004-C01`; ветка `agents/present004-c01`, worktree
+  `/home/andrew/173st/present004-c01`; модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Rust (A01/A02) не выполнялся; чужие worktree/refs/status не трогались.
+- **SHA коммита с кодом/фикстурами/тестами: `25c3d4660a51f7f2e87ce099e970089b700b624d`**
+  (`PRESENT-004-C01: native HUD overlay audit, pinned fixtures and guard tests`); этот
+  handoff зафиксирован следующим коммитом, его SHA выводится из HEAD.
+- Прочитаны полностью `docs/tasks/PRESENT-004.md`, `AGENTS.md`, `docs/workflow.md`,
+  `docs/handoffs/codex.md`. JAR SHA до/после:
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c` (1465375 байт).
+- Файлы: `tools/oracle/hud_overlay_audit.py`,
+  `tests/python/test_hud_overlay_audit.py`,
+  `tests/fixtures/hud_overlay/{layout.tsv,vignette.tsv,audit.json,provenance.md}`, этот
+  handoff. `docs/tasks/status/codex.json` не менялся: записи PRESENT-004 в очереди
+  этого worktree нет (`queue.json` и status не содержат задачи).
+
+### Что сделано
+
+- Верификатор проверяет JAR SHA/size; SHA-256 11 классов P4a (`uq ub qq kv
+  Minecraft px sn nw uu ix iz`), `SourceFile` у каждого, `uq extends ub`, плюс
+  supporting-класс `ji` (`%blur%`-ветка и выбор `GL_LINEAR`); два PNG
+  (`misc/vignette.png`, `misc/pumpkinblur.png`) по SHA, длине, IHDR
+  (256x256, bit depth 8, color type 6), zip method 8, compressed size и CRC-32.
+- Точные окна `javap -p -s -c` (timeout 20 s) для: `(FZII)V`; приватных
+  `(II)V`/`(FII)V`; `ldc` строк `%blur%/misc/{vignette,pumpkinblur}.png`; порядка
+  f32/f64 виньетки (`fsub, fcmpg/ifge, fcmpl/ifle, f2d, fsub, f2d, 0.01d, dmul,
+  dadd, d2f`); blend `(0,769)`, restore `(770,771)` и pumpkin `(770,771)`;
+  всех восьми quad corners с `-90.0d`; gate `kv.A`/`ix.d(3)`/`iz.c`/`uu.bb.bn`;
+  `Minecraft.u()` -> `kv.j`; loop `qq` 320x240 и logical size; call site `px`
+  offset 506; `draw_order` 11 секций с якорями.
+- `layout.tsv`: 6 viewport x 2 overlay x 4 corner = **48 строк**, пересчитаны из
+  закреплённого цикла `qq` (целочисленное деление, `kv.I==0` -> 1000, затем
+  double-деление и `ceil`); corner order `(0,h,u0,v1) (w,h,u1,v1) (w,0,u1,v0)
+  (0,0,u0,v0)`, `z=-90.0d`, `px=lx*scale`.
+- `vignette.tsv`: **21 строка** (initial + 20 тиков; brightness `0.0 x8, 0.5 x4,
+  1.0 x4, 0.25 x4`), raw 8-hex f32 bits, пересчёт из порядка инструкций
+  `uq.a(FII)V`, явно `NOT a native execution`.
+- Строгий разбор TSV: header magic/version/JAR SHA, точный column header,
+  канонические целые, 8-hex lowercase, отказ на duplicate key/tick, точные
+  наборы viewport/overlay/corner, пересчёт scale/logical size/corners/UV и
+  ramp; `audit.json` сравнивается с полностью выведенным из констант manifest
+  (первое расхождение сообщается с путём), `provenance.md` обязан содержать JAR SHA.
+- Найдены и зафиксированы два расхождения черновика карточки с байткодом:
+  HUD call site offset 506 находится в `px.b(F)V`, а не `px.a(FJ)V`; пример
+  `vignette.tsv` в карточке соответствует начальному `c=0.0f`, тогда как
+  конструктор `uq` ставит `c=1.0f` (в audit/manifest оба значения записаны,
+  ramp-пин начинается с 0.0f).
+
+### Команды и результаты
+
+```text
+python3 tools/oracle/hud_overlay_audit.py --jar ../.local/minecraft/client-b1.7.3.jar
+  → PASS: 11 P4a + 1 supporting class hashes, 2 resources, bytecode evidence,
+    48 layout rows and 21 vignette rows
+python3 -m unittest tests.python.test_hud_overlay_audit -v
+  → 28 PASS
+git diff --check
+  → PASS (и staged diff --check перед коммитом)
+```
+
+Полный `python3 tools/check.py` по карточке C01 намеренно не запускался.
+
+### Хеши фикстур
+
+```text
+layout.tsv      967f87a9bafda7555e1c4dd14cb969b93ed2577222169d1daddfa3a16f852f98
+vignette.tsv    b420f2612c0e6173178871fdb719f31d6d2cc6c097e33eceb90bbdace991f587
+audit.json      020e698c5ec866a92d7123c4f6b4f3f8985951e8392c5d332731ae4c427cd9d9
+provenance.md   91f573edb33fe7f805a01d924d944daef08ff0a196e763b16ae39cbb0fff2187
+oracle source   6a9539abfa343e8d084a83002bcbb3ff54018b7ca705afbd54d5a33cd1db3937
+test source     3fcd2b45cbc64c5dadd815ce137115c36a30298e6319b3072ea3b895756c7eb9
+```
+
+### Что доказано
+
+Эталон — закреплённый байткод клиента: хеши всех P4a-классов и обоих ресурсов,
+точные окна инструкций для gate'ов, blend, quad corners, f32/f64 порядка
+виньетки, цикла масштаба и call site. Обе таблицы детерминированно
+пересчитываются из этих фактов, и любой сдвиг строки/заголовка/манифеста
+отклоняется; проходят только фикстуры, совпадающие с закреплённым JAR.
+
+### Ограничения
+
+- Нет native numeric capture оверлеев: приватные методы требуют GL11 и
+  render engine, GL-free точки входа нет; `layout.tsv` и `vignette.tsv` —
+  bytecode-derived, не исполнение на JVM.
+- Нет pixel parity: содержимое текстур, фильтрация, порядок blend и depth не
+  сравнивались попиксельно.
+- `uu.bb.bn` runtime value 86 не перевыводился (static bytecode даёт только
+  поле/класс); brightness-вход `sn.a(F)F` и его аппроксимация относятся к A02.
+- Только pinned client JAR; server JAR, мир и save не читались.
+
+### Следующий шаг
+
+A01: реализовать `crates/beta-viewer/src/hud_overlay.rs` против `vignette.tsv`
+(raw bits, f32/f64 порядок) и `layout.tsv` (corners/UV 28-byte vertex). Затем
+A02: ресурсы, linear sampler и draw path. Координатору: принять
+`25c3d466` и этот handoff.
+
 ## PRESENT-003-C01 — native SoundPool normalization + seeded selection oracle, fixtures и guard-тесты (эта сессия)
 
 - Задача: `PRESENT-003-C01`; ветка `agents/present003-c01`, worktree
