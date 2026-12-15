@@ -1,5 +1,107 @@
 # Отчёт Gemini / agy
 
+## PRESENT-004-A01 — Rust overlay geometry и vignette state (эта сессия)
+
+- Задача: `PRESENT-004-A01` только (A02 и C02 не выполнялись). Worktree
+  `/home/andrew/173st/present004-a01`, ветка `agents/present004-a01`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. Предпосылка
+  `PRESENT-004-C01` принята и не переоткрывалась: fixtures не изменялись
+  (`layout.tsv` SHA-256
+  `967f87a9bafda7555e1c4dd14cb969b93ed2577222169d1daddfa3a16f852f98`,
+  `vignette.tsv` `b420f2612c0e6173178871fdb719f31d6d2cc6c097e33eceb90bbdace991f587`
+  — совпадают с пинами C01; `audit.json`/`provenance.md` не трогались). Чужие
+  worktree/refs/status не трогались; `docs/tasks/status/agy.json` не изменялся
+  (владение этой сессии его не включает).
+- **SHA коммита с кодом: `136f4543646dbc32edc1385c4dddfcfe0b703dae`**
+  (`PRESENT-004-A01: Rust overlay geometry and vignette state`). Этот handoff
+  зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью `docs/tasks/PRESENT-004.md` (раздел A01), `AGENTS.md`,
+  `docs/workflow.md`, `docs/handoffs/codex.md` (отчёт PRESENT-004-C01),
+  `docs/handoffs/agy.md`,
+  `tests/fixtures/hud_overlay/{layout.tsv,vignette.tsv,provenance.md}`.
+- Файлы: новый `crates/beta-viewer/src/hud_overlay.rs`, одна строка
+  `pub mod hud_overlay;` в `crates/beta-viewer/src/lib.rs`, этот handoff.
+  Новых зависимостей нет: bytemuck уже workspace-зависимость (`=1.25.2`);
+  `Cargo.toml`, `Cargo.lock` и fixtures не менялись.
+
+### Что сделано
+
+- `OverlayVertex` (`#[repr(C)]`, `bytemuck::Pod`/`Zeroable`):
+  `position [f32;2]`, `uv [f32;2]`, `tint [f32;3]`; тест фиксирует size 28,
+  align 4, offsets 0/8/16, bytes-round-trip и zeroed.
+- `Vignette { level }` с `new()` (пин-старт `0.0f`, как в `vignette.tsv`;
+  нативный конструктор `uq` ставит `1.0f`), `level()`, `tick(brightness)`,
+  `tint()`, `vertices(width, height)`.
+- `tick` повторяет точный порядок `uq.a(FII)V`: `target = 1.0f - brightness`
+  в f32, кламп сравнениями (эквивалентно `f32::clamp`, который, как и native
+  `fcmpg`/`fcmpl`, возвращает NaN для NaN), `diff = target - level` в f32,
+  затем `level = (f32)((f64)level + (f64)diff * 0.01d)`.
+- `quad_vertices`: native corner order
+  `(0,h,u0,v1) (w,h,u1,v1) (w,0,u1,v0) (0,0,u0,v0)` и expansion в два
+  треугольника `(0,1,2)`, `(0,2,3)`; `pumpkin_blur_vertices` с tint
+  `(1,1,1)`; `pumpkin_blur_visible(hide_gui, helmet_item, pumpkin_item)` =
+  `!hide_gui && helmet_item == Some(pumpkin_item)` (native:
+  `!kv.A && ix.d(3) != null && iz.c == uu.bb.bn`).
+- Нулевой viewport допустим: деления нет, все компоненты конечны.
+- Замечание к черновику карточки: фраза A01-карточки «full-viewport clip quad
+  `(-1,1)..(1,-1)` with UV `(0,0)` top-left» противоречит закреплённым
+  `layout.tsv`/`provenance.md` и отчёту C01: native corners заданы в logical
+  GUI координатах, начиная с `(0,h)` и `v=1`. `(-1,1)..(1,-1)` — это уже
+  clip-space преобразование, которое делает A02. Реализовано по fixture как
+  по источнику истины.
+
+### Команды и результаты
+
+```text
+cargo test --locked --offline -p beta-viewer --lib hud_overlay
+  → PASS: 10 passed, 0 failed (150 filtered out)
+cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+git diff --check
+  → PASS, exit 0
+```
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён
+назначением A01).
+
+### Сравнение с fixture
+
+- `vignette.tsv`: все **21/21 строк** совпали по raw bits (`to_bits`),
+  включая initial row 0. Mutation-тест переворачивает младший бит каждой
+  строки по очереди и требует первого расхождения именно в этой строке.
+- Variant «diff остаётся в f64» (double subtraction без обратного приведения
+  к f32) расходится с пином начиная с tick 6 (тест требует `Some(6)`), т.е.
+  требование карточки «must fail at least one pinned row» выполнено.
+- `layout.tsv`: все **48/48 строк** (6 viewport x 2 overlay x 4 corner)
+  совпали: corner positions `(lx,ly)` и UV `(u,v)` равны как f32; также
+  проверены `px = lx*scale`, `py = ly*scale` и уникальность ключей. Geometry
+  matched bit-exactly.
+- Clamp: `tick(-1.0)` == `tick(0.0)` и `tick(2.0)` == `tick(1.0)` из
+  одинакового состояния; NaN документирован и asserted (sticky, tint NaN).
+- Gate truth table: hide_gui перекрывает pumpkin helmet; None, чужой item id
+  или чужой `pumpkin_item` дают false.
+
+### Ограничения
+
+- Unit-тесты компонента не являются приёмкой; A02 (ресурсы, sampler, draw
+  path, brightness от камеры) не выполнялся, видимого оверлея ещё нет.
+- `Vignette::new()` = `0.0f` соответствует ramp-пину, а не нативному
+  конструктору (`1.0f`); оба значения зафиксированы в provenance C01.
+- Geometry дана в logical GUI coordinates; clip-space преобразование и GUI
+  scale остаются за A02.
+- NaN-входы позиции/размера не моделируются; зафиксировано только требование
+  конечности для нулевого viewport.
+
+### Следующий шаг
+
+A02: подключить `misc/vignette.png`/`misc/pumpkinblur.png` (linear sampler),
+нарисовать оверлеи в `show_hud` перед hotbar, тикать `Vignette` раз в кадр от
+`sample_brightness` камеры и убрать `scale < 4` cap в `gui_scale`.
+Координатору: принять `136f4543646dbc32edc1385c4dddfcfe0b703dae` и этот
+handoff.
+
 ## PRESENT-003-A01 — Rust sound pool: нормализация, выбор записи и события (эта сессия)
 
 - Задача: `PRESENT-003-A01` только (C02 не выполнялся). Worktree
