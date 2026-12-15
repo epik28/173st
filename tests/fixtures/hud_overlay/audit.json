@@ -1,0 +1,440 @@
+{
+  "schema_version": 1,
+  "suite": "hud_overlay",
+  "task": "PRESENT-004-C01",
+  "reference": {
+    "jar": "../.local/minecraft/client-b1.7.3.jar",
+    "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+    "jar_size": 1465375,
+    "jar_source": "PrismLauncher local cache; verified against local Prism metadata",
+    "classes": {
+      "uq": {
+        "entry": "uq.class",
+        "sha256": "b4b61c370315e1ed95b42a24a01112afd7c2d44e387e48adc5e801edd4578f12",
+        "source_file": "SourceFile",
+        "super": "ub"
+      },
+      "ub": {
+        "entry": "ub.class",
+        "sha256": "b06f1cd573e3564c3b6405828a6654218bb9807c694f5a45acaca70f59efb670",
+        "source_file": "SourceFile"
+      },
+      "qq": {
+        "entry": "qq.class",
+        "sha256": "10c63e03905247af1fdc0fd6522e0069948a7735e87a2f8a5d0db65d3cbf03f1",
+        "source_file": "SourceFile"
+      },
+      "kv": {
+        "entry": "kv.class",
+        "sha256": "fd62ebcc36e2f2a1428cb41b2f1f8ebd86fee9855ec1b7f7055ba307d6577102",
+        "source_file": "SourceFile"
+      },
+      "Minecraft": {
+        "entry": "net/minecraft/client/Minecraft.class",
+        "sha256": "db99df969e5f30d01ad4424a4d63d3b1f4a11832055dd291e65d476cfa4c38b3",
+        "source_file": "SourceFile"
+      },
+      "px": {
+        "entry": "px.class",
+        "sha256": "18055a199b913c956e5f816be5195fd86814927a93299b3ca1b913d6070c90fa",
+        "source_file": "SourceFile"
+      },
+      "sn": {
+        "entry": "sn.class",
+        "sha256": "b53107a5bdd5ff92637582aaed4fd49366443a11cba96cef0a6ad719e197b7be",
+        "source_file": "SourceFile"
+      },
+      "nw": {
+        "entry": "nw.class",
+        "sha256": "2facc45feb91d0fea0c5888ac6793a87ffa6e4cdf5b0cc4e418c6c162ca8bf33",
+        "source_file": "SourceFile"
+      },
+      "uu": {
+        "entry": "uu.class",
+        "sha256": "caeaf354357d66fc168c7f03bf62bb6c6a1fe459e9be6b537d4d5d1efabd0845",
+        "source_file": "SourceFile"
+      },
+      "ix": {
+        "entry": "ix.class",
+        "sha256": "03eb35aef64c71087942c5dc8b2849e9b47e9482c97be825895cfc2149b8e009",
+        "source_file": "SourceFile"
+      },
+      "iz": {
+        "entry": "iz.class",
+        "sha256": "3e8a07bf8c43729c8367bab454af876e698505620f230e012432c04e3828d6d6",
+        "source_file": "SourceFile"
+      }
+    },
+    "supporting_classes": {
+      "ji": {
+        "entry": "ji.class",
+        "sha256": "12e7e22d5555a4bc0d433a7c2203ace664c3fdae6e73dc2ae736ee4da6a7b86a",
+        "source_file": "SourceFile",
+        "role": "texture loader %blur% prefix and GL_LINEAR filter selection"
+      }
+    }
+  },
+  "resources": {
+    "misc/vignette.png": {
+      "sha256": "528f3ccada4e3f79a6d1517778f18cf3028b6368ff81c4f51c1596b52058db71",
+      "bytes": 24157,
+      "width": 256,
+      "height": 256,
+      "bit_depth": 8,
+      "color_type": 6,
+      "compress_type": 8,
+      "compress_size": 23133,
+      "crc32": "3b1bd1fe"
+    },
+    "misc/pumpkinblur.png": {
+      "sha256": "621a23795ed4749886bf74f7b5a6cd63a7a8911bad9db72f267ca011e116ce0c",
+      "bytes": 42123,
+      "width": 256,
+      "height": 256,
+      "bit_depth": 8,
+      "color_type": 6,
+      "compress_type": 8,
+      "compress_size": 40940,
+      "crc32": "71dd2f56"
+    }
+  },
+  "call_site": {
+    "class": "px",
+    "method": "b",
+    "descriptor": "(F)V",
+    "offset": 506,
+    "instruction": "506: invokevirtual #376                // Method uq.a:(FZII)V",
+    "card_attribution": "the PRESENT-004 draft names px.a(FJ)V; the pinned bytecode places offset 506 in px.b(F)V"
+  },
+  "layout": {
+    "viewports": [
+      [
+        320,
+        240
+      ],
+      [
+        854,
+        480
+      ],
+      [
+        1280,
+        720
+      ],
+      [
+        1281,
+        721
+      ],
+      [
+        1920,
+        1080
+      ],
+      [
+        2560,
+        1440
+      ]
+    ],
+    "overlays": [
+      "pumpkin_blur",
+      "vignette"
+    ],
+    "corners": [
+      {
+        "corner": 0,
+        "x": "0",
+        "y": "height",
+        "u": 0,
+        "v": 1
+      },
+      {
+        "corner": 1,
+        "x": "width",
+        "y": "height",
+        "u": 1,
+        "v": 1
+      },
+      {
+        "corner": 2,
+        "x": "width",
+        "y": "0",
+        "u": 1,
+        "v": 0
+      },
+      {
+        "corner": 3,
+        "x": "0",
+        "y": "0",
+        "u": 0,
+        "v": 0
+      }
+    ],
+    "qq_scale": "c=1; while c<1000 and w/(c+1)>=320 and h/(c+1)>=240: c++",
+    "logical_size": "a=(double)w/c; b=(double)h/c; w=ceil(a); h=ceil(b)",
+    "quad_z": -90.0
+  },
+  "vignette": {
+    "initial_c_bits": "00000000",
+    "native_constructor_c_bits": "3f800000",
+    "initial_state_note": "the native constructor sets uq.c=1.0f; the ramp pin starts at 0.0f (the A01 Vignette::new state) to cover the full range",
+    "brightness_bits": [
+      "00000000",
+      "00000000",
+      "00000000",
+      "00000000",
+      "00000000",
+      "00000000",
+      "00000000",
+      "00000000",
+      "3f000000",
+      "3f000000",
+      "3f000000",
+      "3f000000",
+      "3f800000",
+      "3f800000",
+      "3f800000",
+      "3f800000",
+      "3e800000",
+      "3e800000",
+      "3e800000",
+      "3e800000"
+    ],
+    "ticks": 21
+  },
+  "overlays": {
+    "vignette": {
+      "method": "a",
+      "descriptor": "(FII)V",
+      "resource_string": "%blur%/misc/vignette.png",
+      "stripped_path": "/misc/vignette.png",
+      "jar_entry": "misc/vignette.png",
+      "gate": "Minecraft.u() -> Minecraft.z.j (kv.j, fancy graphics)",
+      "clamp": "target=1.0f-brightness; if(target<0)target=0; if(target>1)target=1 (f32 compares; NaN passes both)",
+      "smoothing": "c=(f32)((double)c+(double)(f32)(target-c)*0.01d), once per rendered frame",
+      "blend": [
+        0,
+        769
+      ],
+      "blend_restore": [
+        770,
+        771
+      ],
+      "color": "c,c,c,1",
+      "depth_test": false,
+      "depth_mask": false,
+      "quad_z": -90.0,
+      "quad_corners": [
+        {
+          "corner": 0,
+          "x": "0",
+          "y": "height",
+          "u": 0,
+          "v": 1
+        },
+        {
+          "corner": 1,
+          "x": "width",
+          "y": "height",
+          "u": 1,
+          "v": 1
+        },
+        {
+          "corner": 2,
+          "x": "width",
+          "y": "0",
+          "u": 1,
+          "v": 0
+        },
+        {
+          "corner": 3,
+          "x": "0",
+          "y": "0",
+          "u": 0,
+          "v": 0
+        }
+      ]
+    },
+    "pumpkin_blur": {
+      "method": "a",
+      "descriptor": "(II)V",
+      "resource_string": "%blur%/misc/pumpkinblur.png",
+      "stripped_path": "/misc/pumpkinblur.png",
+      "jar_entry": "misc/pumpkinblur.png",
+      "gate": "!kv.A && ix.d(3) != null && iz.c == uu.bb.bn",
+      "blend": [
+        770,
+        771
+      ],
+      "color": "1,1,1,1",
+      "depth_test": false,
+      "depth_mask": false,
+      "quad_z": -90.0,
+      "quad_corners": [
+        {
+          "corner": 0,
+          "x": "0",
+          "y": "height",
+          "u": 0,
+          "v": 1
+        },
+        {
+          "corner": 1,
+          "x": "width",
+          "y": "height",
+          "u": 1,
+          "v": 1
+        },
+        {
+          "corner": 2,
+          "x": "width",
+          "y": "0",
+          "u": 1,
+          "v": 0
+        },
+        {
+          "corner": 3,
+          "x": "0",
+          "y": "0",
+          "u": 0,
+          "v": 0
+        }
+      ]
+    }
+  },
+  "draw_order": [
+    {
+      "label": "vignette",
+      "start": 69,
+      "end": 91,
+      "anchor": "      69: invokestatic  #171                // Method net/minecraft/client/Minecraft.u:()Z\n      72: ifeq          94\n      75: aload_0"
+    },
+    {
+      "label": "pumpkin_blur",
+      "start": 110,
+      "end": 147,
+      "anchor": "     110: aload_0\n     111: getfield      #129                // Field g:Lnet/minecraft/client/Minecraft;\n     114: getfield      #120                // Field net/minecraft/client/Minecraft.z:Lkv;"
+    },
+    {
+      "label": "portal",
+      "start": 150,
+      "end": 200,
+      "anchor": "     150: aload_0\n     151: getfield      #129                // Field g:Lnet/minecraft/client/Minecraft;\n     154: getfield      #115                // Field net/minecraft/client/Minecraft.h:Ldc;"
+    },
+    {
+      "label": "hotbar",
+      "start": 210,
+      "end": 302,
+      "anchor": "     210: sipush        3553\n     213: aload_0\n     214: getfield      #129                // Field g:Lnet/minecraft/client/Minecraft;"
+    },
+    {
+      "label": "crosshair",
+      "start": 305,
+      "end": 359,
+      "anchor": "     305: sipush        3553\n     308: aload_0\n     309: getfield      #129                // Field g:Lnet/minecraft/client/Minecraft;"
+    },
+    {
+      "label": "hearts_armor_air",
+      "start": 368,
+      "end": 943,
+      "anchor": "     368: aload_0\n     369: getfield      #129                // Field g:Lnet/minecraft/client/Minecraft;\n     372: getfield      #115                // Field net/minecraft/client/Minecraft.h:Ldc;"
+    },
+    {
+      "label": "item_name",
+      "start": 954,
+      "end": 1021,
+      "anchor": "     954: invokestatic  #185                // Method org/lwjgl/opengl/GL11.glPushMatrix:()V\n     957: ldc           #19                 // float 120.0f\n     959: fconst_1"
+    },
+    {
+      "label": "damage_tint",
+      "start": 1032,
+      "end": 1132,
+      "anchor": "    1032: aload_0\n    1033: getfield      #129                // Field g:Lnet/minecraft/client/Minecraft;\n    1036: getfield      #115                // Field net/minecraft/client/Minecraft.h:Ldc;"
+    },
+    {
+      "label": "debug",
+      "start": 1135,
+      "end": 1645,
+      "anchor": "    1135: aload_0\n    1136: getfield      #129                // Field g:Lnet/minecraft/client/Minecraft;\n    1139: getfield      #120                // Field net/minecraft/client/Minecraft.z:Lkv;"
+    },
+    {
+      "label": "record",
+      "start": 1648,
+      "end": 1791,
+      "anchor": "    1648: aload_0\n    1649: getfield      #132                // Field j:I\n    1652: ifle          1794"
+    },
+    {
+      "label": "chat",
+      "start": 1794,
+      "end": 2083,
+      "anchor": "    1794: bipush        10\n    1796: istore        15\n    1798: iconst_0"
+    }
+  ],
+  "bytecode_evidence": {
+    "uq": {
+      "class_header": "public class uq extends ub {",
+      "render_method": "public void a(float, boolean, int, int);\n    descriptor: (FZII)V",
+      "pumpkin_method": "private void a(int, int);\n    descriptor: (II)V",
+      "vignette_method": "private void a(float, int, int);\n    descriptor: (FII)V",
+      "vignette_gate": "      69: invokestatic  #171                // Method net/minecraft/client/Minecraft.u:()Z\n      72: ifeq          94\n      75: aload_0\n      76: aload_0\n      77: getfield      #129                // Field g:Lnet/minecraft/client/Minecraft;\n      80: getfield      #115                // Field net/minecraft/client/Minecraft.h:Ldc;\n      83: fload_1\n      84: invokevirtual #142                // Method dc.a:(F)F\n      87: iload         6\n      89: iload         7\n      91: invokespecial #200                // Method a:(FII)V",
+      "pumpkin_gate_helmet": "     101: getfield      #102                // Field dc.c:Lix;\n     104: iconst_3\n     105: invokevirtual #146                // Method ix.d:(I)Liz;\n     108: astore        9",
+      "pumpkin_gate": "     110: aload_0\n     111: getfield      #129                // Field g:Lnet/minecraft/client/Minecraft;\n     114: getfield      #120                // Field net/minecraft/client/Minecraft.z:Lkv;\n     117: getfield      #107                // Field kv.A:Z\n     120: ifne          150\n     123: aload         9\n     125: ifnull        150\n     128: aload         9\n     130: getfield      #106                // Field iz.c:I\n     133: getstatic     #135                // Field uu.bb:Luu;\n     136: getfield      #137                // Field uu.bn:I\n     139: if_icmpne     150\n     142: aload_0\n     143: iload         6\n     145: iload         7\n     147: invokespecial #201                // Method a:(II)V",
+      "vignette_resource": "      85: ldc           #26                 // String %blur%/misc/vignette.png",
+      "pumpkin_resource": "      42: ldc           #25                 // String %blur%/misc/pumpkinblur.png",
+      "vignette_arithmetic": "       0: fconst_1\n       1: fload_1\n       2: fsub\n       3: fstore_1\n       4: fload_1\n       5: fconst_0\n       6: fcmpg\n       7: ifge          12\n      10: fconst_0\n      11: fstore_1\n      12: fload_1\n      13: fconst_1\n      14: fcmpl\n      15: ifle          20\n      18: fconst_1\n      19: fstore_1\n      20: aload_0\n      21: dup\n      22: getfield      #125                // Field c:F\n      25: f2d\n      26: fload_1\n      27: aload_0\n      28: getfield      #125                // Field c:F\n      31: fsub\n      32: f2d\n      33: ldc2_w        #79                 // double 0.01d\n      36: dmul\n      37: dadd\n      38: d2f\n      39: putfield      #125                // Field c:F",
+      "vignette_blend": "      52: iconst_0\n      53: sipush        769\n      56: invokestatic  #179                // Method org/lwjgl/opengl/GL11.glBlendFunc:(II)V",
+      "vignette_restore_blend": "     177: sipush        770\n     180: sipush        771\n     183: invokestatic  #179                // Method org/lwjgl/opengl/GL11.glBlendFunc:(II)V",
+      "vignette_quad_corner_0": "     103: aload         4\n     105: dconst_0\n     106: iload_3\n     107: i2d\n     108: ldc2_w        #77                 // double -90.0d\n     111: dconst_0\n     112: dconst_1\n     113: invokevirtual #175                // Method nw.a:(DDDDD)V",
+      "vignette_quad_corner_1": "     116: aload         4\n     118: iload_2\n     119: i2d\n     120: iload_3\n     121: i2d\n     122: ldc2_w        #77                 // double -90.0d\n     125: dconst_1\n     126: dconst_1\n     127: invokevirtual #175                // Method nw.a:(DDDDD)V",
+      "vignette_quad_corner_2": "     130: aload         4\n     132: iload_2\n     133: i2d\n     134: dconst_0\n     135: ldc2_w        #77                 // double -90.0d\n     138: dconst_1\n     139: dconst_0\n     140: invokevirtual #175                // Method nw.a:(DDDDD)V",
+      "vignette_quad_corner_3": "     143: aload         4\n     145: dconst_0\n     146: dconst_0\n     147: ldc2_w        #77                 // double -90.0d\n     150: dconst_0\n     151: dconst_0\n     152: invokevirtual #175                // Method nw.a:(DDDDD)V",
+      "pumpkin_blend": "      10: sipush        770\n      13: sipush        771\n      16: invokestatic  #179                // Method org/lwjgl/opengl/GL11.glBlendFunc:(II)V",
+      "pumpkin_quad_corner_0": "      58: aload_3\n      59: dconst_0\n      60: iload_2\n      61: i2d\n      62: ldc2_w        #77                 // double -90.0d\n      65: dconst_0\n      66: dconst_1\n      67: invokevirtual #175                // Method nw.a:(DDDDD)V",
+      "pumpkin_quad_corner_1": "      70: aload_3\n      71: iload_1\n      72: i2d\n      73: iload_2\n      74: i2d\n      75: ldc2_w        #77                 // double -90.0d\n      78: dconst_1\n      79: dconst_1\n      80: invokevirtual #175                // Method nw.a:(DDDDD)V",
+      "pumpkin_quad_corner_2": "      83: aload_3\n      84: iload_1\n      85: i2d\n      86: dconst_0\n      87: ldc2_w        #77                 // double -90.0d\n      90: dconst_1\n      91: dconst_0\n      92: invokevirtual #175                // Method nw.a:(DDDDD)V",
+      "pumpkin_quad_corner_3": "      95: aload_3\n      96: dconst_0\n      97: dconst_0\n      98: ldc2_w        #77                 // double -90.0d\n     101: dconst_0\n     102: dconst_0\n     103: invokevirtual #175                // Method nw.a:(DDDDD)V"
+    },
+    "qq": {
+      "scale_loop": "      19: aload_1\n      20: getfield      #5                  // Field kv.I:I\n      23: istore        4\n      25: iload         4\n      27: ifne          35\n      30: sipush        1000\n      33: istore        4\n      35: aload_0\n      36: getfield      #8                  // Field c:I\n      39: iload         4\n      41: if_icmpge     91\n      44: aload_0\n      45: getfield      #9                  // Field d:I\n      48: aload_0\n      49: getfield      #8                  // Field c:I\n      52: iconst_1\n      53: iadd\n      54: idiv\n      55: sipush        320\n      58: if_icmplt     91\n      61: aload_0\n      62: getfield      #10                 // Field e:I\n      65: aload_0\n      66: getfield      #8                  // Field c:I\n      69: iconst_1\n      70: iadd\n      71: idiv\n      72: sipush        240\n      75: if_icmplt     91\n      78: aload_0\n      79: dup\n      80: getfield      #8                  // Field c:I\n      83: iconst_1\n      84: iadd\n      85: putfield      #8                  // Field c:I\n      88: goto          35",
+      "logical_size": "      91: aload_0\n      92: aload_0\n      93: getfield      #9                  // Field d:I\n      96: i2d\n      97: aload_0\n      98: getfield      #8                  // Field c:I\n     101: i2d\n     102: ddiv\n     103: putfield      #6                  // Field a:D\n     106: aload_0\n     107: aload_0\n     108: getfield      #10                 // Field e:I\n     111: i2d\n     112: aload_0\n     113: getfield      #8                  // Field c:I\n     116: i2d\n     117: ddiv\n     118: putfield      #7                  // Field b:D\n     121: aload_0\n     122: aload_0\n     123: getfield      #6                  // Field a:D\n     126: invokestatic  #11                 // Method java/lang/Math.ceil:(D)D\n     129: d2i\n     130: putfield      #9                  // Field d:I\n     133: aload_0\n     134: aload_0\n     135: getfield      #7                  // Field b:D\n     138: invokestatic  #11                 // Method java/lang/Math.ceil:(D)D\n     141: d2i\n     142: putfield      #10                 // Field e:I"
+    },
+    "px": {
+      "hud_call_method": "public void b(float);\n    descriptor: (F)V",
+      "hud_call_site": "     479: aload_0\n     480: getfield      #214                // Field j:Lnet/minecraft/client/Minecraft;\n     483: getfield      #186                // Field net/minecraft/client/Minecraft.v:Luq;\n     486: fload_1\n     487: aload_0\n     488: getfield      #214                // Field j:Lnet/minecraft/client/Minecraft;\n     491: getfield      #185                // Field net/minecraft/client/Minecraft.r:Lda;\n     494: ifnull        501\n     497: iconst_1\n     498: goto          502\n     501: iconst_0\n     502: iload         5\n     504: iload         6\n     506: invokevirtual #376                // Method uq.a:(FZII)V\n     509: goto          641"
+    },
+    "Minecraft": {
+      "fancy_graphics": "       0: getstatic     #291                // Field a:Lnet/minecraft/client/Minecraft;\n       3: ifnull        22\n       6: getstatic     #291                // Field a:Lnet/minecraft/client/Minecraft;\n       9: getfield      #324                // Field z:Lkv;\n      12: getfield      #257                // Field kv.j:Z\n      15: ifeq          22\n      18: iconst_1\n      19: goto          23\n      22: iconst_0\n      23: ireturn"
+    },
+    "ji": {
+      "blur_prefix": "     128: aload_1\n     129: ldc           #5                  // String %blur%\n     131: invokevirtual #84                 // Method java/lang/String.startsWith:(Ljava/lang/String;)Z\n     134: ifeq          169\n     137: aload_0\n     138: iconst_1\n     139: putfield      #58                 // Field k:Z\n     142: aload_0\n     143: aload_0\n     144: aload_2\n     145: aload_1\n     146: bipush        6\n     148: invokevirtual #85                 // Method java/lang/String.substring:(I)Ljava/lang/String;\n     151: invokevirtual #68                 // Method i.a:(Ljava/lang/String;)Ljava/io/InputStream;\n     154: invokespecial #108                // Method a:(Ljava/io/InputStream;)Ljava/awt/image/BufferedImage;\n     157: iload_3\n     158: invokevirtual #106                // Method a:(Ljava/awt/image/BufferedImage;I)V\n     161: aload_0\n     162: iconst_0\n     163: putfield      #58                 // Field k:Z\n     166: goto          204",
+      "blur_filter": "      64: aload_0\n      65: getfield      #58                 // Field k:Z\n      68: ifeq          95\n      71: sipush        3553\n      74: sipush        10241\n      77: sipush        9729\n      80: invokestatic  #116                // Method org/lwjgl/opengl/GL11.glTexParameteri:(III)V\n      83: sipush        3553\n      86: sipush        10240\n      89: sipush        9729\n      92: invokestatic  #116                // Method org/lwjgl/opengl/GL11.glTexParameteri:(III)V"
+    },
+    "kv": {
+      "fancy_graphics_field": "public boolean j;\n    descriptor: Z",
+      "hide_gui_field": "public boolean A;\n    descriptor: Z"
+    },
+    "ix": {
+      "helmet_slot_method": "public iz d(int);\n    descriptor: (I)Liz;"
+    },
+    "iz": {
+      "armor_item_field": "public int c;\n    descriptor: I"
+    },
+    "uu": {
+      "pumpkin_item_class": "public static final uu bb;\n    descriptor: Luu;",
+      "pumpkin_item_id": "public final int bn;\n    descriptor: I"
+    }
+  },
+  "capture": {
+    "native_execution": false,
+    "reason": "the private overlay methods call GL11 and the render engine; no GL-free entry point exists, so both tables are bytecode-derived"
+  },
+  "scenarios": [
+    "resources",
+    "classes",
+    "bytecode_evidence",
+    "layout_table",
+    "vignette_table"
+  ],
+  "row_counts": {
+    "layout": 48,
+    "vignette": 21
+  },
+  "verifier": "python3 tools/oracle/hud_overlay_audit.py --jar ../.local/minecraft/client-b1.7.3.jar"
+}
