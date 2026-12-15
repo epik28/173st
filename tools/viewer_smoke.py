@@ -21,7 +21,19 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import time
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from tools.oracle import menu_pixel_parity as parity  # noqa: E402
+
+PINNED_CLIENT_SHA256 = "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c"
+HOTBAR_SIZE = (182, 22)
+HOTBAR_OPAQUE_MATCH_MIN = 0.95
+PANEL_OPAQUE_MATCH_MIN = 0.95
 
 
 class Display:
@@ -37,6 +49,9 @@ class Display:
             "XFetchName": ([c.c_void_p, c.c_ulong, c.POINTER(c.c_char_p)], c.c_int),
             "XFree": ([c.c_void_p], c.c_int),
             "XSetInputFocus": ([c.c_void_p, c.c_ulong, c.c_int, c.c_ulong], c.c_int),
+            "XMoveResizeWindow": ([c.c_void_p, c.c_ulong, c.c_int, c.c_int,
+                                   c.c_uint, c.c_uint], c.c_int),
+            "XRaiseWindow": ([c.c_void_p, c.c_ulong], c.c_int),
             "XSync": ([c.c_void_p, c.c_int], c.c_int),
             "XCloseDisplay": ([c.c_void_p], c.c_int),
             "XStringToKeysym": ([c.c_char_p], c.c_ulong),
@@ -92,6 +107,12 @@ class Display:
         """Move the pointer to root coordinates (used to park it at (0, 0))."""
         if not self.test.XTestFakeMotionEvent(self.display, -1, int(x), int(y), 0):
             raise RuntimeError("XTestFakeMotionEvent failed")
+        self.x.XSync(self.display, 0)
+
+    def resize(self, window, width, height):
+        """Place the game window at the root origin with the profile size."""
+        self.x.XMoveResizeWindow(self.display, window, 0, 0, int(width), int(height))
+        self.x.XRaiseWindow(self.display, window)
         self.x.XSync(self.display, 0)
 
     def click(self, window, x, y):
@@ -238,6 +259,246 @@ def rendered_frame(path):
     return float(result.stdout.strip()) > 0.0
 
 
+def import_window(window, path, attempts=4, delay=0.3, sleep=time.sleep):
+    """Capture an X window with bounded retries.
+
+    ImageMagick's import intermittently fails on a just-created window. The
+    destination is removed before each attempt so a failed import cannot leave
+    an older frame that ``rendered_frame`` would accept as fresh.
+    """
+    path = Path(path)
+    errors = []
+    for attempt in range(1, attempts + 1):
+        try:
+            path.unlink(missing_ok=True)
+            subprocess.run(["import", "-window", str(window), str(path)],
+                           check=True, capture_output=True, timeout=8)
+            return attempt
+        except subprocess.CalledProcessError as error:
+            errors.append(error.stderr.decode(errors="replace").strip())
+            if attempt == attempts:
+                raise
+            sleep(delay * attempt)
+    raise AssertionError("unreachable")
+
+
+def parse_window_size(value):
+    """'1280x720' -> (1280, 720); None when unset."""
+    if not value:
+        return None
+    width, separator, height = value.partition("x")
+    if not separator:
+        raise ValueError("window size must be WIDTHxHEIGHT")
+    size = (int(width), int(height))
+    if size[0] <= 0 or size[1] <= 0:
+        raise ValueError("window dimensions must be nonzero")
+    return size
+
+
+def ingame_profile(width, height):
+    """The in-game logical profile; scale is hud::gui_scale (auto) until A01."""
+    scale = gui_scale(width, height, 0)
+    scaled_width = (width + scale - 1) // scale
+    scaled_height = (height + scale - 1) // scale
+    return {
+        "name": f"{width}x{height}-gui{scale}",
+        "width": width,
+        "height": height,
+        "gui_scale": scale,
+        "scale_factor": scale,
+        "scaled_width": scaled_width,
+        "scaled_height": scaled_height,
+    }
+
+
+def decode_png(path, mode):
+    result = subprocess.run(["convert", str(path), "-depth", "8", f"{mode}:-"],
+                            check=True, capture_output=True, timeout=30)
+    return result.stdout
+
+
+def atlas_png(client_jar, name, destination):
+    """Extract one pinned atlas from the client JAR and pin the JAR hash."""
+    client_jar = Path(client_jar)
+    jar_sha = hashlib.sha256(client_jar.read_bytes()).hexdigest()
+    if jar_sha != PINNED_CLIENT_SHA256:
+        raise ValueError(f"client JAR {client_jar} is not the pinned Beta 1.7.3 client")
+    with zipfile.ZipFile(client_jar) as archive:
+        payload = archive.read(name)
+    Path(destination).write_bytes(payload)
+    return {"path": str(destination), "jar_sha256": jar_sha,
+            "sha256": hashlib.sha256(payload).hexdigest()}
+
+
+def atlas_opaque_match(frame_path, atlas_path, profile, scale, origin, widget,
+                       exclusions=()):
+    frame = decode_png(frame_path, "rgb")
+    atlas = decode_png(atlas_path, "rgba")
+    atlas_width = parity.png_dimensions(atlas_path)[0]
+    width, height = profile["width"], profile["height"]
+    if len(frame) != width * height * 3:
+        raise ValueError(f"frame {frame_path} is not {width}x{height}")
+    return parity.atlas_opaque_match(
+        frame, width, height, atlas, atlas_width, scale, origin, widget,
+        exclusions=exclusions)
+
+
+def hotbar_rect(profile):
+    scale = profile["gui_scale"]
+    x = (profile["scaled_width"] // 2 - 91) * scale
+    y = (profile["scaled_height"] - 22) * scale
+    return (x, y, HOTBAR_SIZE[0] * scale, HOTBAR_SIZE[1] * scale)
+
+
+def hotbar_readiness(frame_path, profile, gui_png, selected_slot=0,
+                     occupied_slots=()):
+    origin = (profile["scaled_width"] // 2 - 91, profile["scaled_height"] - 22)
+    exclusions = [(selected_slot * 20, 0, 24, 24)]
+    exclusions += [(slot * 20 + 3, 3, 16, 16) for slot in occupied_slots]
+    return atlas_opaque_match(
+        frame_path, gui_png, profile, profile["gui_scale"], origin,
+        {"uv": (0, 0), "size": HOTBAR_SIZE}, exclusions)
+
+
+def chrome_readiness(frame_path, profile, inventory_png):
+    screen = parity.inventory_region_logical_rects(profile)
+    results = {}
+    for name, rect in parity.INVENTORY_REGION_RECTS.items():
+        if ".chrome." not in name:
+            continue
+        results[name] = atlas_opaque_match(
+            frame_path, inventory_png, profile, profile["gui_scale"],
+            (screen[name][0], screen[name][1]),
+            {"uv": (rect[0], rect[1]), "size": (rect[2], rect[3])})
+    total = sum(item["total"] for item in results.values())
+    matched = sum(item["matched"] for item in results.values())
+    return {"fraction": (matched / total) if total else 0.0,
+            "matched": matched, "total": total, "regions": results}
+
+
+def rect_crop(path, rect):
+    result = subprocess.run(
+        ["convert", str(path), "-crop",
+         f"{rect[2]}x{rect[3]}+{rect[0]}+{rect[1]}", "+repage", "-depth", "8", "rgb:-"],
+        check=True, capture_output=True, timeout=30)
+    return result.stdout
+
+
+def rect_identical(first, second, rect):
+    """Byte equality inside a physical rect; returns (identical, differing)."""
+    a = rect_crop(first, rect)
+    b = rect_crop(second, rect)
+    differing = sum(1 for offset in range(0, len(a), 3) if a[offset:offset + 3] != b[offset:offset + 3])
+    return a == b, differing
+
+
+def region_union_stability(first, second, profile):
+    spans = parity._union_spans(parity.region_union_rects(profile),
+                                profile["width"], profile["height"])
+    identical, differing, first_diff = parity.region_union_identical(
+        decode_png(first, "rgb"), decode_png(second, "rgb"),
+        profile["width"], spans)
+    return {"identical_in_region_union": identical,
+            "differing_pixels": differing, "first_diff": first_diff}
+
+
+def capture_inventory_screen(display, window, output, report, gui_setting,
+                             client_jar):
+    """Rust in-game inventory: stable HUD, E, two stable panel captures."""
+    geometry = display.geometry(window)
+    requested = parse_window_size(os.environ.get("BETA_MENU_WINDOW_SIZE"))
+    if requested is not None and requested != (geometry["Width"], geometry["Height"]):
+        display.resize(window, *requested)
+        time.sleep(0.5)
+    geometry = display.geometry(window)
+    profile = ingame_profile(geometry["Width"], geometry["Height"])
+
+    def shot(name):
+        path = output / f"{name}.png"
+        import_window(window, path)
+        return path
+
+    gui_png = output / "gui-atlas.png"
+    inventory_png = output / "inventory-atlas.png"
+    atlases = {
+        "gui": atlas_png(client_jar, "gui/gui.png", gui_png),
+        "inventory": atlas_png(client_jar, "gui/inventory.png", inventory_png),
+    }
+    display.move_pointer(0, 0)
+    report["pointer_before_inventory"] = [0, 0]
+
+    hud_history = []
+    previous = None
+    deadline = time.monotonic() + 20
+    while True:
+        hud = shot("hud")
+        readiness = hotbar_readiness(hud, profile, gui_png, occupied_slots=(8,))
+        stable, differing = (rect_identical(previous, hud, hotbar_rect(profile))
+                             if previous is not None else (False, None))
+        hud_history.append({"fraction": readiness["fraction"], "stable": stable,
+                            "differing_pixels": differing})
+        if readiness["fraction"] >= HOTBAR_OPAQUE_MATCH_MIN and stable:
+            break
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"Rust HUD hotbar did not stabilize: {hud_history}")
+        previous = output / "hud-previous.png"
+        previous.write_bytes(hud.read_bytes())
+        time.sleep(0.4)
+    report["hud_readiness"] = readiness
+    report["hud_match_history"] = hud_history
+    report["hud_frame"] = str(hud)
+    report["captures"].append(str(hud))
+
+    display.tap(window, "e")
+    report["actions"].append({"key": "e", "purpose": "open inventory"})
+    chrome_history = []
+    deadline = time.monotonic() + 20
+    while True:
+        poll = shot("inventory-poll")
+        chrome = chrome_readiness(poll, profile, inventory_png)
+        chrome_history.append(chrome["fraction"])
+        if chrome["fraction"] >= PANEL_OPAQUE_MATCH_MIN:
+            break
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"Rust inventory chrome did not appear: {chrome_history}")
+        time.sleep(0.4)
+    report["chrome_readiness"] = chrome
+    report["chrome_match_history"] = chrome_history
+    display.move_pointer(0, 0)
+    time.sleep(0.3)
+    first = shot("inventory-1")
+    time.sleep(0.5)
+    second = shot("inventory-2")
+    report["captures"].extend([str(first), str(second)])
+    report["inventory_frames"] = [
+        {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+        for path in (first, second)]
+    report["inventory_stability"] = region_union_stability(first, second, profile)
+
+    display.tap(window, "Escape")
+    report["actions"].append({"key": "Escape", "purpose": "close inventory"})
+    time.sleep(0.8)
+    after = shot("after-escape")
+    report["captures"].append(str(after))
+    report["escape_hotbar_readiness"] = hotbar_readiness(
+        after, profile, gui_png, occupied_slots=(8,))
+    report["escape_chrome_readiness"] = chrome_readiness(after, profile, inventory_png)
+    report["escape_returns_hud"] = (
+        report["escape_hotbar_readiness"]["fraction"] >= HOTBAR_OPAQUE_MATCH_MIN
+        and report["escape_chrome_readiness"]["fraction"] < PANEL_OPAQUE_MATCH_MIN)
+    report["screen"] = "inventory"
+    report["profile"] = profile
+    report["game_window_size"] = {"width": geometry["Width"], "height": geometry["Height"]}
+    report["ingame_gui_scale"] = profile["gui_scale"]
+    report["ingame_gui_scale_source"] = (
+        "auto hud::gui_scale(width, height); the in-game guiScale setting is not "
+        "wired until UI-PIXEL-PARITY-001-A01")
+    report["logical_size"] = [profile["scaled_width"], profile["scaled_height"]]
+    report["menu_gui_scale_setting"] = gui_setting
+    report["atlases"] = atlases
+    return profile
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=Path("target/debug/beta-viewer"))
@@ -264,7 +525,20 @@ def main():
         action="store_true",
         help="with --pause-options, leave the pause menu for the title screen instead of resuming",
     )
+    parser.add_argument(
+        "--in-game-screen",
+        choices=("inventory",),
+        help="after entering the world, drive and capture this in-game screen",
+    )
+    parser.add_argument(
+        "--client-jar",
+        type=Path,
+        default=ROOT.parent / ".local/minecraft/client-b1.7.3.jar",
+        help="pinned Beta 1.7.3 client JAR used for atlas readiness",
+    )
     args = parser.parse_args()
+    if args.in_game_screen:
+        args.enter_world = True
     if os.environ.get("WAYLAND_DISPLAY") or not os.environ.get("DISPLAY"):
         parser.error("use an isolated X11 display; unset WAYLAND_DISPLAY")
     args.output.mkdir(parents=True, exist_ok=True)
@@ -303,8 +577,7 @@ def main():
                 path = args.output / f"{name}.png"
 
                 def capture_frame():
-                    subprocess.run(["import", "-window", str(window), str(path)],
-                                   check=True, timeout=8)
+                    import_window(window, path)
 
                 attempts = wait_for_rendered_frame(
                     capture_frame, lambda: rendered_frame(path))
@@ -325,8 +598,7 @@ def main():
                 path = args.output / f"{name}.png"
 
                 def capture_frame():
-                    subprocess.run(["import", "-window", str(window), str(path)],
-                                   check=True, timeout=8)
+                    import_window(window, path)
 
                 attempts, current, pixel_hash, stable = wait_for_page_transition(
                     capture_frame, lambda: rendered_frame(path),
@@ -420,6 +692,13 @@ def main():
                 ) != (report["window_size"]["width"], report["window_size"]["height"]):
                     raise RuntimeError("window size changed when entering the world")
                 world_signature = capture(game, "world-preview")
+                if args.in_game_screen == "inventory":
+                    report["menu_logical_size"] = list(logical)
+                    time.sleep(1.0)
+                    capture_inventory_screen(
+                        display, game, args.output, report, gui_setting,
+                        args.client_jar)
+                    ensure_running()
                 if args.pause_options:
                     display.tap(game, "Escape")
                     pause_signature = wait_for_page(
@@ -444,7 +723,10 @@ def main():
                             game, pause_signature, "world-resumed", require_stable=False
                         )
                     ensure_running()
-                report["result"] = "opened disposable world preview in the same window"
+                if args.in_game_screen:
+                    report["result"] = "in-world inventory captured in the same window"
+                else:
+                    report["result"] = "opened disposable world preview in the same window"
             else:
                 # Cancel is at (width/2+4+75, height-28+10).
                 click_logical(menu, (logical[0] / 2 + 79, logical[1] - 18))

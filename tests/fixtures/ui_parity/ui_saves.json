@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "world": {
+    "directory": "ui-parity",
+    "level_name": "UI Parity",
+    "version": 19132,
+    "random_seed": 1234567,
+    "last_played": 0,
+    "size_on_disk": 0,
+    "spawn": [8, 65, 8],
+    "player": {
+      "Pos": [8.5, 66.62, 8.5],
+      "Rotation": [0.0, 0.0],
+      "Health": 20,
+      "Inventory": [
+        {"Slot": 1,  "id": 280, "Count": 1, "Damage": 0},
+        {"Slot": 9,  "id": 260, "Count": 1, "Damage": 0},
+        {"Slot": 20, "id": 263, "Count": 1, "Damage": 0},
+        {"Slot": 35, "id": 265, "Count": 1, "Damage": 0}
+      ]
+    },
+    "platform": {"block_id": 1, "y": 64, "min_local": [3, 3], "max_local": [13, 13]}
+  },
+  "region_generation": {"chunks": "5x5 spawn-centered", "terrain_populated": true}
+}

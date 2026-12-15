@@ -1,0 +1,71 @@
+{
+  "schema_version": 2,
+  "scope": "in-game inventory screen (E) at pinned profiles; MENU-PARITY pixel policy v1 remains the menu/world-list policy",
+  "extends_v1": {
+    "path": "tests/fixtures/menu_parity/pixel_policy.json",
+    "sha256": "4a3f42602966f5171b2017ce2fb12acef4f5a0ef0ed8224907c26d89f6b020de"
+  },
+  "capture_constraints": {
+    "locale": "en_US",
+    "timezone": "UTC",
+    "pointer": [0, 0],
+    "same_pinned_jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+    "save_fixture": "tests/fixtures/ui_parity/ui_saves.json",
+    "save_fixture_sha256": "d23bb1a5a829618a422ef692cae701eb46e4d0584f0b848c9379c591acd7069d",
+    "profiles": [[1280, 720, 3], [854, 480, 1]],
+    "window_position": [0, 0],
+    "ingame_gui_scale": "native qq(kv guiScale, display) must equal profile gui_scale"
+  },
+  "evaluation_area": {
+    "mode": "region_union",
+    "note": "global metrics count only pixels inside the named screen regions; excluded pixels are reported per frame",
+    "min_compared_pixels": 15000
+  },
+  "masks": {
+    "detected": [],
+    "explicit": [],
+    "future_types": ["explicit_logical_rect", "atlas_alpha_zero"]
+  },
+  "screens": {
+    "inventory": {
+      "native_frame": "inventory_frame",
+      "rust_capture": "inventory",
+      "regions": [
+        "inventory.chrome.top", "inventory.chrome.bottom",
+        "inventory.chrome.left", "inventory.chrome.right",
+        "inventory.armor", "inventory.crafting_grid",
+        "inventory.crafting_result", "inventory.main_slots"
+      ],
+      "masks": [],
+      "stability": "two consecutive captures byte-identical inside the region union; full-frame equality is not required because the world behind the panel may animate"
+    }
+  },
+  "structural": {
+    "logical_rects": "must equal native fixture exactly (0 px)",
+    "text_baselines": "not evaluated in this version (no font text in the compared regions)",
+    "source": "Rust vertex dump + inventory_ui/client_ui fixtures, not pixels"
+  },
+  "global": {
+    "dimensions": "exact",
+    "exact_fraction_min": 0.999,
+    "mean_absolute_error_max": 0.05,
+    "p99_channel_delta_max": 8,
+    "max_channel_delta": 64,
+    "pixels_over_delta_8_max": 8,
+    "component_over_delta_8_max_px": 2
+  },
+  "regions": {
+    "exact_fraction_min": 0.99,
+    "centroid_shift_px_max": 0.25,
+    "named": [
+      "inventory.chrome.top", "inventory.chrome.bottom",
+      "inventory.chrome.left", "inventory.chrome.right",
+      "inventory.armor", "inventory.crafting_grid",
+      "inventory.crafting_result", "inventory.main_slots"
+    ]
+  },
+  "report_required": ["policy_sha256", "jar_sha256", "frame_sha256",
+    "save_fixture_sha256", "staged_level_dat_sha256", "mask_bboxes",
+    "global_metrics", "region_metrics", "residual_pixels", "verdict"],
+  "immutability": "policy hash recorded before evaluation; any change, including adding a screen, requires a new policy version and a fresh full run"
+}

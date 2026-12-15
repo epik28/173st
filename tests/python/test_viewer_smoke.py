@@ -1,6 +1,9 @@
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -109,6 +112,72 @@ class ViewerSmokeTest(unittest.TestCase):
                 clock=lambda: next(clock_values),
                 sleep=lambda _: None,
             )
+
+
+class ImportWindowRetryTest(unittest.TestCase):
+    def test_import_window_retries_and_removes_stale_frames(self):
+        observed = []
+        sleeps = []
+
+        def fake_run(argv, check, capture_output, timeout):
+            path = Path(argv[-1])
+            observed.append(path.read_bytes() if path.exists() else None)
+            if len(observed) < 3:
+                path.write_bytes(b"partial")
+                raise subprocess.CalledProcessError(1, argv, stderr=b"BadMatch")
+            path.write_bytes(b"frame")
+            return subprocess.CompletedProcess(argv, 0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "frame.png"
+            path.write_bytes(b"stale")
+            with mock.patch.object(viewer_smoke.subprocess, "run", side_effect=fake_run):
+                attempts = viewer_smoke.import_window(
+                    1, path, delay=0.5, sleep=sleeps.append)
+            self.assertEqual(path.read_bytes(), b"frame")
+        self.assertEqual(attempts, 3)
+        self.assertEqual(sleeps, [0.5, 1.0])
+        # The stale file was gone before every attempt, including the first.
+        self.assertEqual(observed, [None, None, None])
+
+    def test_import_window_gives_up_after_bounded_attempts(self):
+        calls = []
+
+        def always_fails(argv, check, capture_output, timeout):
+            calls.append(argv)
+            raise subprocess.CalledProcessError(1, argv, stderr=b"BadMatch")
+
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(viewer_smoke.subprocess, "run", side_effect=always_fails):
+            with self.assertRaises(subprocess.CalledProcessError):
+                viewer_smoke.import_window(
+                    1, Path(directory) / "frame.png", attempts=2, delay=0,
+                    sleep=lambda _: None)
+        self.assertEqual(len(calls), 2)
+
+
+class IngameProfileTest(unittest.TestCase):
+    def test_parse_window_size(self):
+        self.assertEqual(viewer_smoke.parse_window_size("1280x720"), (1280, 720))
+        self.assertIsNone(viewer_smoke.parse_window_size(None))
+        with self.assertRaises(ValueError):
+            viewer_smoke.parse_window_size("1280")
+        with self.assertRaises(ValueError):
+            viewer_smoke.parse_window_size("0x720")
+
+    def test_ingame_profile_uses_hud_auto_scale(self):
+        gui3 = viewer_smoke.ingame_profile(1280, 720)
+        self.assertEqual(gui3["gui_scale"], 3)
+        self.assertEqual((gui3["scaled_width"], gui3["scaled_height"]), (427, 240))
+        # GUI1 is the blocked case: auto scale is 2, not the native profile's 1.
+        gui1 = viewer_smoke.ingame_profile(854, 480)
+        self.assertEqual(gui1["gui_scale"], 2)
+        self.assertNotEqual(gui1["gui_scale"], 1)
+        self.assertEqual((gui1["scaled_width"], gui1["scaled_height"]), (427, 240))
+
+    def test_hotbar_rect_matches_hud_layout(self):
+        profile = viewer_smoke.ingame_profile(1280, 720)
+        self.assertEqual(viewer_smoke.hotbar_rect(profile), (366, 654, 546, 66))
 
 
 if __name__ == "__main__":
