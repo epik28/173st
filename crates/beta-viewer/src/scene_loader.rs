@@ -4,7 +4,16 @@ use crate::mesh_cache::{
     join_fluid_cache, join_portal_cache, section_mesh_stats, section_mesh_vertex_count,
     validate_section_mesh_limits,
 };
-use crate::*;
+use crate::{
+    App, BTreeMap, BlockScene, BlockSceneBounds, BlockSceneChunk, Camera, Climate, ClimateSampler,
+    Controls, FluidRuntime, HashMap, Instant, LightDimension, MotionController, MotionState,
+    MouseDeltaAccumulator, PhysicalSize, Scene, TERRAIN_HASH, armor_runtime, crafting_table_screen,
+    debug_inventory, fire_runtime, foliage_color, fs, furnace_runtime, furnace_screen, grass_color,
+    hotbar_input, hud, hud_overlay, inventory_screen, loader, log_debug, log_info, log_warn,
+    mining_runtime, mob_combat_runtime, mob_runtime, portal_runtime, redstone_runtime,
+    saved_player, settings, sky_subtraction, texture_animation, tick_runtime, weather_runtime,
+    world_create,
+};
 pub(crate) fn prism_instance_path() -> Result<String, Box<dyn std::error::Error>> {
     let config = fs::read_to_string("config/local.toml")?;
     let mut in_paths = false;
@@ -414,7 +423,7 @@ pub(crate) fn client_jar_path() -> Result<std::path::PathBuf, Box<dyn std::error
 /// Climate is a pure function of seed and coordinates. Keep it across chunk
 /// rebuilds so repeated edits do not recompute the same biome noise.
 pub(crate) struct ClimateTintCache {
-    pub(crate) sampler: ClimateSampler,
+    sampler: ClimateSampler,
     pub(crate) cells: HashMap<(i32, i32), Climate>,
 }
 
