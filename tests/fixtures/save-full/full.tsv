@@ -1,0 +1,62 @@
+# SAVE-002 full loaded-world save corpus (SAVE-002-C01 contract).
+# ASCII TSV, LF, one case block per case, contiguous and in this exact order:
+#   all25 cross-region entity player both no-edit metadata new-region tile-entity second-save
+#
+# edit:   case_id edit chunk_x chunk_z x y z old_id new_id [old_meta new_meta]
+# player: case_id player pos_x pos_y pos_z yaw pitch motion_x motion_y motion_z
+#                 fall fire air on_ground health hurt death attack dimension
+#                 sleeping sleep_timer spawn_x spawn_y spawn_z|- inventory
+# clock:  case_id clock <level Time>
+# weather: case_id weather rain_time raining thunder_time thundering
+# setup:  case_id drop-region region_x region_z
+# setup:  case_id inject-tile-entity chunk_x chunk_z <fixture_id>
+# case:   case_id case
+#
+# pos/motion/fall/yaw/pitch are raw IEEE-754 hex (16 hex digits f64, 8 f32);
+# pos is the exact saved NBT unit (eye point). inventory slots 0-35 are main,
+# 100-103 armor. Every edit is applied in row order.
+all25	edit	-3	-3	3	1	0	1	3	0	0
+all25	edit	-2	-3	2	1	0	1	3	0	0
+all25	edit	-1	-3	2	1	0	1	3	0	0
+all25	edit	0	-3	4	1	0	1	3	0	0
+all25	edit	1	-3	1	1	0	1	3	0	0
+all25	edit	-3	-2	3	1	0	1	3	0	0
+all25	edit	-2	-2	11	1	0	1	3	0	0
+all25	edit	-1	-2	1	1	0	1	3	0	0
+all25	edit	0	-2	2	1	0	1	3	0	0
+all25	edit	1	-2	10	1	1	1	3	0	0
+all25	edit	-3	-1	8	1	0	1	3	0	0
+all25	edit	-2	-1	0	1	0	1	3	0	0
+all25	edit	-1	-1	0	1	0	1	3	0	0
+all25	edit	0	-1	9	1	0	1	3	0	0
+all25	edit	1	-1	3	1	0	1	3	0	0
+all25	edit	-3	0	1	1	0	1	3	0	0
+all25	edit	-2	0	0	1	0	1	3	0	0
+all25	edit	-1	0	2	1	0	1	3	0	0
+all25	edit	0	0	4	1	0	1	3	0	0
+all25	edit	1	0	1	1	0	1	3	0	0
+all25	edit	-3	1	0	1	0	1	3	0	0
+all25	edit	-2	1	2	1	0	1	3	0	0
+all25	edit	-1	1	0	1	0	1	3	0	0
+all25	edit	0	1	0	1	0	1	3	0	0
+all25	edit	1	1	2	1	0	1	3	0	0
+cross-region	edit	-1	-1	0	1	0	1	3	0	0
+cross-region	edit	0	-1	9	1	0	1	3	0	0
+cross-region	edit	-1	0	2	1	0	1	3	0	0
+cross-region	edit	0	0	4	1	0	1	3	0	0
+entity	edit	0	-3	4	1	0	1	3	0	0
+player	player	c022000000000000	4050a7ae14800000	c014000000000000	42360000	c1440000	bfc0000000000000	bfd0000000000000	3fb0000000000000	3fc00000	-80	321	1	17	3	0	2	0	0	0	10	65	20	0:1:5:0;35:17:2:3;100:298:1:7;103:314:1:0
+both	edit	-2	0	0	1	0	1	3	0	0
+both	edit	0	0	4	1	0	1	3	0	0
+both	edit	1	1	2	1	0	1	3	0	0
+both	clock	20000
+both	weather	1234	1	5678	1
+both	player	401e000000000000	405067ae14800000	400a000000000000	c2b40000	41f00000	0000000000000000	0000000000000000	0000000000000000	00000000	0	300	0	20	0	0	0	0	1	42	-	9:35:3:0;101:307:1:0
+no-edit	case
+metadata	edit	-2	-3	10	68	2	17	17	0	1
+new-region	setup	drop-region	0	0
+new-region	edit	0	0	4	1	0	1	3	0	0
+tile-entity	setup	inject-tile-entity	1	1	chest
+tile-entity	edit	1	1	14	1	0	1	3	0	0
+second-save	edit	0	0	4	1	0	1	3	0	0
+second-save	edit	0	0	7	1	0	1	3	0	0

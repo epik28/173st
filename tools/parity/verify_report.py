@@ -52,6 +52,9 @@ def main():
     if report.get("suite") == "save":
         from save_review import verify_save
         return verify_save(args.report, report, mutations=args.protocol)
+    if report.get("suite") == "save-full":
+        from save_full_run import verify_save_full
+        return verify_save_full(args.report, report, protocol=args.protocol)
     if report.get("suite") == "death-respawn":
         from death_respawn_review import verify_report as verify_death_respawn
         return verify_death_respawn(args.report, report, args.protocol)
