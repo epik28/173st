@@ -1,0 +1,244 @@
+{
+  "class_pin_sources": {
+    "cl": "reused",
+    "fd": "reused",
+    "fv": "computed",
+    "hd": "reused",
+    "in": "reused",
+    "kd": "reused",
+    "lm": "reused",
+    "pk": "computed",
+    "qn": "reused",
+    "uf": "computed",
+    "uu": "reused",
+    "wd": "reused",
+    "wt": "reused",
+    "xa": "reused"
+  },
+  "classes": {
+    "cl": {
+      "entry": "cl.class",
+      "sha256": "084b914b3257692d1da614b825aab9c0535a02e3feab6991d948a90cb5fae343"
+    },
+    "fd": {
+      "entry": "fd.class",
+      "sha256": "b91d4726c43ed2dad1a72fd8d925eaded8a7c365af5d9f37c3ad101b957a4100"
+    },
+    "fv": {
+      "entry": "fv.class",
+      "sha256": "5e46a619ad7f9d97c12872f30b2276cc7318b3b1ef5ef96104e5de504b3495e7"
+    },
+    "hd": {
+      "entry": "hd.class",
+      "sha256": "e9afaa1a42a6717bb4d401bb8c9ed1f4b620e8d784f65548ed412f4cc8981d90"
+    },
+    "in": {
+      "entry": "in.class",
+      "sha256": "8693f3179fb0ff1df382e1d3388d23ab688ad3e26415454655da88f10b054f63"
+    },
+    "kd": {
+      "entry": "kd.class",
+      "sha256": "0457caac86b92eb1aec91a7135e1c02648c9f79275657a23257de704418cc48f"
+    },
+    "lm": {
+      "entry": "lm.class",
+      "sha256": "ce93bdfff48935ca907ef111233cab0645dfb720ec9e9b5795fef65e9d093aa2"
+    },
+    "pk": {
+      "entry": "pk.class",
+      "sha256": "580b07ad1f131dc1c09f471ae69fa974f0d47861372ab21e24ec8d63de9f8af3"
+    },
+    "qn": {
+      "entry": "qn.class",
+      "sha256": "aeb19db6852f0c77ce3593242ca056296350bc0949aeee8450de389a295202fc"
+    },
+    "uf": {
+      "entry": "uf.class",
+      "sha256": "d7080a62cd84667b9e28144358610e1b52b7b711d8882bd2f0ec2cf56b741120"
+    },
+    "uu": {
+      "entry": "uu.class",
+      "sha256": "caeaf354357d66fc168c7f03bf62bb6c6a1fe459e9be6b537d4d5d1efabd0845"
+    },
+    "wd": {
+      "entry": "wd.class",
+      "sha256": "b18bebc5ad5a3812851978fe028cb4e442b0b7c0f5ba8e17891fe6bd2c519651"
+    },
+    "wt": {
+      "entry": "wt.class",
+      "sha256": "0147951c7b3b7036b4a79066dd932651a90351c698c9d0a121180fdaab6ab8e9"
+    },
+    "xa": {
+      "entry": "xa.class",
+      "sha256": "8b72b6ce0a7b402b5177623251a38ff305573f16f3172efa3290bb45b8fe3afa"
+    }
+  },
+  "documents": [
+    {
+      "cases": [
+        "s00c00",
+        "s00c01",
+        "s00c02",
+        "s00c03",
+        "s00c04",
+        "s01c00",
+        "s01c01",
+        "s01c02",
+        "s01c03",
+        "s01c04",
+        "s02c00",
+        "s02c01",
+        "s02c02",
+        "s02c03",
+        "s02c04",
+        "s03c00",
+        "s03c01",
+        "s03c02",
+        "s03c03",
+        "s03c04",
+        "s04c00",
+        "s04c01",
+        "s04c02",
+        "s04c03",
+        "s04c04"
+      ],
+      "kind": "chunks",
+      "rows": 25
+    },
+    {
+      "cases": [
+        "s05c00",
+        "s05c01",
+        "s05c02",
+        "s05c03",
+        "s05c04"
+      ],
+      "kind": "chunks",
+      "rows": 5
+    },
+    {
+      "cases": [
+        "wd-facts"
+      ],
+      "kind": "wd",
+      "rows": 0
+    }
+  ],
+  "fixtures": {
+    "input.tsv": "4de7362f783e46784d133458b46fa085dee8caca4674bd86a7fe5762f631cdc1",
+    "native-repeat.audit": "5bb6f9e6135c7629dbf0320ec08ff06a08fa63a6d751487e6602f76f2d37a001",
+    "native-repeat.tsv": "66fc34e005d3c97194d9c7ab49abf9de30c0fd1aa75110cc260bcc5e6da6c9a3",
+    "native.audit": "5bb6f9e6135c7629dbf0320ec08ff06a08fa63a6d751487e6602f76f2d37a001",
+    "native.tsv": "66fc34e005d3c97194d9c7ab49abf9de30c0fd1aa75110cc260bcc5e6da6c9a3"
+  },
+  "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+  "jar_size": 1465375,
+  "javap_signatures": [
+    "xa.a(I)Lxa;",
+    "xa.a(Lfd;)V",
+    "xa.e()V",
+    "xa.b()Lcl;",
+    "xa.c()Z",
+    "wd.<init>()V",
+    "wd.a()V",
+    "wd.e()V",
+    "wd.b()Lcl;",
+    "wd.b(FF)Lbt;",
+    "wd.a(JF)F",
+    "wd.f()Z",
+    "hd.<init>(Lkd;DD)V",
+    "hd.e:Lkd;",
+    "kd.l:Lkd;",
+    "kd.n:Ljava/lang/String;",
+    "qn.<init>(Lfd;J)V",
+    "qn.b(II)Llm;",
+    "qn.c(II)Llm;",
+    "qn.a(II[B)V",
+    "qn.b(II[B)V",
+    "qn.h:Ljava/util/Random;",
+    "qn.o:[D",
+    "qn.p:[D",
+    "qn.q:[D",
+    "qn.r:[D",
+    "qn.s:Lfv;",
+    "fd.s()J",
+    "fd.x:Lei;",
+    "fd.v:Lcl;",
+    "fd.w:Lwt;",
+    "lm.<init>(Lfd;[BII)V",
+    "lm.b()V",
+    "lm.b:[B",
+    "lm.e:Lwi;",
+    "lm.h:[B",
+    "wi.a:[B",
+    "fv.a(Lcl;Lfd;II[B)V",
+    "pk.<init>()V",
+    "uf.<init>(Ljava/util/Random;I)V",
+    "uf.a([DDDDIIIDDD)[D",
+    "bt.b(DDD)Lbt;",
+    "bt.a:D",
+    "bt.b:D",
+    "bt.c:D",
+    "in.a(F)F",
+    "in.b(F)F",
+    "wt.c()Lei;",
+    "wt.b()V",
+    "wt.a(Lxa)Lbf;",
+    "wt.a(Lei,Ljava/util/List;)V",
+    "wt.a(Lei)V",
+    "wt.a(Ljava/lang/String;)Ljava/io/File;"
+  ],
+  "limits": {
+    "max_bytes": 8388608,
+    "max_chunk_rows_per_document": 25
+  },
+  "matrix": {
+    "batches": [
+      25,
+      5
+    ],
+    "chunk_rows": 30,
+    "chunks": [
+      [
+        0,
+        0
+      ],
+      [
+        -1,
+        0
+      ],
+      [
+        0,
+        -1
+      ],
+      [
+        -1,
+        -1
+      ],
+      [
+        7,
+        -3
+      ]
+    ],
+    "seeds": [
+      0,
+      1,
+      -1,
+      -9223372036854775808,
+      9223372036854775807,
+      12345
+    ]
+  },
+  "oracle": "tools/oracle/src/DimensionsNetherOracle.java",
+  "oracle_source_sha256": "42fe4886c1d07e2ee7d71393d292871140a30c36ffab245c2d0caf41ece30ca5",
+  "schema_version": 1,
+  "scope_notes": [
+    "Only the pinned client JAR; no server JAR, world file or save is read or written.",
+    "qn runs on a synthetic Unsafe-allocated fd subclass: no fd constructor, no save handler.",
+    "lm.h is zero right after qn.b(II); the captured height is the native lm.b() heightmap pass.",
+    "No noise formula is rewritten in Java; density and p/q/r are read from native fields.",
+    "The wd facts row pins provider, biome manager and fog/sun values from real native calls."
+  ],
+  "suite": "DIMENSIONS-003-C01",
+  "wd_row": "wd\twd-facts\t-1\twd\tqn\thd\tHell\tfalse\t3f000000\t3fc99999a0000000\t3f9eb851e0000000\t3f9eb851e0000000\t3dcccccd,3ded2308,3e088888,3e1c9c9c,3e333333,3e4cccce,3e6a0ea0,3e85e85f,3e99999a,3eb0df6c,3ecccccd,3eeeeeef,3f0cccce,3f283a84,3f4ccccc,3f800000\ttrue"
+}

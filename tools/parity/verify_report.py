@@ -58,6 +58,9 @@ def main():
     if report.get("suite") == "dimensions":
         from dimensions_review import verify_report as verify_dimensions
         return verify_dimensions(args.report, report, args.protocol)
+    if report.get("suite") == "nether":
+        from nether_review import verify_report as verify_nether
+        return verify_nether(args.report, report, args.protocol)
     if report.get("suite") == "network":
         from network_review import verify_report as verify_network
         return verify_network(args.report, report=report)
