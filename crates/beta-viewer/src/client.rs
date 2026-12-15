@@ -1,6 +1,20 @@
 use crate::gpu::{ChooserGpu, GpuCore};
 use crate::scene_loader::load_world_app;
-use crate::*;
+// `ApplicationHandler` and `WindowId` are still re-imported by `main.rs`;
+// consuming them from the crate root keeps that file warning-free here,
+// since this task does not own `main.rs`.
+use crate::{
+    App, ApplicationHandler, Controls, WindowId, create_world_screen, loader, log_info, menu,
+    options_screen, settings, world_create,
+};
+use std::{sync::Arc, time::Instant};
+use winit::{
+    dpi::PhysicalSize,
+    event::{DeviceEvent, ElementState, MouseButton, WindowEvent},
+    event_loop::ActiveEventLoop,
+    keyboard::{KeyCode, PhysicalKey},
+    window::{CursorGrabMode, Window},
+};
 pub(crate) type ChooserLayout = menu::Layout;
 type ChooserPage = menu::Page;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
