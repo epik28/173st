@@ -1,5 +1,89 @@
 # Отчёт Gemini / agy
 
+## MODULARIZE-001-B03 — raycast/shapes и ray-edge helpers → `block/raycast.rs` (эта сессия)
+
+- Задача: `MODULARIZE-001-B03` только (B04–B06 не выполнялись). Worktree
+  `/home/andrew/173st/modularize-b01`, ветка `agents/modularize-b01`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. B02 принят координатором;
+  чужие worktree/refs/status не трогались; `docs/tasks/status/agy.json` не
+  изменялся (владение этой сессии его не включает).
+- **SHA коммита с кодом: `883b823e32a06cd311a650728bd382ab2e3bcede`**
+  (`MODULARIZE-001-B03: move raycast and ray-edge helpers into block/raycast.rs`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны: `docs/tasks/MODULARIZE-001.md` (B03 и разбор `block.rs`),
+  `AGENTS.md`, `docs/workflow.md`, `docs/handoffs/agy.md`;
+  `config/local.toml` присутствует.
+- Файлы: `crates/beta-core/src/block/mod.rs`,
+  `crates/beta-core/src/block/raycast.rs`,
+  `crates/beta-core/src/block/relight.rs` (только `use`), этот handoff.
+  Другие крейты/файлы не менялись; `beta-viewer` только проверен сборкой.
+
+### Что сделано
+
+- Из `block/mod.rs` в `block/raycast.rs` перенесены **байт-в-байт** (сверено
+  `diff`, пустой):
+  - `raycast`, `raycast_segment`, `raycast_segment_with_shapes` с doc-комментариями
+    в `impl BlockScene` — 191 строка (исходно 192–382);
+  - ray-edge helpers `finite`, `floor_i32`, `sign`, `delta_t`, `axis_crossings`,
+    `first_t`, `min_axis`, `face_offset`, `chunk_neighbor_offsets`,
+    `cell_intersects_xz_bounds` — 99 строк (исходно 658–756).
+- **`chunk_neighbor_offsets` имеет одно определение** в `raycast.rs`; видимость
+  `pub(super)` (внутри `block`, не публичный API). `mod.rs` использует его через
+  `use self::raycast::{chunk_neighbor_offsets, face_offset};`, `relight.rs` —
+  через `use super::raycast::chunk_neighbor_offsets;`. `face_offset` тоже
+  `pub(super)`, потому что им ещё пользуются edit-методы в `mod.rs` и тесты.
+- Необходимые `use`-правки: в `mod.rs` убран импорт `geometry::{Aabb, Vec3}`
+  (в тестовом модуле добавлен `use crate::geometry::{Aabb, Vec3};`, иначе 118
+  использований `Vec3` и один `Aabb` не компилируются) и добавлен импорт из
+  `raycast`; в `relight.rs` один импорт разделён на два. Тела функций и тестов
+  не редактировались.
+
+### Строки
+
+- До: `mod.rs` 2644 + `raycast.rs` 1 + `relight.rs` 591 = 3236.
+- После: `mod.rs` 2352 + `raycast.rs` 305 + `relight.rs` 592 = 3249 (+13:
+  290 строк кода перенесены, остальное — заголовок/импорты/обёртка `impl` в
+  raycast.rs, −2 пустые строки в mod.rs, +1 строка импорта в relight.rs).
+
+### Команды и результаты
+
+```text
+cargo test --locked --offline -p beta-core --all-targets
+  → PASS, exit 0 (78 test-target summary, все ok; block::tests 31/31,
+    имена совпадают с baseline)
+cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0 (после rustfmt-сортировки use в raycast.rs)
+git diff --check
+  → PASS, exit 0
+cargo check --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0 (публичные пути beta_core::block::* сохранены)
+git diff -M --stat --summary (до коммита)
+  → mod.rs −300, raycast.rs +304, relight.rs +3/−1; rename нет
+    (mod.rs остаётся), перенос подтверждён побайтовым diff диапазонов
+```
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением).
+
+### Ограничения
+
+- Сделана только raycast-полоса; edit/scene и тесты остаются в `mod.rs` до
+  B04–B06.
+- При частичном переносе git не может показать rename: `mod.rs` остаётся на
+  месте; доказательство перемещения — побайтовое сравнение диапазонов.
+- `face_offset`/`chunk_neighbor_offsets` теперь `pub(super)` внутри `block`:
+  это не публичный API, но видимость расширена относительно прежней приватности
+  в одном файле.
+
+### Следующий шаг
+
+B04: `break_block`, `place_block`, `place_torch_from_hit`,
+`place_from_tallgrass_hit`, `set_block` → `block/edit.rs` (импортировать
+`super::raycast::{face_offset, chunk_neighbor_offsets}`); далее B05 scene,
+B06 tests. Координатору: принять
+`883b823e32a06cd311a650728bd382ab2e3bcede` и этот handoff.
+
 ## MODULARIZE-001-B02 — `RelightEngine` и `relight` → `block/relight.rs` (эта сессия)
 
 - Задача: `MODULARIZE-001-B02` только (B03–B06 не выполнялись). Worktree
