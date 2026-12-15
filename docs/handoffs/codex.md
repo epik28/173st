@@ -1,5 +1,160 @@
 # Отчёт Codex
 
+## NET-002-C02 — strict runner и protocol review для серверного среза (эта сессия)
+
+- Задача: `NET-002-C02` только (C01/A01/A02 не переоткрывались; C03 не
+  выполнялся). Worktree `/home/andrew/173st/net002-c02`, ветка
+  `agents/net002-c02`; модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Чужие worktree/refs/status не трогались;
+  `docs/tasks/status/codex.json` не менялся: записи NET-002 в
+  `docs/tasks/queue.json` этого worktree нет.
+- **SHA коммита с кодом/тестами: `7a1b5982d569e4a7774df394f22b4ea4f931ab19`**
+  (`NET-002-C02: strict server parity runner, review and guard tests`);
+  этот handoff зафиксирован следующим коммитом, его SHA выводится из HEAD.
+- Прочитаны полностью: `docs/tasks/NET-002.md` (раздел C02), handoffs
+  `NET-002-C01` в `docs/handoffs/codex.md` и `NET-002-A01`/`NET-002-A02` в
+  `docs/handoffs/agy.md`, `AGENTS.md`, `docs/parity-testing.md`;
+  `config/local.toml` присутствует. JAR SHA до/после:
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`
+  (1465375 байт).
+
+### Файлы
+
+- `tools/parity/network_server_run.py` (новый) — strict runner.
+- `tools/parity/network_server_review.py` (новый) — review сохранённого
+  отчёта и mutation guards.
+- `tools/parity/run.py` — аддитивная группа `network-server` (choices, `list`,
+  dispatch), 3 строки.
+- `tools/parity/verify_report.py` — dispatch `network-server` →
+  `network_server_review.verify_report`.
+- `tests/python/test_network_server_runner.py` (новый) — 13 тестов.
+- этот handoff.
+
+Fixtures, `tools/oracle/`, `crates/beta-protocol/src/server.rs`,
+`crates/beta-protocol/examples/server_probe.rs`, `crates/beta-server`,
+`Cargo.toml`/`Cargo.lock` не менялись.
+
+### Что сделано
+
+- Runner (`run_network_server`) для каждого документа исполняет
+  `server_probe loopback|chunk` дважды, требует побайтово одинаковые повторы и
+  сравнивает каждый документ с `tests/fixtures/network_server/{loopback.tsv,
+  chunk_apply.tsv}` точным упорядоченным сравнением байтов (без нормализации и
+  допусков): `mismatch_count`, `first_mismatch` (строка, значения,
+  byte offset). Сборка probe: `cargo build --quiet --locked --offline -p
+  beta-protocol --example server_probe`.
+- До сравнения runner проверяет JAR SHA закреплённого клиента, SHA-256 всех
+  73 guard-классов (`class_hashes_from_jar` против `provenance.json`), а также
+  provenance/audit через `network_server_corpus.fixture_check()` (строгий
+  разбор трёх документов, пины provenance и audit). JAR хешируется повторно
+  после прогона; snapshot исходников сравнивается до/после.
+- Отчёт JSON сохраняется в `artifacts/parity/network-server/run-*/report.json`:
+  JAR/class hashes, fixture hashes, counts, probe binary hash, git revision и
+  dirty-флаг, build/execution durations, по каждому документу fixture/output/
+  repeat hashes, mismatch_count, first_mismatch, log paths; пути артефактов
+  хранятся относительными к каталогу отчёта, чтобы копия дерева оставалась
+  проверяемой.
+- Статусы: `pass` только при точном совпадении обоих документов и двух
+  одинаковых прогонах каждого; отсутствие probe → `not_implemented`
+  (strict exit 1); любая ошибка/таймаут/смена исходников/JAR → `error`;
+  `not_implemented`/`error` никогда не `pass`.
+- Review (`verify_report`) заново выводит из сохранённых байтов: JAR и class
+  hashes, fixture hashes, counts, source snapshot до/после и совпадение с
+  текущими исходниками, все process records (строки/hashes), бинарь probe,
+  оба исполнения каждого документа, побайтовое равенство с фикстурой и
+  пересчитанный итоговый статус. `--protocol` прогоняет **44 guard'а**:
+  - report-мутации: status (`fail`/`not_implemented`/`error`), mismatch-count,
+    first mismatch, JAR/class/fixture hashes, counts, comparison policy,
+    probe presence, пустая revision, dirty-флаг, probe binary hash,
+    отрицательные длительности (общая и документа), source hashes
+    до/после, process timeout/returncode, path escape и missing log,
+    мутации полей документов;
+  - artifact-мутации на копии дерева: сторона (`dispatch 09 ox` → `04 hg`)
+    и перестановка строк loopback, nibble-мутация chunk, лишняя строка,
+    усечённый бинарь, дописанный build stderr — все отклонены hash-проверкой;
+  - семантические мутации документов (отклоняются и строгим парсером, и
+    `fixture_check`, и сравнение даёт mismatch): сторона, строка no-op `lz`,
+    порядок строк, лимит loopback, порядок `se`/`ef`, порядок массивов
+    секции, nibble-перестановка, лимит chunk, `lz`-handler и лимит dispatch.
+- Тесты: 13 PASS — точность сравнения и first mismatch, пины фикстур/JAR,
+  строгие exit codes, отсутствующий JAR → `error` (не pass), лимиты 57/20/2,
+  все документные мутации отклоняются, timeout процесса фиксируется и не
+  является успехом, реальный прогон pass с двумя исполнениями на документ,
+  review принимает отчёт и отклоняет мутации, protocol отклоняет
+  artifact/документные мутации; отсутствие probe даёт `not_implemented`,
+  который review принимает только пока probe действительно отсутствует.
+
+### Команды и результаты (чистый `7a1b598`)
+
+```text
+python3 tools/parity/run.py network-server --strict
+  → pass: server_probe reproduces loopback.tsv and chunk_apply.tsv byte-for-byte
+    report: artifacts/parity/network-server/run-fb2en022/report.json; exit=0
+python3 tools/parity/verify_report.py artifacts/parity/network-server/run-fb2en022/report.json --protocol
+  → PASS: every network-server mutation was rejected (44 guards); exit=0
+python3 tools/parity/network_server_run.py --strict --protocol
+  → pass; PASS: mutations rejected=44; exit=0
+python3 -m unittest tests.python.test_network_server_runner -v
+  → 13 tests PASS (OK)
+cargo fmt --all -- --check → PASS, exit 0
+git diff --check → PASS, exit 0
+```
+
+Полный `python3 tools/check.py` по карточке C02 намеренно не запускался.
+
+### Побайтовое сравнение
+
+- `loopback.tsv` и `chunk_apply.tsv` совпали полностью: `mismatch_count=0`,
+  `first_mismatch=null` для обоих документов; оба документа реально
+  исполнены Rust-probe (два прогона на документ, 4 исполнения + сборка = 5
+  процессов в отчёте).
+- Нативная сторона в C02 не исполняется заново: это принятая C01-фикстура,
+  revalidated strict-парсером, provenance/audit и SHA-256 guard-классов
+  фактического JAR. Live-захват оракула — приёмка C03.
+
+### Отчёт и хеши (SHA-256)
+
+```text
+report.json (run-fb2en022) 378538648d01982835f58c88939f3317597d12b0392cc0863c5659a5106b7f10
+probe binary              e6be57c617379d00bd685899431e06959968b2aae633e372fb7ca3b57c88f609
+status                    pass, mismatch=0, rust_dirty=false
+rust revision             7a1b5982d569e4a7774df394f22b4ea4f931ab19
+loopback.tsv/output       d7090bb3e4878da604ef98909781c71d18b2045c18602296d531c8ea9a7a6719
+chunk_apply.tsv/output    b2bc861f2c8fe7c790b3d12b4378adb166c1d2c7354837b0d438cf1cdab2e7fb
+dispatch.tsv              d77de3fa2eab8464868c38ef9432d28fd714aafa2643d32a562b5c02671121c7
+provenance.json           d7007fd6a2306b019404776ceebedb18c1a8e8eda426fd9072763ab6ce415cee
+audit.json                218cba5dcb173a3a80c9f0c5740e97ca71eeb1d9a0639ebb0496e5e2d2a05aba
+client JAR                af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+build duration            144.0 ms; run duration 571.263 ms
+```
+
+### Ограничения
+
+- Нативная сторона C02 — закреплённая C01-фикстура, а не повторный live-JVM
+  захват; live-режим остаётся за C03 (`network_server_corpus.py --live`).
+- Loopback ограничен одной фиксированной последовательностью из 13 пакетов
+  и одним wrong-side disconnect; у Rust-сервера это документированная
+  адаптация (сервер сам отклоняет clientbound `hg` и отвечает `0xFF`), а не
+  нативный серверный паритет: server JAR отсутствует.
+- Chunk-кейсы покрывают block/meta/blockLight/skyLight без сущностей и
+  tile entities; no-se control обязателен, хотя формальный лимит ≤2
+  применён к двум `se`-кейсам (задокументировано в C01 provenance).
+- Тесты и review доказывают строгость контракта и сохранённых артефактов, а
+  не полный multiplayer/симуляцию мира.
+- Только закреплённый client JAR; платформа Linux/amd64. Rust-probe JAR не
+  читает (JAR SHA в заголовке — пин происхождения), но runner/review
+  проверяют фактический JAR.
+
+### Следующий шаг
+
+C03: `python3 tools/oracle/network_server_corpus.py --live --write`,
+`python3 tools/oracle/network_server_corpus.py`,
+`python3 tools/parity/run.py network-server --strict`,
+`python3 tools/parity/verify_report.py artifacts/parity/network-server/run-*/report.json --protocol`,
+`cargo test -p beta-protocol -p beta-server --locked --offline`,
+`cargo build --workspace --all-targets --locked --offline`, `python3 tools/check.py`.
+Координатору: принять `7a1b5982d569e4a7774df394f22b4ea4f931ab19` и этот handoff.
+
 ## SAVE-002-C01 — native full loaded-world quit-path oracle, pinned corpus и strict runner (эта сессия)
 
 - Задача: `SAVE-002-C01`; ветка `agents/save-full-c01`, worktree
