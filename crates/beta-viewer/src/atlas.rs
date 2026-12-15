@@ -1,5 +1,5 @@
 /// Native terrain atlas edge in texels.
-pub(crate) const NATIVE_ATLAS_DIMENSION: u32 = 256;
+const NATIVE_ATLAS_DIMENSION: u32 = 256;
 /// Native terrain tile edge in texels.
 pub(crate) const NATIVE_TILE_SIZE: u32 = 16;
 /// Padded terrain atlas edge in texels (16x16 cells of 32x32).
