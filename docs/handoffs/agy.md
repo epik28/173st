@@ -1,5 +1,89 @@
 # Отчёт Gemini / agy
 
+## MODULARIZE-001-B02 — `RelightEngine` и `relight` → `block/relight.rs` (эта сессия)
+
+- Задача: `MODULARIZE-001-B02` только (B03–B06 не выполнялись). Worktree
+  `/home/andrew/173st/modularize-b01`, ветка `agents/modularize-b01`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. B01 принят координатором;
+  чужие worktree/refs/status не трогались; `docs/tasks/status/agy.json` не
+  изменялся (владение этой сессии его не включает).
+- **SHA коммита с кодом: `8e083f7336514b667ea4f652dadd2dd14565dcd1`**
+  (`MODULARIZE-001-B02: move relight engine into block/relight.rs`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны: `docs/tasks/MODULARIZE-001.md` (B02 и разбор `block.rs`),
+  `AGENTS.md`, `docs/workflow.md`, `docs/handoffs/agy.md`;
+  `config/local.toml` присутствует.
+- Файлы: `crates/beta-core/src/block/mod.rs`,
+  `crates/beta-core/src/block/relight.rs`, этот handoff. Другие крейты/файлы
+  не менялись; `beta-viewer` только проверен сборкой.
+
+### Что сделано
+
+- Из `block/mod.rs` в `block/relight.rs` перенесены **байт-в-байт** (сверено
+  `diff`, пустой):
+  - `impl BlockScene::relight` с doc-комментарием — 82 строки (исходно 87–168);
+  - native-константы `NATIVE_QUEUE_LIMIT`, `NATIVE_REGIONS_PER_CALL`,
+    `NATIVE_MAX_REGION_VOLUME`, `NEIGHBORS`, `struct RelightEngine` и весь
+    `impl<F> RelightEngine` — 495 строк (исходно 742–1236).
+- В `mod.rs` только `use`-правка: удалён ставший неиспользуемым импорт
+  `light_queue_model::{Queue, Region}`. `pub(crate) mod relight;` уже объявлен
+  в B01, новых объявлений нет.
+- `relight.rs` получил заголовок документации и импорты (`BTreeSet`,
+  `split_block_coord`, `Queue`, `Region`,
+  `super::{BlockScene, MAX_RELIGHT_CELLS, RelightError, RelightResult,
+  chunk_neighbor_offsets}`); `MAX_RELIGHT_CELLS` остаётся публичной константой
+  в `mod.rs`.
+- Публичные пути не менялись: `relight` — inherent-метод `BlockScene`;
+  `RelightResult`/`RelightError` по-прежнему доступны как
+  `beta_core::block::*` через `pub use types::*`; `RelightEngine` и
+  native-константы остаются приватными внутри `block::relight`.
+- Тесты не трогались: 31 тест остаётся в `mod.rs` до B06, имена совпадают.
+
+### Строки
+
+- До: `block/mod.rs` 3224 + `block/relight.rs` 1 = 3225.
+- После: `block/mod.rs` 2644 + `block/relight.rs` 591 = 3235 (+10: перенесены
+  577 строк кода, остальное — заголовок/импорты и обёртка `impl BlockScene` в
+  relight.rs минус удалённый импорт в mod.rs).
+
+### Команды и результаты
+
+```text
+cargo test --locked --offline -p beta-core --all-targets
+  → PASS, exit 0 (78 test-target summary, все ok; block::tests 31/31,
+    имена совпадают с baseline)
+cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0 (после rustfmt-сортировки одного use в relight.rs)
+git diff --check
+  → PASS, exit 0
+cargo check --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0 (публичные пути beta_core::block::* сохранены)
+git diff -M --stat --summary (до коммита)
+  → block/mod.rs −580, block/relight.rs +590; rename нет (mod.rs остаётся),
+    перенос подтверждён побайтовым diff перемещённых диапазонов
+```
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением).
+
+### Ограничения
+
+- Сделана только relight-полоса; raycast/edit/scene и тесты остаются в
+  `mod.rs` до B03–B06.
+- При частичном переносе git не может показать rename: `mod.rs` остаётся на
+  месте; доказательство перемещения — побайтовое сравнение диапазонов.
+
+### Следующий шаг
+
+B03: raycast/segment/shapes и ray-edge helpers (`finite`, `floor_i32`, `sign`,
+`delta_t`, `axis_crossings`, `first_t`, `min_axis`, `face_offset`,
+`chunk_neighbor_offsets`, `cell_intersects_xz_bounds`) → `block/raycast.rs`;
+далее B04 edit, B05 scene, B06 tests. Учесть: `chunk_neighbor_offsets` теперь
+используется и из `relight.rs` через `super`, после переезда в raycast нужен
+путь `super::raycast::chunk_neighbor_offsets` (модуль `pub(crate)`).
+Координатору: принять `8e083f7336514b667ea4f652dadd2dd14565dcd1` и этот handoff.
+
 ## MODULARIZE-001-B01 — каркас `block/` и вынос типов (эта сессия)
 
 - Задача: `MODULARIZE-001-B01` только (B02–B06 не выполнялись). Worktree
