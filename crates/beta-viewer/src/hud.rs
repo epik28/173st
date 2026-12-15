@@ -25,6 +25,15 @@ pub const MENU_LANG_SHA256: &str =
 pub const CLIENT_JAR_SHA256: &str =
     "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c";
 
+/// Native size of both full-screen HUD overlay textures.
+pub const OVERLAY_TEXTURE_DIMENSIONS: (u32, u32) = (256, 256);
+/// Pinned `misc/vignette.png` (256x256 RGBA).
+pub const VIGNETTE_SHA256: &str =
+    "528f3ccada4e3f79a6d1517778f18cf3028b6368ff81c4f51c1596b52058db71";
+/// Pinned `misc/pumpkinblur.png` (256x256 RGBA).
+pub const PUMPKINBLUR_SHA256: &str =
+    "621a23795ed4749886bf74f7b5a6cd63a7a8911bad9db72f267ca011e116ce0c";
+
 /// Pinned mob textures in `MobKind::ALL` order: Creeper, Pig, Sheep, Zombie.
 pub const MOB_TEXTURE_NAMES: [&str; 4] = [
     "mob/creeper.png",
@@ -71,6 +80,32 @@ pub fn load_atlases(
     let gui = decode_atlas(&gui_bytes, GUI_SHA256, "gui/gui.png")?;
     let icons = decode_atlas(&icons_bytes, ICONS_SHA256, "gui/icons.png")?;
     Ok((gui, icons))
+}
+
+/// Load the two full-screen HUD overlays (`misc/vignette.png`,
+/// `misc/pumpkinblur.png`) from the pinned JAR in memory.
+///
+/// Both PNGs are verified against their pinned SHA-256 and 256x256 size; a
+/// wrong JAR, missing member, altered bytes or wrong dimension is an error.
+/// Nothing is extracted to disk.
+pub fn load_overlay_atlases(
+    client_jar: &Path,
+) -> Result<(image::RgbaImage, image::RgbaImage), Box<dyn Error>> {
+    let jar = fs::read(client_jar)?;
+    verify_hash(&jar, CLIENT_JAR_SHA256, "pinned client JAR")?;
+    let vignette = decode_atlas_sized(
+        &extract_zip_resource(&jar, "misc/vignette.png")?,
+        VIGNETTE_SHA256,
+        "misc/vignette.png",
+        OVERLAY_TEXTURE_DIMENSIONS,
+    )?;
+    let pumpkinblur = decode_atlas_sized(
+        &extract_zip_resource(&jar, "misc/pumpkinblur.png")?,
+        PUMPKINBLUR_SHA256,
+        "misc/pumpkinblur.png",
+        OVERLAY_TEXTURE_DIMENSIONS,
+    )?;
+    Ok((vignette, pumpkinblur))
 }
 
 pub fn load_inventory_atlases(
@@ -416,6 +451,46 @@ mod resource_tests {
     }
 
     #[test]
+    fn overlay_atlases_match_pinned_sha_and_dimensions_or_skip_without_jar() {
+        let Some(jar) = local_client_jar() else {
+            eprintln!("skip: local pinned client JAR is not available");
+            return;
+        };
+        let (vignette, pumpkinblur) = load_overlay_atlases(&jar).unwrap();
+        assert_eq!(vignette.dimensions(), OVERLAY_TEXTURE_DIMENSIONS);
+        assert_eq!(pumpkinblur.dimensions(), OVERLAY_TEXTURE_DIMENSIONS);
+        // Altered resource bytes and a non-native dimension are rejected.
+        let jar_bytes = fs::read(&jar).unwrap();
+        for (member, expected) in [
+            ("misc/vignette.png", VIGNETTE_SHA256),
+            ("misc/pumpkinblur.png", PUMPKINBLUR_SHA256),
+        ] {
+            let bytes = extract_zip_resource(&jar_bytes, member).unwrap();
+            let mut altered = bytes;
+            altered[0] ^= 0xff;
+            assert!(
+                decode_atlas_sized(&altered, expected, member, OVERLAY_TEXTURE_DIMENSIONS).is_err()
+            );
+        }
+        let image = image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 4]));
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image)
+            .write_to(&mut encoded, image::ImageFormat::Png)
+            .unwrap();
+        let encoded = encoded.into_inner();
+        let digest = format!("{:x}", sha2::Sha256::digest(&encoded));
+        assert!(
+            decode_atlas_sized(
+                &encoded,
+                &digest,
+                "misc/vignette.png",
+                OVERLAY_TEXTURE_DIMENSIONS
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn rejects_pinned_archive_and_resource_hash_mismatches() {
         assert!(verify_hash(b"altered archive", CLIENT_JAR_SHA256, "pinned client JAR").is_err());
         assert!(verify_hash(b"altered resource", GUI_SHA256, "native HUD atlas").is_err());
@@ -512,12 +587,17 @@ pub struct HudLayout {
 }
 
 /// Native GUI uses an integer scale over a 320x240 minimum logical viewport.
+///
+/// Mirrors `qq` exactly: the automatic setting is 1000 (there is no smaller
+/// cap), and the factor only grows while the next logical size stays at least
+/// 320x240. The logical size is the display size divided by the scale with
+/// Java integer division, then rounded up by `qq` (`ceil`).
 pub fn gui_scale(width: u32, height: u32) -> u32 {
     if width == 0 || height == 0 {
         return 1;
     }
     let mut scale = 1;
-    while scale < 4 && width / (scale + 1) >= 320 && height / (scale + 1) >= 240 {
+    while scale < 1000 && width / (scale + 1) >= 320 && height / (scale + 1) >= 240 {
         scale += 1;
     }
     scale
@@ -690,6 +770,68 @@ mod tests {
         assert_eq!(gui_scale(1280, 720), 3);
         assert_eq!(gui_scale(1920, 1080), 4);
         assert_eq!(gui_scale(0, 0), 1);
+    }
+
+    #[test]
+    fn gui_scale_matrix_matches_the_native_uncapped_loop() {
+        // The native automatic setting is 1000, so large displays keep
+        // growing instead of stopping at 4.
+        for (width, height, expected) in [
+            (320, 240, 1),
+            (854, 480, 2),
+            (1280, 720, 3),
+            (1281, 721, 3),
+            (1920, 1080, 4),
+            (2560, 1440, 6),
+            (3840, 2160, 9),
+            // scale < 1000 is the only remaining bound of `qq`.
+            (320_000, 240_000, 1000),
+        ] {
+            assert_eq!(gui_scale(width, height), expected, "{width}x{height}");
+            assert_eq!(
+                crate::menu::Layout::with_gui_scale(width, height, 0).scale,
+                expected,
+                "menu {width}x{height}"
+            );
+        }
+    }
+
+    #[test]
+    fn gui_scale_matches_every_pinned_overlay_viewport() {
+        let fixture = include_str!("../../../tests/fixtures/hud_overlay/layout.tsv");
+        let mut viewports = std::collections::BTreeSet::new();
+        for line in fixture.lines() {
+            if line.starts_with('#') {
+                continue;
+            }
+            let fields: Vec<&str> = line.split('\t').collect();
+            let (width, height, scale) = (
+                fields[0].parse::<u32>().expect("viewport width"),
+                fields[1].parse::<u32>().expect("viewport height"),
+                fields[2].parse::<u32>().expect("scale"),
+            );
+            if viewports.insert((width, height)) {
+                assert_eq!(gui_scale(width, height), scale, "{width}x{height}");
+                assert_eq!(
+                    crate::menu::Layout::with_gui_scale(width, height, 0).scale,
+                    scale,
+                    "menu {width}x{height}"
+                );
+            }
+        }
+        assert_eq!(
+            viewports,
+            [
+                (320, 240),
+                (854, 480),
+                (1280, 720),
+                (1281, 721),
+                (1920, 1080),
+                (2560, 1440)
+            ]
+            .into_iter()
+            .collect()
+        );
     }
 
     #[test]

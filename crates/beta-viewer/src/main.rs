@@ -86,6 +86,7 @@ use winit::{
     window::{CursorGrabMode, Window, WindowId},
 };
 
+use beta_viewer::hud_overlay;
 use beta_viewer::loader;
 
 const TERRAIN_HASH: &str = "9e32336c83732193a20d0f942ae8aa1186ae01231245b5e83659ce6e9d3511cf";
@@ -126,6 +127,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err("terrain.png must be 256x256".into());
     }
     let (gui_atlas, icons_atlas) = hud::load_atlases(&client_jar)?;
+    let (vignette_atlas, pumpkinblur_atlas) = hud::load_overlay_atlases(&client_jar)?;
     let (inventory_atlas, items_atlas) = hud::load_inventory_atlases(&client_jar)?;
     let crafting_atlas = hud::load_crafting_atlas(&client_jar)?;
     let furnace_atlas = hud::load_furnace_atlas(&client_jar)?;
@@ -320,6 +322,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         atlas: image,
         gui_atlas,
         icons_atlas,
+        vignette_atlas,
+        pumpkinblur_atlas,
+        vignette: hud_overlay::Vignette::new(),
         inventory_atlas,
         crafting_atlas,
         furnace_atlas,
@@ -1753,6 +1758,13 @@ struct App {
     atlas: image::RgbaImage,
     gui_atlas: image::RgbaImage,
     icons_atlas: image::RgbaImage,
+    /// `misc/vignette.png` and `misc/pumpkinblur.png`, loaded in memory from
+    /// the pinned JAR with linear filtering.
+    vignette_atlas: image::RgbaImage,
+    pumpkinblur_atlas: image::RgbaImage,
+    /// Native `uq.c` vignette brightness, updated once per rendered frame
+    /// while the HUD is drawn.
+    vignette: hud_overlay::Vignette,
     inventory_atlas: image::RgbaImage,
     crafting_atlas: image::RgbaImage,
     furnace_atlas: image::RgbaImage,
@@ -1826,6 +1838,9 @@ struct Gpu {
     portal_pipeline: wgpu::RenderPipeline,
     hud_pipeline: wgpu::RenderPipeline,
     hud_cube_pipeline: wgpu::RenderPipeline,
+    /// Dedicated vignette pipeline: same shader entries as the HUD cube
+    /// pipeline with the native multiply-style blend `(0, 769)`.
+    vignette_pipeline: wgpu::RenderPipeline,
     hud_shadow_pipeline: wgpu::RenderPipeline,
     durability_pipeline: wgpu::RenderPipeline,
     // Keep one GPU mesh per 16³ section. BTreeMap's (x, z, y) ordering
@@ -1845,12 +1860,17 @@ struct Gpu {
     mob_binds: [wgpu::BindGroup; 4],
     gui_bind: wgpu::BindGroup,
     icons_bind: wgpu::BindGroup,
+    vignette_bind: wgpu::BindGroup,
+    pumpkinblur_bind: wgpu::BindGroup,
     inventory_bind: wgpu::BindGroup,
     crafting_bind: wgpu::BindGroup,
     furnace_bind: wgpu::BindGroup,
     items_bind: wgpu::BindGroup,
     hud_gui_vertex: wgpu::Buffer,
     hud_icons_vertex: wgpu::Buffer,
+    /// Both full-screen overlays share one 12-vertex buffer (28-byte
+    /// `OverlayVertex`): six vignette vertices then six pumpkin blur ones.
+    overlay_vertex: wgpu::Buffer,
     inventory_vertex: wgpu::Buffer,
     inventory_terrain_cubes_vertex: wgpu::Buffer,
     inventory_terrain_icons_vertex: wgpu::Buffer,
@@ -1887,6 +1907,41 @@ fn sky_clear_color(sky_subtraction: u8) -> wgpu::Color {
         b: 0.9 * daylight,
         a: 1.0,
     }
+}
+
+/// Native `uu.bb.bn` runtime value: the pumpkin item/block id.
+const PUMPKIN_ITEM_ID: u16 = 86;
+
+/// Native `uq.a(FZII)V` pumpkin gate for the viewer.
+///
+/// `hide_gui` is fixed to the native default `false` (the viewer has no
+/// hide-GUI setting) and the helmet item comes from armor slot 3
+/// (`fall_health.slots[3]`, native `ix.d(3)`). The armor model only accepts
+/// ids 298..=317, so a pumpkin helmet is not representable today and this
+/// branch is dormant; the gate itself is unit-tested.
+fn pumpkin_blur_visible(helmet: Option<beta_core::armor_equipment::ArmorPiece>) -> bool {
+    hud_overlay::pumpkin_blur_visible(false, helmet.map(|piece| piece.id), PUMPKIN_ITEM_ID)
+}
+
+/// Convert a logical GUI-space overlay quad to clip space.
+///
+/// The quad spans the whole viewport, so the GUI scale cancels out; UVs and
+/// the vertex tint are preserved. The logical size is floored at one to keep
+/// the transform finite for a degenerate window.
+fn overlay_clip_vertices(
+    vertices: [hud_overlay::OverlayVertex; 6],
+    logical_width: f32,
+    logical_height: f32,
+) -> [hud_overlay::OverlayVertex; 6] {
+    let width = logical_width.max(1.0);
+    let height = logical_height.max(1.0);
+    vertices.map(|mut vertex| {
+        vertex.position = [
+            vertex.position[0] / width * 2.0 - 1.0,
+            1.0 - vertex.position[1] / height * 2.0,
+        ];
+        vertex
+    })
 }
 
 fn preferred_surface_format(formats: &[wgpu::TextureFormat]) -> Option<wgpu::TextureFormat> {
@@ -5328,6 +5383,17 @@ impl App {
             lod_max_clamp: 0.0,
             ..Default::default()
         });
+        // Native `%blur%` textures (`ji.k = true`) select GL_LINEAR min/mag and
+        // are not mipmapped; GL's default wrap mode is REPEAT.
+        let overlay_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("native overlay linear sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            ..Default::default()
+        });
         let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("camera matrix"),
             contents: bytemuck::cast_slice(
@@ -5610,6 +5676,58 @@ impl App {
             multiview_mask: None,
             cache: None,
         });
+        // Native vignette: `glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_COLOR)`
+        // = (0, 769) for color; alpha is pinned to (Zero, One, Add). The
+        // shared `vs_hud_cube`/`fs_hud_cube` entries are used unchanged.
+        let vignette_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("screen-space native vignette pipeline"),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_hud_cube"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: 28,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0=>Float32x2,1=>Float32x2,2=>Float32x3],
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_hud_cube"),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &output_srgb_constant,
+                    ..Default::default()
+                },
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::Zero,
+                            dst_factor: wgpu::BlendFactor::OneMinusSrc,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::Zero,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
         let hud_shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("screen-space native HUD count shadow pipeline"),
             layout: Some(&pl),
@@ -5765,6 +5883,31 @@ impl App {
         let mob_binds: [wgpu::BindGroup; 4] = std::array::from_fn(|index| {
             make_hud_bind("native mob texture bind", &mob_views[index])
         });
+        let vignette_view = create_hud_view("Beta misc/vignette.png", &self.vignette_atlas);
+        let pumpkinblur_view =
+            create_hud_view("Beta misc/pumpkinblur.png", &self.pumpkinblur_atlas);
+        let make_overlay_bind = |label, texture_view: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(texture_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&overlay_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: camera_buffer.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+        let vignette_bind = make_overlay_bind("native vignette bind", &vignette_view);
+        let pumpkinblur_bind = make_overlay_bind("native pumpkin blur bind", &pumpkinblur_view);
         let hud_gui_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native hotbar screen-space vertices"),
             size: 12 * 16,
@@ -5774,6 +5917,13 @@ impl App {
         let hud_icons_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native hearts and crosshair screen-space vertices"),
             size: 306 * 16,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        // Six vignette vertices followed by six pumpkin blur ones.
+        let overlay_vertex = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("native overlay vertices"),
+            size: 12 * std::mem::size_of::<hud_overlay::OverlayVertex>() as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -5897,6 +6047,7 @@ impl App {
             portal_pipeline,
             hud_pipeline,
             hud_cube_pipeline,
+            vignette_pipeline,
             hud_shadow_pipeline,
             durability_pipeline,
             section_meshes: gpu_section_meshes,
@@ -5912,12 +6063,15 @@ impl App {
             mob_binds,
             gui_bind,
             icons_bind,
+            vignette_bind,
+            pumpkinblur_bind,
             inventory_bind,
             crafting_bind,
             furnace_bind,
             items_bind,
             hud_gui_vertex,
             hud_icons_vertex,
+            overlay_vertex,
             inventory_vertex,
             inventory_terrain_cubes_vertex,
             inventory_terrain_icons_vertex,
@@ -6308,6 +6462,58 @@ impl App {
         let furnace_open = self.furnace_screen.is_open();
         let show_hud =
             !self.inventory_screen.is_open() && !self.crafting_table.is_open() && !furnace_open;
+        // Native full-screen overlays: `uq.c` is updated once per rendered
+        // frame (not per game tick) and only while the HUD is drawn. The
+        // brightness input is a bounded approximation of `sn.a(F)F`: the
+        // camera block's light sample with the accepted sky subtraction; eye
+        // interpolation and the native minimum brightness are not claimed.
+        let pumpkin_blur_drawn = if show_hud {
+            let position = self.camera.position;
+            let brightness = self
+                .block_scene
+                .block(
+                    position.x.floor() as i32,
+                    position.y.floor() as i32,
+                    position.z.floor() as i32,
+                )
+                .ok()
+                .flatten()
+                .and_then(|state| {
+                    sample_brightness(
+                        state.block_light,
+                        state.sky_light,
+                        self.sky_subtraction,
+                        0,
+                        self.light_dimension,
+                    )
+                    .ok()
+                })
+                .unwrap_or(1.0);
+            self.vignette.tick(brightness);
+            let scale = hud::gui_scale(g.config.width, g.config.height);
+            let logical_width = g.config.width.div_ceil(scale) as f32;
+            let logical_height = g.config.height.div_ceil(scale) as f32;
+            let mut vertices = overlay_clip_vertices(
+                self.vignette.vertices(logical_width, logical_height),
+                logical_width,
+                logical_height,
+            )
+            .to_vec();
+            let pumpkin =
+                pumpkin_blur_visible(self.fall_health.as_ref().and_then(|armor| armor.slots[3]));
+            if pumpkin {
+                vertices.extend_from_slice(&overlay_clip_vertices(
+                    hud_overlay::pumpkin_blur_vertices(logical_width, logical_height),
+                    logical_width,
+                    logical_height,
+                ));
+            }
+            g.queue
+                .write_buffer(&g.overlay_vertex, 0, bytemuck::cast_slice(&vertices));
+            pumpkin
+        } else {
+            false
+        };
         let heart_animation = self.fall_health.as_ref().map_or(
             hud::HeartAnimation {
                 tick: self.hud_tick,
@@ -6902,6 +7108,20 @@ impl App {
                             p.draw(0..count_pass.1, 0..1);
                         }
                     } else if show_hud {
+                        // Native overlay order inside `uq.a(FZII)V`: vignette
+                        // first, then the pumpkin blur, both before the
+                        // hotbar. The vignette has its own multiply-style
+                        // blend; the pumpkin blur reuses the alpha-blended
+                        // HUD cube pipeline.
+                        p.set_pipeline(&g.vignette_pipeline);
+                        p.set_bind_group(0, &g.vignette_bind, &[]);
+                        p.set_vertex_buffer(0, g.overlay_vertex.slice(..));
+                        p.draw(0..6, 0..1);
+                        if pumpkin_blur_drawn {
+                            p.set_pipeline(&g.hud_cube_pipeline);
+                            p.set_bind_group(0, &g.pumpkinblur_bind, &[]);
+                            p.draw(6..12, 0..1);
+                        }
                         p.set_pipeline(&g.hud_pipeline);
                         p.set_bind_group(0, &g.gui_bind, &[]);
                         p.set_vertex_buffer(0, g.hud_gui_vertex.slice(..));
@@ -7497,6 +7717,51 @@ impl ApplicationHandler for App {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+
+    #[test]
+    fn overlay_quad_maps_logical_gui_corners_to_clip_space() {
+        let vertices = super::overlay_clip_vertices(
+            beta_viewer::hud_overlay::pumpkin_blur_vertices(640.0, 480.0),
+            640.0,
+            480.0,
+        );
+        // Native corners (0,h) (w,h) (w,0) (0,0), expanded as (0,1,2)(0,2,3).
+        assert_eq!(vertices[0].position, [-1.0, -1.0]);
+        assert_eq!(vertices[1].position, [1.0, -1.0]);
+        assert_eq!(vertices[2].position, [1.0, 1.0]);
+        assert_eq!(vertices[5].position, [-1.0, 1.0]);
+        // UVs and the tint pass through unchanged.
+        assert_eq!(vertices[0].uv, [0.0, 1.0]);
+        assert_eq!(vertices[2].uv, [1.0, 0.0]);
+        assert!(vertices.iter().all(|vertex| vertex.tint == [1.0; 3]));
+        // A degenerate logical size stays finite.
+        let zero = super::overlay_clip_vertices(
+            beta_viewer::hud_overlay::pumpkin_blur_vertices(0.0, 0.0),
+            0.0,
+            0.0,
+        );
+        assert!(
+            zero.iter()
+                .all(|vertex| vertex.position.iter().all(|value| value.is_finite()))
+        );
+    }
+
+    #[test]
+    fn pumpkin_blur_gate_reads_armor_slot_three_and_is_dormant_for_real_armor() {
+        use beta_core::armor_equipment::ArmorPiece;
+        assert!(!super::pumpkin_blur_visible(None));
+        assert!(!super::pumpkin_blur_visible(ArmorPiece::new(298, 0)));
+        // `read_armor` only accepts 298..=317, so a pumpkin helmet cannot be
+        // represented today; the native gate itself is proven with a literal.
+        assert!(super::pumpkin_blur_visible(Some(ArmorPiece {
+            id: 86,
+            damage: 0
+        })));
+        assert!(!super::pumpkin_blur_visible(Some(ArmorPiece {
+            id: 87,
+            damage: 0
+        })));
+    }
 
     #[test]
     fn gravel_flint_passes_the_production_drop_renderability_gate() {
