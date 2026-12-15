@@ -116,7 +116,7 @@ SAVE-C01 (`save-c01/`), TICKS-C01 (`ticks-c01/`). Все работают в ф�
 
 | Пакет | Ветка | Последний SHA | Состояние |
 | --- | --- | --- | --- |
-| POPULATE-001-A01 | `agents/populate-a01` | `701f52f` | PARTIAL после 8 раундов: features/rng/callers/base/markers 35/35, cells 5/35, neighbors 0/35. `ih` big tree уже портирован; ветка смержена с принятой линией. Следующий шаг требует перестройки `PopulationWorld` на `BlockScene`/`ChunkData`, чтобы применять принятый `relight` на каждую запись, затем fluid update-пути, остаточный `ih`-сдвиг, `ws`/`pw`, учёт соседей. Возобновлять отдельной сессией |
+| POPULATE-001-A01 | `agents/populate-a01` | `8ed4b98` | PARTIAL после 9 раундов (cells 5/35, neighbors 0/35). Рефактор на принятый light откатан: `relight`/`apply_block_states` клонируют сцену на каждый вызов и не укладываются в timeout. Возобновлять только с дешёвым батч-API света или после приоритизации fluid update. Не блокирует UI-направление |
 | NET-001-C01 | `agents/net-c01` | WIP | частичный `NetworkCodecOracle.java` (547 строк), прерван, не проверен |
 | LIGHT-UPDATE-002 | `agents/light-update-002` | `7aafbe9` | сохранён handoff прерванной сессии |
 
