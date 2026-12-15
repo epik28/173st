@@ -5373,14 +5373,29 @@ impl App {
             );
         }
         let view = tex.create_view(&Default::default());
+        // Native `ji.a` (the static flag that would select
+        // GL_NEAREST_MIPMAP_LINEAR) is never set by the pinned client, so the
+        // original always samples the base level with GL_NEAREST. That is the
+        // default here. BETA_TEXTURE_MIPMAPS=1 opts into a smoother, mipmapped
+        // minification using the tile-isolated atlas mips; it is a deliberate
+        // quality deviation, not native parity.
+        let mipmapped = std::env::var_os("BETA_TEXTURE_MIPMAPS").is_some_and(|value| value == "1");
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Nearest,
+            min_filter: if mipmapped {
+                wgpu::FilterMode::Linear
+            } else {
+                wgpu::FilterMode::Nearest
+            },
             // Beta's default terrain filter uses only the base atlas. Sampling
             // averaged transparent texels darkens the grass side overlay.
-            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            mipmap_filter: if mipmapped {
+                wgpu::MipmapFilterMode::Linear
+            } else {
+                wgpu::MipmapFilterMode::Nearest
+            },
             lod_min_clamp: 0.0,
-            lod_max_clamp: 0.0,
+            lod_max_clamp: if mipmapped { 4.0 } else { 0.0 },
             ..Default::default()
         });
         // Native `%blur%` textures (`ji.k = true`) select GL_LINEAR min/mag and
