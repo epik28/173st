@@ -1,6 +1,9 @@
 use crate::mesh_cache::SectionMeshKey;
 use crate::render::preferred_surface_format;
-use crate::*;
+use crate::{MENU_SHADER, backend, menu};
+use std::{collections::BTreeMap, sync::Arc};
+use wgpu::util::DeviceExt;
+use winit::{event_loop::ActiveEventLoop, window::Window};
 /// GPU objects shared by the menu (and pause/options) surface and the world
 /// surface: one `wgpu::Instance`, adapter, device and queue for the session.
 #[derive(Clone)]
