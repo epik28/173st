@@ -2,6 +2,8 @@
 
 pub mod armor_hud;
 pub mod cactus_runtime;
+pub mod chest_runtime;
+pub mod chest_view;
 pub mod colors;
 pub mod controller;
 pub mod farmland_runtime;
