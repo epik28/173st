@@ -61,6 +61,87 @@
   уникальный id); весь ввод разбирается до вывода. Печатает ровно
   13-колоночную `chunk`-строку фикстуры (block ids, metadata, height,
   density f64 bits, p/q/r f64 bits, histogram по возрастанию id).
+## NET-002-A01 — Rust server core, server_probe и server_loop tests (эта сессия)
+
+- Задача: `NET-002-A01` только (A02 world sync / `beta-server` binary не
+  выполнялся). Worktree `/home/andrew/173st/net002-a01`, ветка
+  `agents/net002-a01`; модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Предпосылка `NET-002-C01` принята и не переоткрывалась:
+  fixtures не изменялись — `dispatch.tsv` SHA-256
+  `d77de3fa2eab8464868c38ef9432d28fd714aafa2643d32a562b5c02671121c7`,
+  `loopback.tsv` `d7090bb3e4878da604ef98909781c71d18b2045c18602296d531c8ea9a7a6719`,
+  `chunk_apply.tsv` `b2bc861f2c8fe7c790b3d12b4378adb166c1d2c7354837b0d438cf1cdab2e7fb`,
+  `provenance.json` `d7007fd6a2306b019404776ceebedb18c1a8e8eda426fd9072763ab6ce415cee`,
+  `audit.json` `218cba5dcb173a3a80c9f0c5740e97ca71eeb1d9a0639ebb0496e5e2d2a05aba`.
+  Чужие worktree/refs/status не трогались; `docs/tasks/status/agy.json` не
+  изменялся (владение этой сессии его не включает).
+- **SHA коммита с кодом: `af5a57b212e1de7515259f0a8ecc5ca35910dd23`**
+  (`NET-002-A01: Rust server core, probe and loop tests`). Этот handoff
+  зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью: `docs/tasks/NET-002.md` (раздел A01), handoff
+  `NET-002-C01` в `docs/handoffs/codex.md`, `AGENTS.md`, `docs/workflow.md`,
+  `docs/handoffs/agy.md`, `tests/fixtures/network_server/{dispatch,loopback,chunk_apply}.tsv`,
+  `provenance.json`, `audit.json`, `tools/oracle/network_server_corpus.py`,
+  `crates/beta-protocol/src/{connection,codec,packet,registry}.rs`,
+  `crates/beta-protocol/tests/connection_loop.rs`. `config/local.toml`
+  присутствует; JAR в Rust-проверках не нужен.
+
+### Файлы
+
+- `crates/beta-protocol/src/server.rs` — заглушка C01 заменена ядром.
+- `crates/beta-protocol/examples/server_probe.rs` (новый).
+- `crates/beta-protocol/tests/server_loop.rs` (новый).
+- этот handoff.
+
+`connection.rs`, `codec.rs`, `packet.rs`, `registry.rs`, `lib.rs`,
+`Cargo.toml`, `Cargo.lock` и fixtures не менялись.
+
+### Что сделано
+
+- Публичный API в `server.rs`: `Server`, `ServerConnection`, `ServerConfig`,
+  `ServerState`, `ServerEvent`, `ServerError`, `WorldSource`, `ChunkColumn`,
+  `WorldSourceError`, `ChunkSection` (плюс `PlayerState` re-export из NET-001);
+  `unsafe` нет (workspace `unsafe_code = "forbid"`).
+- `Server::bind(addr, ServerConfig, Arc<dyn WorldSource>)`, `local_addr`,
+  `accept`, `try_accept`: nonblocking `TcpListener`; слоты соединений
+  учитываются CAS-счётчиком, освобождаются в `Drop`; `max_connections`
+  превышать нельзя (`ConnectionLimit`). `accept` опрашивает 10 мс.
+- `ServerConnection`: bounded reader/writer threads (чтение через
+  `decode_next(..., Side::Serverbound)`, запись через `encode_packet`),
+  bounded incoming/outgoing `sync_channel`, `tick()`, `send()`, `state()`,
+  `username()`, `entity_id()`, `player()`, `peer_addr()`, `join_pending()`,
+  `close()`. `close` сначала даёт writer'у дописать очередь (финальный
+  `0xFF`), затем закрывает сокет и join'ит потоки.
+- Состояния `Handshaking -> LoggingIn -> Playing -> Closed`: `mp` ->
+  `mp("-")`; `nz` -> `nz(entity_id, username, seed, dimension)` и join-очередь
+  `rc, hg, для каждого чанка радиуса se(true) строго перед ef, eu(20), s,
+  последним 0x0D ev`; entity id выдаётся сервером. В `Playing`:
+  `ig/af/vh/ev` применяют позу (`PlayerState`) и дают событие, `pe, jv, ho,
+  mn, ox, yr` — события (`yr` закрывает), `lz` потребляется без события,
+  повторные `mp/nz` -> `UnexpectedPacket`.
+- Лимиты: 30 s read timeout, 1 MiB read buffer, ≤100 диспатчей/тик,
+  1200-тиковый idle timeout, bounded incoming/outgoing и join-очередь
+  (дренится по тикам только в пределах outgoing capacity).
+- Политика неподдержанных serverbound пакетов: `UnknownPacketId` /
+  `WrongSide` / `UnsupportedPacketId` (и `UnexpectedPacket`) -> `0xFF` с
+  ограниченной причиной
+  `Internal exception: java.io.IOException: Bad packet id N` (если очередь
+  позволяет) и закрытие. Это документированная адаптация: нативный клиент
+  отключается сам после `IOException`, серверного эталона нет.
+- `WorldSource::chunk(cx, cz) -> Result<Option<ChunkColumn>, WorldSourceError>`;
+  `ChunkColumn` хранит четыре нативных массива (blocks 32768, meta/blockLight/
+  skyLight по 16384) с индексацией `x*2048+z*128+y` (`nibble index == block
+  index`, byte `x*1024+z*64+y/2`), `layout_bytes()` и
+  `apply_payload(origin, dims, payload)`; `ChunkSection` — секция 16³ с
+  `layout_bytes()`/`apply_payload` (индекс `x*128+z*8+y/2`).
+- `server_probe [loopback|chunk]` (без аргумента — оба документа подряд;
+  вывод staged, при ошибке stdout пуст): `loopback` поднимает настоящий
+  `Server`, ведёт его scripted `ClientConnection` из NET-001 по
+  последовательности `mp,nz,pe,ox,ig,af,vh,ev,jv,ho,mn,lz`, затем шлёт
+  clientbound-only `hg`; `chunk` строит pattern по функциям координат,
+  раскладывает payload нативным layout'ом, хеширует встроенным SHA-256
+  (проверен на векторах), применяет и сверяет весь readback; no-`se` control
+  не регистрируется и теряется (`li`, значения 0).
 
 ### Команды и результаты
 
@@ -69,10 +150,23 @@ cargo test --locked --offline -p beta-core
   → PASS: 429 passed, 0 failed (все цели, включая doc-tests)
 cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings
   → PASS, exit 0
+cargo test --locked --offline -p beta-protocol
+  → PASS: lib 27, connection_loop 4, server_loop 9, doc 0; 0 failed
+cargo clippy --locked --offline -p beta-protocol --all-targets -- -D warnings
+  → PASS, exit 0 (без предупреждений)
 cargo fmt --all -- --check
   → PASS, exit 0
 git diff --check
   → PASS, exit 0
+cargo test --locked --offline -p beta-protocol --all-targets
+  → PASS: дополнительно server_probe 3 unit-теста (SHA-256 vectors,
+    handler table, pattern) и network_probe 9
+cargo build --locked --offline -p beta-protocol --examples
+  → PASS
+./target/debug/examples/server_probe loopback | cmp - tests/fixtures/network_server/loopback.tsv
+  → byte-identical; 5 повторных прогонов дали один SHA-256 d7090bb3…6719
+./target/debug/examples/server_probe chunk | cmp - tests/fixtures/network_server/chunk_apply.tsv
+  → byte-identical; SHA-256 b2bc861f…e7fb
 ```
 
 Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением A01).
@@ -119,6 +213,42 @@ C02: `python3 tools/parity/run.py nether --strict` (probe теперь суще�
 `python3 tools/parity/verify_report.py artifacts/parity/nether/run-*/report.json
 --protocol`; затем A02 (viewer dimension switch) и `python3 tools/check.py`.
 Координатору: принять `2eef6bf58caa0ca0a77939820f50a1bc0d3c9f15` и этот handoff.
+### Сравнение с fixtures
+
+- `loopback.tsv`: весь документ (header с JAR SHA, `seq`, 11 dispatch-строк без
+  `lz` и `disconnect 04 disconnect.genericReason Internal exception:
+  java.io.IOException: Bad packet id 4`) совпал побайтово; порядок событий
+  сервера `02,01,03,09,0a,0b,0c,0d,0e,10,65` закреплён, `lz` не дал события.
+- `chunk_apply.tsv`: все 3 строки совпали побайтово; payload SHA-256
+  `9773f29a…27ac` (81920 B), `a70809f8…a1ec` (10240 B) и `1556a12e…e39`
+  (10240 B) вычислены из построенного payload, а не взяты из фикстуры;
+  pinned значения прочитаны из применённой колонки; no-se — `li`/`lost`.
+- `dispatch.tsv`: unit-тест сверяет все 57 строк с `registry` и ровно 21
+  in-scope id с их handler'ами (`lz` -> `-`, `af/vh/ev` -> `a(ig)`) и
+  arg_class.
+
+### Ограничения
+
+- Server JAR отсутствует; loopback-сценарий адаптирован по направлению:
+  сервер отвечает `0xFF`, нативный клиент отключался сам. Это не нативный
+  паритет серверной стороны, а проверка принятого клиентского контракта.
+- Нет online-mode/session auth (всегда `mp("-")`), шифрования и stream-
+  сжатия; zlib только внутри `0x33`.
+- Нет симуляции мира: `pe/jv/ho/mn/ox` только событиями, block edits не
+  применяются, нет сущностей/мобов/тиков мира/персистентности.
+- `s` уходит с пустой рукой (slot 0, item 0), `ev` — спавн-поза
+  (`x+0.5, y, y+1.62, z+0.5`); нативного серверного эталона этих значений нет.
+- Traffic class 24 нативно не применяется: в std нет портируемой опции;
+  write timeout использует то же 30 s значение, чтобы writer был ограничен.
+- A02 не выполнялся: `beta-server` binary и world sources отсутствуют;
+  сгенерированные чанки должны сами выставлять skyLight `0xFF` (наш
+  `ChunkColumn::new` нулевой, как beta-core chunk storage).
+
+### Следующий шаг
+
+A02: `SaveWorldSource`/`GeneratedWorldSource`, `beta-server` main (20 TPS,
+broadcast чата и правок) и `join_flow.rs` поверх этого API. Координатору:
+принять `af5a57b212e1de7515259f0a8ecc5ca35910dd23` и этот handoff.
 
 ## CLIENT-UI-001-A01 — одно окно, Options из меню и pause, подключение invert/difficulty/sensitivity (эта сессия)
 
