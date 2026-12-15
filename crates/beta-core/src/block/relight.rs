@@ -7,7 +7,8 @@ use crate::{
     light_queue_model::{Queue, Region},
 };
 
-use super::{BlockScene, MAX_RELIGHT_CELLS, RelightError, RelightResult, chunk_neighbor_offsets};
+use super::raycast::chunk_neighbor_offsets;
+use super::{BlockScene, MAX_RELIGHT_CELLS, RelightError, RelightResult};
 
 impl BlockScene {
     /// Recomputes bounded block and sky light in the already loaded scene by
