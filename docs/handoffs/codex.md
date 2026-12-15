@@ -64,6 +64,73 @@
   мутации каждого поля чанка, seed/cx/cz/case, missing/extra/reordered, header
   jar/rows, wd-поля, audit output SHA/отсутствующая строка, wrong-JAR,
   altered-JAR и class-hash guard. Все 23 отклонены.
+## NET-002-C01 — native server-side protocol oracle, fixtures и crate-скелеты (эта сессия)
+
+- Задача: `NET-002-C01`; ветка `agents/net002-c01`, worktree
+  `/home/andrew/173st/net002-c01`; модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Rust server core (A01) и world sync (A02) не писались; чужие
+  worktree/refs/status не трогались.
+- **SHA коммита с кодом/фикстурами/тестами:
+  `3e388b6b9b39f2440862cebb0a6c1a441d56f8c2`**
+  (`NET-002-C01: native server-side protocol oracle, pinned fixtures and crate
+  skeletons`); этот handoff зафиксирован следующим коммитом, его SHA выводится
+  из HEAD.
+- Прочитаны полностью `docs/tasks/NET-002.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/parity-testing.md`, `docs/handoffs/codex.md`.
+  JAR SHA до и после: `af1fa04b…db4c` (1465375 байт).
+- Файлы: `tools/oracle/src/NetworkServerOracle.java`,
+  `tools/oracle/network_server_corpus.py`,
+  `tests/python/test_network_server_corpus.py`,
+  `tests/fixtures/network_server/{dispatch.tsv,loopback.tsv,chunk_apply.tsv,
+  provenance.json,audit.json}`, `crates/beta-protocol/src/server.rs` (заглушка),
+  `crates/beta-protocol/src/lib.rs` (добавлен только `pub mod server;`),
+  `crates/beta-server/{Cargo.toml,src/lib.rs}`, корневые `Cargo.toml`/`Cargo.lock`,
+  этот handoff. `docs/tasks/status/codex.json` не менялся: записи NET-002 в
+  `docs/tasks/queue.json` этого worktree нет.
+
+### Что сделано
+
+- Oracle (Java 8 синтаксис, компилируется JDK 17) исполняет только настоящие
+  классы закреплённого JAR. Сначала проверяются JAR SHA и SHA-256 **73** guard-
+  классов: 16 классов карточки (`ki,ti,pf,nb,gg,wz,xj,xl,eb,lm,uv,fd,mm,os,ob,xk`)
+  и все **57** классов пакетов из registry (по одному на id), плюс CodeSource
+  каждого. Статический stdout клиента подавлен на весь прогон, TSV пишется в
+  сохранённый настоящий stdout.
+- `dispatch`: для каждого из 57 id вызывается `ki.a(id)` и `packet.a(ti)` на
+  записывающем stub'е (`Recorder extends ti`, 50 переопределённых native-методов
+  `a(X)` плюс `a(String,Object[])`). Вывод `id \t class \t handler \t arg_class`:
+  ровно 57 строк, 50 уникальных handler'ов, `lz` не вызывает ничего,
+  `af/vh/ev` наследуют `ig.a(ti)` → `a(ig)` с runtime-классом аргумента
+  `af/vh/ev`, `sv/sb/pz` наследуют `uh.a(ti)` → `a(uh)`.
+- `loopback`: два настоящих `pf` через 127.0.0.1 (серверный stub `c() == true`),
+  фиксированная последовательность `mp,nz,pe,ox,ig,af,vh,ev,jv,ho,mn,lz`
+  отправляется реальными очередями/потоками; вывод — порядок 11 диспатчей (без
+  `lz`) и затем `hg` (clientbound-only) → disconnect
+  `disconnect.genericReason`, `Internal exception: java.io.IOException:
+  Bad packet id 4`. Таймауты ограничены (accept/connect 5 s, ожидание 15 s,
+  внешний timeout 180 s), пакетов 13 ≤ 20.
+- `chunk_apply`: `nb` через `Unsafe.allocateInstance`, настоящий `mm`
+  (`new mm(handler, 0L, 0)`), поле `nb.g` установлено рефлексией; паттерн задан
+  функциями координат `block=(17x+5y+11z)&255`, `meta=(x+3y+7z)&15`,
+  `blockLight=(3x+y+5z)&15`, `skyLight=(7x+13y+z)&15`; payload собирается по
+  нативному layout `lm.a([BIIIIIII)I` (blocks `x*2048+z*128+y`, затем nibble-
+  массивы metadata/blockLight/skyLight `x*1024+z*64+y/2` для колонки и
+  `x*128+z*8+y/2` для секции), применяется `nb.a(ef)`. Кейсы: полная колонка
+  16×128×16 (81920 B), секция 16³ со смещением y=32 (10240 B) и контроль без
+  `se` на чанке (16,0): `mm.b` отдаёт dummy `li`, данные теряются. Oracle сам
+  проверяет весь readback (32768/4096 клеток) против паттерна, для no-se —
+  потерю, и печатает SHA-256 payload'а и значения в закреплённых координатах.
+- Corpus checker: строгий ASCII TSV (LF, финальный LF, header
+  `#<DOC> 1 <JAR SHA>`), точное сравнение каждой строки с независимо
+  выведенной из таблицы классов/handler'ов/паттерна/native layout; режимы
+  offline, `--live` (два побайтово одинаковых JVM-прогона на режим, JAR SHA
+  до/после, javap сверяется с provenance) и `--write` (только после двух
+  одинаковых прогонов). Проверяются provenance.json и audit.json.
+- Лимиты соблюдены: 57 dispatch-строк, 13 loopback-пакетов, JAR не коммитится,
+  запись только в `tests/fixtures/network_server`. Пункт карточки «≤2
+  chunk-кейса» конфликтует с обязательными тремя кейсами (item 4): лимит
+  применён к двум `se`-кейсам, а обязательный no-se control сохранён отдельно
+  и задокументирован в provenance (`chunk_case_limit_note`).
 
 ### Команды и результаты
 
@@ -84,6 +151,21 @@ python3 -m unittest tests.python.test_dimensions_nether_corpus -v
   → 13 PASS
 cargo fmt --all -- --check → PASS
 git diff --check → PASS
+python3 tools/oracle/network_server_corpus.py --live --write
+  → PASS: 57 dispatch, 13 loopback packets (11 dispatch), 3 chunk cases (2 se + no-se);
+    два побайтово одинаковых JVM-прогона на каждый режим
+python3 tools/oracle/network_server_corpus.py
+  → PASS (offline: strict parse, provenance, audit)
+python3 tools/oracle/network_server_corpus.py --live
+  → PASS (повторный live capture совпал с fixtures; javap совпал с provenance)
+python3 -m unittest tests.python.test_network_server_corpus -v
+  → 12 PASS
+cargo build --locked --offline -p beta-protocol -p beta-server
+  → Finished (offline, lockfile без новых внешних зависимостей)
+cargo fmt --all -- --check
+  → PASS
+git diff --check
+  → PASS
 ```
 
 Полный `python3 tools/check.py` по карточке C01 намеренно не запускался.
@@ -104,6 +186,17 @@ corpus checker       ccb304ef50454c074849c4a4a47e50a7dac275057f9ec2c32fe5df58e4c
 nether_run.py        589d4614ba41fe5878c8b4aa6adf860628125fd2bda6e7f61d240022abf15089
 nether_review.py     bf1a4a71da684fc736d776d5322f5d3d044381b82a2958eb1b72ed94642ab6f2
 test source          c312a6765cab96d79fc89247b7acf375451210545f4ade222630d3b0a91a1296
+### Хеши
+
+```text
+dispatch.tsv   d77de3fa2eab8464868c38ef9432d28fd714aafa2643d32a562b5c02671121c7
+loopback.tsv   d7090bb3e4878da604ef98909781c71d18b2045c18602296d531c8ea9a7a6719
+chunk_apply.tsv b2bc861f2c8fe7c790b3d12b4378adb166c1d2c7354837b0d438cf1cdab2e7fb
+provenance.json d7007fd6a2306b019404776ceebedb18c1a8e8eda426fd9072763ab6ce415cee
+audit.json     218cba5dcb173a3a80c9f0c5740e97ca71eeb1d9a0639ebb0496e5e2d2a05aba
+oracle source  db33524d0c78272e5208ab19abb9d380a5de174912b9d2fa24cb7d512ed35dce
+corpus checker ff4bfec2b41b0fda72dd9114c0b8fbff038cc45f2bd09cd0561d03d6900f13d4
+test source    5d7712fa8eaf854a7d6249666798ec69bb3eb1435c309136aa856f1037b2ed1d
 ```
 
 ### Что доказано (native execution)
@@ -149,6 +242,40 @@ C02: `python3 tools/oracle/nether_corpus.py --live --write`,
 `python3 tools/parity/run.py nether --strict`,
 `python3 tools/parity/verify_report.py artifacts/parity/nether/run-*/report.json --protocol`.
 Координатору: принять `10e585977a6b8a350c661d5d581daf4a008177b7` и этот handoff.
+- Реестр действительно содержит 57 пакетов; каждый вызывает ровно один handler;
+  наследование handler'ов (`ig` для af/vh/ev, `uh` для sv/sb/pz) и no-op `lz`
+  наблюдаются исполнением, а не переписаны из байткода.
+- Порядок FIFO `pf` подтверждён на реальных read/write потоках и очередях:
+  11 диспатчей в отправленном порядке без `lz`, затем ровно один disconnect на
+  `hg` с точной причиной. Два JVM-прогона побайтово равны.
+- `nb.a(ef)` действительно раскладывает payload через `lm.a` в block/meta/
+  blockLight/skyLight всех клеток; полная колонка и секция со смещением
+  читаются обратно без расхождений; без `se` данные попадают в dummy `li` и
+  теряются. Это исполнено на настоящих `nb/mm/uv/fd/lm`, не формулой.
+- Любая мутация строки/поля/манифеста/provenance отклоняется checker'ом; pass
+  невозможен без двух одинаковых JVM-прогонов и совпадения JAR/классов.
+
+### Ограничения
+
+- Нет Rust-сервера: `crates/beta-protocol/src/server.rs` и `crates/beta-server`
+  — только скелеты; A01/A02 реализуют listener, join и world sync.
+- Server JAR отсутствует; серверная сторона проверяется через клиентские
+  `pf/ki/ti/nb/mm`, а не через оригинальный сервер. Loopback ограничен одной
+  фиксированной последовательностью из 13 пакетов и одним disconnect-сценарием.
+- Chunk-кейсы покрывают только block/meta/blockLight/skyLight без сущностей и
+  tile entities; no-se control обязателен, несмотря на формальный лимит ≤2.
+- `nb` аллоцирован без конструктора (`Unsafe`), проверяются `a(ef)` и пути
+  `mm/uv/fd/lm`; остальные методы `nb` не утверждаются. Java 8 синтаксис, но
+  исполнение на JDK 17 (Linux/amd64), поэтому межплатформенная побитовая
+  эквивалентность не заявлена.
+
+### Следующий шаг
+
+A01: реализовать `Server`/`ServerConnection`/`WorldSource`/`ChunkColumn` в
+`crates/beta-protocol/src/server.rs` против `dispatch.tsv`, `loopback.tsv` и
+`chunk_apply.tsv`; `server_probe` обязан воспроизвести `loopback.tsv` и
+`chunk_apply.tsv` побайтово. A02 после A01: world sources и запускаемый
+`beta-server`. Координатору: принять `3e388b6b` и этот handoff.
 
 ## CLIENT-UI-001-C01 — native audit Options/Create World/окно, fixtures и guard-тесты (эта сессия)
 
