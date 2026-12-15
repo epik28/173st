@@ -1,5 +1,85 @@
 # Отчёт Gemini / agy
 
+## MODULARIZE-001-B04 — break/place/set_block → `block/edit.rs` (эта сессия)
+
+- Задача: `MODULARIZE-001-B04` только (B05–B06 не выполнялись). Worktree
+  `/home/andrew/173st/modularize-b01`, ветка `agents/modularize-b01`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. B03 принят координатором;
+  чужие worktree/refs/status не трогались; `docs/tasks/status/agy.json` не
+  изменялся (владение этой сессии его не включает).
+- **SHA коммита с кодом: `12e5d43fdbe470b0b30c113b082df59710bf02f9`**
+  (`MODULARIZE-001-B04: move break/place/set_block edits into block/edit.rs`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны: `docs/tasks/MODULARIZE-001.md` (B04 и разбор `block.rs`),
+  `AGENTS.md`, `docs/workflow.md`, `docs/handoffs/agy.md`;
+  `config/local.toml` присутствует.
+- Файлы: `crates/beta-core/src/block/mod.rs`,
+  `crates/beta-core/src/block/edit.rs`, этот handoff. Другие крейты/файлы не
+  менялись; `beta-viewer` только проверен сборкой.
+
+### Что сделано
+
+- Из `block/mod.rs` в `block/edit.rs` перенесены **байт-в-байт** (сверено
+  `diff`, пустой) строки 191–462: `break_block`, `place_block`,
+  `place_torch_from_hit`, `place_from_tallgrass_hit`, `set_block` — 272 строки,
+  теперь в отдельном `impl BlockScene`.
+- Единственная правка в перенесённом коде: `set_block` стал `pub(super)` —
+  его вызывают `apply_block_states` (остаётся в `mod.rs`) и тесты; внутри
+  `block`, не публичный API.
+- Необходимые `use`-правки: `edit.rs` импортирует
+  `crate::chunk::{BlockData, split_block_coord}`,
+  `super::raycast::{chunk_neighbor_offsets, face_offset}` и
+  `super::{BlockEdit, BlockError, BlockHit, BlockHitKind, BlockScene, FullCubeStates}`;
+  из `mod.rs` удалён импорт `self::raycast::{chunk_neighbor_offsets, face_offset}`,
+  в тестовый модуль добавлен `use super::raycast::face_offset;` (3 использования).
+- Приватные поля `BlockScene` (`chunks`, `revision`) доступны `edit.rs` как
+  дочернему модулю `block` без смены видимости.
+- Тесты не редактировались, кроме одного `use`; 31 тест остаётся в `mod.rs`.
+
+### Строки
+
+- До: `mod.rs` 2352 + `edit.rs` 1 + `raycast.rs` 305 + `relight.rs` 592 = 3250.
+- После: `mod.rs` 2078 + `edit.rs` 281 + `raycast.rs` 305 + `relight.rs` 592 =
+  3256 (+6: перенесены 272 строки, остальное — заголовок/импорты/обёртка `impl`
+  в edit.rs, −3 строки импорта в mod.rs, +1 импорт в тестах).
+
+### Команды и результаты
+
+```text
+cargo test --locked --offline -p beta-core --all-targets
+  → PASS, exit 0 (78 test-target summary, все ok; block::tests 31/31,
+    имена совпадают с baseline)
+cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0 (после rustfmt-порядка use в mod.rs)
+git diff --check
+  → PASS, exit 0
+cargo check --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0 (публичные пути beta_core::block::* сохранены)
+git diff -M --stat --summary (до коммита)
+  → edit.rs +280, mod.rs −276; rename нет (mod.rs остаётся), перенос
+    подтверждён побайтовым diff диапазона 191–462
+```
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением).
+
+### Ограничения
+
+- Сделана только edit-полоса; `BlockScene`/`new`/`block`/`apply_block_states`/
+  `torches_losing_support` и тесты остаются в `mod.rs` до B05–B06.
+- При частичном переносе git не показывает rename; доказательство перемещения —
+  побайтовое сравнение диапазона.
+- `set_block` теперь `pub(super)` внутри `block` (видимость расширена ради
+  вызова из `apply_block_states` и тестов, публичный API не менялся).
+
+### Следующий шаг
+
+B05: `BlockScene`, `new`, accessors (`bounds`, `revision`, `source_height_map`),
+`block`, `apply_block_states`, `torches_losing_support` → `block/scene.rs`
+(вызов `set_block` из edit останется через `pub(super)`); далее B06 tests.
+Координатору: принять `12e5d43fdbe470b0b30c113b082df59710bf02f9` и этот handoff.
+
 ## MODULARIZE-001-B03 — raycast/shapes и ray-edge helpers → `block/raycast.rs` (эта сессия)
 
 - Задача: `MODULARIZE-001-B03` только (B04–B06 не выполнялись). Worktree
