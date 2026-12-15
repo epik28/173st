@@ -1,5 +1,176 @@
 # Отчёт Codex
 
+## SAVE-002-C01 — native full loaded-world quit-path oracle, pinned corpus и strict runner (эта сессия)
+
+- Задача: `SAVE-002-C01`; ветка `agents/save-full-c01`, worktree
+  `/home/andrew/173st/save-full-c01`; модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Rust (A01/A02) и C02 не выполнялись; чужие worktree/refs/status
+  не трогались.
+- **SHA коммита с кодом/фикстурами/тестами: `7ca92399bc146111b88c90dfc151beb0318011ee`**
+  (`SAVE-002-C01: native full-save oracle, pinned corpus and strict runner`);
+  этот handoff зафиксирован следующим коммитом, его SHA выводится из HEAD.
+- Прочитаны полностью `docs/tasks/SAVE-002.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/parity-testing.md`, `docs/handoffs/codex.md`.
+  JAR SHA до/после: `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`
+  (1465375 байт). Source manifest до/после каждого прогона совпадал; source world
+  только stat/read/hash/copy.
+- Файлы: `tools/oracle/src/SaveFullOracle.java`,
+  `tools/oracle/src/SaveFullVerify.java`, `tools/oracle/save_full_corpus.py`,
+  `tools/parity/save_full_run.py`, `tools/parity/run.py` (аддитивная группа
+  `save-full`), `tools/parity/verify_report.py` (dispatch),
+  `tests/python/test_save_full_runner.py`,
+  `tests/fixtures/save-full/{full.tsv,native.tsv,audit.json,provenance.md,tile-entity/chest.json}`,
+  этот handoff.
+
+### Что сделано
+
+- `SaveFullOracle` исполняет настоящий quit-path закреплённого клиента:
+  проверяются JAR SHA и SHA-256 + CodeSource **39** классов
+  (`mx fm ld to qj hz rj as ij nu ei sn ls gs lm fd xa uu kx cl bf ow ix iz hc yb
+  sp xp rh vi gm jc wi dl js p sz eb in`). `W extends fd` аллоцируется через
+  `Unsafe` (конструктор не вызывается), `mx(worldDir,"",false)` и `mx.c()` —
+  настоящие, `kx` тоже аллоцируется через `Unsafe` (в закреплённом class-файле
+  нет ни одного конструктора), поля `e=new ld(worldDir)`, `g=W`,
+  `f=new lm[1024]`; `z=new hc(mx)`, `t=xa.a(0)` после `xa.a(0).e()`,
+  `d=new ArrayList()`, player-case кладёт `P extends gs` в `d`.
+- 25 чанков сцены spawn-centered 5×5 (`cx,cz in [-3..1]`, spawn chunk
+  `(-1,-1)`) читаются `ld.a(W,cx,cz)` в `f[(cx&31)+32*(cz&31)]`, `lm.r=W.t()`;
+  правки идут по порядку `lm.a(x,y,z,id,meta)` с проверкой source id/meta.
+- Сохранение — только настоящий цикл `while (!W.a(i++)) {}`: на первом вызове
+  `D()` пишет `level.dat` (проверено: `SizeOnDisk` первого save равен source,
+  хотя чанки ещё не сохранены), затем `kx.a(false,null)` сохраняет не более
+  двух dirty чанков за вызов (all25 = 13 вызовов). Reload: `mx.c()`,
+  `ld.a` затронутых чанков, `gs.e` player, проверка всех полей и инвентаря;
+  затем вторая правка + save + reload. `second-save` делает два save без
+  перечитывания `ei` между ними.
+- `full.tsv` — строгий corpus из **10** обязательных case-классов
+  (`all25, cross-region, entity, player, both, no-edit, metadata, new-region,
+  tile-entity, second-save`), каждый на отдельной disposable copy. Формат:
+  `edit/player/clock/weather/setup(drop-region|inject-tile-entity)/case`;
+  player-row содержит все 18 native-полей, main+armor inventory, варианты
+  `SpawnX/Y/Z` (`player`) и без (`both`); `metadata` — log 17 meta 0→1;
+  `tile-entity` внедряет pinned Chest compound в r.0.0 slot 33 (мутация
+  закреплена hash'ем); `new-region` закрывает `rj` cache, удаляет `r.0.0.mcr`,
+  правит чанк из него и сохраняет.
+- `save_full_corpus.py`: строгий ASCII/TSV-парсер (порядок и форма 10 cases,
+  canonical integers, hex-bit floats, ranges), source manifest/pristine copies
+  с маркерами `SAVE-002 copied inputs`, инъекция tile entity в disposable copy,
+  native capture, канонические проекции, режимы `--live` (два независимых JVM
+  прогона; без `--write` сверяет с committed pins) и `--write`, `audit.json`/
+  `provenance.md`, mutation guards.
+- Каноническая строка (`CANON_FIELDS`): `case_id level_known_sha256
+  player_nbt_sha256 chunks_sha256 regions_sha256 last_played_status
+  size_on_disk_status level_dat_old_status new_region_status reload_native
+  reload_rust`. `player_nbt_sha256` — exact bytes Player tag (native order),
+  `chunks_sha256` — 25 sorted `cx,cz` проекций (exact Level bytes либо
+  normalized для entity-чанков + canonical multisets), `regions_sha256` —
+  sorted `rx,rz:slot:payload_sha256;...` всех занятых слотов четырёх регионов.
+  Compressed bytes, offsets, sector counts и timestamps не сравниваются;
+  allocation policy проверяется по header-audit каждой стороны отдельно.
+- `save_full_run.py` регистрирует группу, исполняет native сторону один раз в
+  strict-run и сравнивает canonical rows с `native.tsv` (детерминизм
+  подтверждён двумя прогонами corpus `--live`); Rust probe
+  `crates/beta-viewer/examples/save_full_probe.rs` отсутствует → честный
+  `not_implemented` (strict exit 1). Контракт probe описан в docstring файла.
+  `verify_report.py --protocol` прогоняет guard'ы: мутации каждого
+  canonical поля, missing/extra/reordered rows, timestamp-only (ignored),
+  neighbor payload, chunk block byte, player byte, second-save formula.
+
+### Команды и результаты
+
+```text
+python3 tools/oracle/save_full_corpus.py --live --write --timeout 600
+  → PASS: SAVE-002 native full-save corpus; cases=10;
+    rows_sha256=37610e92f18729dc4c18c5366bd2a7ec4e1cb55d4be306971063a031a5f0a319;
+    classes=39 (два независимых JVM прогона canonically identical)
+python3 tools/oracle/save_full_corpus.py
+  → PASS (offline: strict parse + audit + provenance)
+python3 tools/parity/run.py save-full --strict
+  → not_implemented: Rust save_full_probe source is absent; native C01 oracle
+    executed and matched its pin
+    report: artifacts/parity/save-full/run-wvujmdxl/report.json; exit=1
+python3 tools/parity/verify_report.py artifacts/parity/save-full/run-wvujmdxl/report.json --protocol
+  → PASS: mutations rejected=15 ignored=1
+    PASS: saved save-full evidence: cases=10 status=not_implemented
+python3 -m unittest tests.python.test_save_full_runner -v
+  → 17 PASS
+python3 tools/parity/run.py save --strict --timeout 600   # SAVE-001 regression
+  → pass: all canonical save rows match
+cargo fmt --all -- --check → PASS
+git diff --check → PASS
+```
+
+Полный `python3 tools/check.py` по карточке C01 намеренно не запускался.
+Дополнительно `SaveFullVerify` прогнан на native-копиях: `all25`, `player`,
+`tile-entity`, `new-region` (3 задокументированных отсутствующих чанка) и
+`second-save` (вторая копия) → `ok`, повторная правка+save+reload проходит.
+
+### Хеши фикстур (SHA-256)
+
+```text
+full.tsv             7e68d9690e1ffe259b7276c23964e9af07f48891b961dd05ceeedf40ba9ffc87
+native.tsv           37610e92f18729dc4c18c5366bd2a7ec4e1cb55d4be306971063a031a5f0a319
+audit.json           abdbbb1439d44a180dc61b1d9658f1176d6e9db3c97ab539be0cb7dc277d1c1a
+provenance.md        ca9ddce8cb05d3c11b60db442524cec44ba12f2657c2ce570a8f2b78a88d0301
+tile-entity/chest.json 3cfc4b53cb324c2c6f7b3aff72d90a2672aef47788932c3bafff72b17ce0db71
+SaveFullOracle.java  f370dc923784b3183da43fb90c284dfc755e0edd213a76a16e3bc044d63492ee
+SaveFullVerify.java  fc31e5af926a78c8c32246e73e1e6e229121e61732236100df90fd1539266968
+save_full_corpus.py  1eafb6a3c2009ea491859756af387090b67c0651ef4765d7bc0d6ea0f5fb7ecd
+save_full_run.py     d279eac89b8286af49e98f7e3b57c12afddee93a06e50c9ada8aa1ce4f756838
+test source          d19ff872a2f978969db7a10dfe71d9849a5bab83fb88c8566e55802cd00c5ffe
+```
+
+### Что доказано (native execution)
+
+- Реальный quit-path: `level.dat` пишется до чанков (первый save во всех 10
+  cases несёт source `SizeOnDisk`), порция — 2 dirty чанка на вызов. 25 чанков
+  из четырёх регионов загружены и перечитаны; `all25` пишет все 25 слотов,
+  `new-region` создаёт файл заново: delta `12288` = header 8192 + один sector.
+- Player: все 18 native полей `gs.d` записаны и перечитаны; `Score` исчезает;
+  armor (100–103) в `Inventory`; `SpawnX/Y/Z` присутствует только в `player`
+  варианте; `Sleeping=1/SleepTimer=42` (`both`) реально записаны в NBT, а
+  `gs.a` при чтении будит игрока (зафиксированный native факт).
+- Opaque preservation: multiset Sheep entity в чанке `(0,-3)` и внедрённого
+  Chest tile entity в `(1,1)` до/после round-trip канонически равны.
+- `level.dat` rotation: после первого save `level.dat_old` = source
+  `level.dat`; в `second-save` после второго save = первый save.
+- `second-save`: второй `level.dat` несёт `SizeOnDisk` = source + delta
+  первого save. В закреплённом мире `qj` переиспользовал сектора, поэтому оба
+  delta = 0; формула всё равно проверяется mutation-тестом.
+- `new-region`: остальные 3 незагруженных чанка r.0.0 теряются (документировано,
+  22 из 25 чанков остаются); `no-edit`/`player` не меняют region-файлы
+  (`regions_byte_identical=true`).
+- Два независимых JVM прогона дают одинаковые canonical rows и audit pins;
+  любая мутация строки/поля/манифеста/timestamp-класса отклоняется.
+
+### Ограничения
+
+- Rust-реализации нет: strict статус `not_implemented` (exit 1), паритет с
+  Rust не доказан. `SaveFullVerify` проверен только на native-копиях.
+- Только 25 загруженных чанков сцены и один player; нет streaming, runtime
+  entities/tile entities, DIM-1, удаления чанков.
+- Edits только brightness-preserving (`stone→dirt`) и metadata-only (`log`);
+  light-changing edits не классифицированы. Light arrays проходят native
+  round-trip, но не сравниваются с Rust light engine.
+- `new-region` по определению не является продолжением всего мира.
+- `Pos` в corpus задаётся в exact saved NBT units (eye point); oracle держит
+  `bo=0`, поэтому сохранённое значение равно aN. `Sleeping=1` проверяется по
+  записанным bytes, не по перезагруженному объекту (native wake).
+- `SizeOnDisk` accumulation в этом мире численно нулевая из-за sector reuse:
+  ненулевой delta не продемонстрирован, только формула и её mutation guard.
+- Только закреплённый client JAR; JDK 17 исполняет Java 8 синтаксис.
+
+### Следующий шаг
+
+A01: реализовать в `beta-core` полные native player/level writers, height
+rebuild, multi-slot + new-region transaction и `save_full_core_probe` по
+протоколу `save_full_run.py`. A02: `save_full_probe` на viewer save pipeline
+(F6 + reopen/continue) с тем же raw-row/audit контрактом. Затем C02:
+`python3 tools/oracle/save_full_corpus.py --live --write`,
+`python3 tools/parity/run.py save-full --strict`,
+`python3 tools/parity/verify_report.py artifacts/parity/save-full/run-*/report.json --protocol`.
+Координатору: принять `7ca92399bc146111b88c90dfc151beb0318011ee` и этот handoff.
+
 ## DIMENSIONS-003-C01 — native Nether terrain oracle (qn via wd), fixtures и guard-тесты (эта сессия)
 
 - Задача: `DIMENSIONS-003-C01`; ветка `agents/nether-c01`, worktree
