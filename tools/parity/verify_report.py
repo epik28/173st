@@ -67,6 +67,9 @@ def main():
     if report.get("suite") == "network":
         from network_review import verify_report as verify_network
         return verify_network(args.report, report=report)
+    if report.get("suite") == "network-server":
+        from network_server_review import verify_report as verify_network_server
+        return verify_network_server(args.report, report=report, protocol=args.protocol)
     if report["status"] != "pass":
         raise SystemExit("requires a successful live report")
     if report["suite"] == "nbt":
