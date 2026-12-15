@@ -225,6 +225,146 @@ pub fn replace_native(
     })
 }
 
+/// Result of one native region slot write inside a [`NativeRegionTransaction`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NativeRegionSlotWrite {
+    pub allocation: NativeAllocation,
+    pub offset_sectors: u32,
+    pub sector_count: u32,
+    pub previous_offset_sectors: u32,
+    pub previous_sector_count: u32,
+    /// Bytes this region file grew by for this write, including the 8192-byte
+    /// header when the file was created by this write (`qj.g`).
+    pub allocation_delta_bytes: u64,
+    pub timestamp: u32,
+}
+
+/// In-memory region file whose free-sector state persists across writes, like
+/// one cached native `qj` object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeRegionState {
+    bytes: Vec<u8>,
+    pending_header_delta: u64,
+}
+
+impl NativeRegionState {
+    /// Wrap an existing region file image after validating it.
+    pub fn from_existing(bytes: Vec<u8>, limits: RegionLimits) -> Result<Self, RegionError> {
+        RegionFile::open(&bytes, limits)?;
+        Ok(Self {
+            bytes,
+            pending_header_delta: 0,
+        })
+    }
+
+    /// The state native `qj` starts with for a missing file: an 8192-byte zero
+    /// header whose size is charged to the next write's allocation delta.
+    #[must_use]
+    pub fn create_missing() -> Self {
+        Self {
+            bytes: vec![0; SECTOR * 2],
+            pending_header_delta: (SECTOR * 2) as u64,
+        }
+    }
+
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Header bytes still waiting to be charged to the next write.
+    #[must_use]
+    pub fn pending_header_delta(&self) -> u64 {
+        self.pending_header_delta
+    }
+
+    /// Write one local slot with native `qj.a(int, int, byte[], int)` policy.
+    pub fn write(
+        &mut self,
+        x: u8,
+        z: u8,
+        nbt: &[u8],
+        timestamp: u32,
+        limits: RegionLimits,
+    ) -> Result<NativeRegionSlotWrite, RegionError> {
+        let written = replace_native(&self.bytes, x, z, nbt, timestamp, limits)?;
+        let allocation_delta_bytes =
+            written.allocation_delta_bytes + std::mem::take(&mut self.pending_header_delta);
+        self.bytes = written.bytes;
+        Ok(NativeRegionSlotWrite {
+            allocation: written.allocation,
+            offset_sectors: written.offset_sectors,
+            sector_count: written.sector_count,
+            previous_offset_sectors: written.previous_offset_sectors,
+            previous_sector_count: written.previous_sector_count,
+            allocation_delta_bytes,
+            timestamp: written.timestamp,
+        })
+    }
+}
+
+/// Multi-slot, multi-region in-memory native save transaction.
+///
+/// Chunks are written in the caller's order (the native quit loop uses local
+/// slot order) and each region file keeps its allocation state, so a later
+/// write can reuse sectors freed by an earlier one. A region that is absent
+/// from the transaction is created on its first write with the native 8192-byte
+/// header charged to that write's delta.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NativeRegionTransaction {
+    regions: std::collections::BTreeMap<(i32, i32), NativeRegionState>,
+}
+
+impl NativeRegionTransaction {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn insert(
+        &mut self,
+        rx: i32,
+        rz: i32,
+        state: NativeRegionState,
+    ) -> Option<NativeRegionState> {
+        self.regions.insert((rx, rz), state)
+    }
+
+    pub fn remove(&mut self, rx: i32, rz: i32) -> Option<NativeRegionState> {
+        self.regions.remove(&(rx, rz))
+    }
+
+    #[must_use]
+    pub fn get(&self, rx: i32, rz: i32) -> Option<&NativeRegionState> {
+        self.regions.get(&(rx, rz))
+    }
+
+    pub fn get_mut(&mut self, rx: i32, rz: i32) -> Option<&mut NativeRegionState> {
+        self.regions.get_mut(&(rx, rz))
+    }
+
+    pub fn region_keys(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        self.regions.keys().copied()
+    }
+
+    /// Write one chunk into its region, creating the region file if it is
+    /// absent (native `rj.d`). `cx`/`cz` are chunk coordinates.
+    pub fn save_chunk(
+        &mut self,
+        cx: i32,
+        cz: i32,
+        nbt: &[u8],
+        timestamp: u32,
+        limits: RegionLimits,
+    ) -> Result<NativeRegionSlotWrite, RegionError> {
+        let state = self
+            .regions
+            .entry((cx >> 5, cz >> 5))
+            .or_insert_with(NativeRegionState::create_missing);
+        state.write((cx & 31) as u8, (cz & 31) as u8, nbt, timestamp, limits)
+    }
+}
+
 /// Returns a new region containing the given uncompressed chunk payload.
 /// Only the target location and timestamp header entries are changed.
 /// The old sector remains allocated in the returned bytes but becomes unused.

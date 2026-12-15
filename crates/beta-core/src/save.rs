@@ -1047,6 +1047,636 @@ pub fn region_projection(
     })
 }
 
+// ---------------------------------------------------------------------------
+// SAVE-002: full player/level writers, quit-path policy and projections
+// ---------------------------------------------------------------------------
+
+/// One inventory stack as written by native `ix.a(sp)` / `iz.a(nu)`.
+///
+/// The native writer narrows Java ints: `id` and `Damage` become Short and
+/// `Count` becomes Byte. Fields stay `i32` here so the casts are reproduced
+/// bit-exactly by [`native_player_tag`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NativeInventoryStack {
+    pub slot: i32,
+    pub id: i32,
+    pub count: i32,
+    pub damage: i32,
+}
+
+/// Live player state written by the native `sn.d(nu)` / `ls.b(nu)` /
+/// `gs.b(nu)` chain, in the order that chain inserts the fields.
+///
+/// `pos` is the exact saved NBT unit (the native eye point: `Pos.y` already
+/// contains the `1.62` eye offset and `bo == 0`). Inventory entries cover main
+/// slots 0-35 and armor slots 100-103; the writer emits main slots in ascending
+/// order followed by armor slots, exactly like `ix.a(sp)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NativePlayerState {
+    pub pos: [f64; 3],
+    pub motion: [f64; 3],
+    pub rotation: [f32; 2],
+    pub fall_distance: f32,
+    pub fire: i32,
+    pub air: i32,
+    pub on_ground: bool,
+    pub health: i32,
+    pub hurt_time: i32,
+    pub death_time: i32,
+    pub attack_time: i32,
+    pub inventory: Vec<NativeInventoryStack>,
+    pub dimension: i32,
+    pub sleeping: bool,
+    pub sleep_timer: i32,
+    /// `None` omits `SpawnX/Y/Z`, exactly like a null native `br` field.
+    pub spawn: Option<[i32; 3]>,
+}
+
+fn double_triple(values: [f64; 3]) -> Tag {
+    Tag::List {
+        element_type: TagType::Double,
+        values: values.into_iter().map(Tag::Double).collect(),
+    }
+}
+
+fn float_pair(values: [f32; 2]) -> Tag {
+    Tag::List {
+        element_type: TagType::Float,
+        values: values.into_iter().map(Tag::Float).collect(),
+    }
+}
+
+fn native_inventory_stack(slot: i32, stack: &NativeInventoryStack) -> Tag {
+    // Native insertion order in `ix.a`/`iz.a`: Slot, id, Count, Damage. The
+    // NBT writer then emits Java HashMap order, as the native writer does.
+    Tag::Compound(vec![
+        ("Slot".into(), Tag::Byte(slot as i8)),
+        ("id".into(), Tag::Short(stack.id as i16)),
+        ("Count".into(), Tag::Byte(stack.count as i8)),
+        ("Damage".into(), Tag::Short(stack.damage as i16)),
+    ])
+}
+
+/// Build the fresh `Player` compound written by the native `gs.d` chain.
+///
+/// Fields are inserted in native order (`Pos`, `Motion`, `Rotation`,
+/// `FallDistance`, `Fire`, `Air`, `OnGround`, `Health`, `HurtTime`,
+/// `DeathTime`, `AttackTime`, `Inventory`, `Dimension`, `Sleeping`,
+/// `SleepTimer`, `SpawnX`, `SpawnY`, `SpawnZ`); the NBT writer emits the
+/// compound in the same Java HashMap order as the original client.
+pub fn native_player_tag(player: &NativePlayerState) -> Result<Tag, SaveError> {
+    let mut main: [Option<&NativeInventoryStack>; 36] = [None; 36];
+    let mut armor: [Option<&NativeInventoryStack>; 4] = [None; 4];
+    for stack in &player.inventory {
+        let target = if (0..36).contains(&stack.slot) {
+            &mut main[stack.slot as usize]
+        } else if (100..104).contains(&stack.slot) {
+            &mut armor[(stack.slot - 100) as usize]
+        } else {
+            return Err(SaveError::InvalidArgument(
+                "inventory slot outside 0..36 or 100..104",
+            ));
+        };
+        if target.replace(stack).is_some() {
+            return Err(SaveError::DuplicateField("Inventory"));
+        }
+    }
+    let mut stacks = Vec::new();
+    for (slot, stack) in main.iter().enumerate() {
+        if let Some(stack) = stack {
+            stacks.push(native_inventory_stack(slot as i32, stack));
+        }
+    }
+    for (slot, stack) in armor.iter().enumerate() {
+        if let Some(stack) = stack {
+            stacks.push(native_inventory_stack(100 + slot as i32, stack));
+        }
+    }
+    let inventory = if stacks.is_empty() {
+        Tag::List {
+            element_type: TagType::Byte,
+            values: Vec::new(),
+        }
+    } else {
+        Tag::List {
+            element_type: TagType::Compound,
+            values: stacks,
+        }
+    };
+
+    let mut fields = vec![
+        ("Pos".into(), double_triple(player.pos)),
+        ("Motion".into(), double_triple(player.motion)),
+        ("Rotation".into(), float_pair(player.rotation)),
+        ("FallDistance".into(), Tag::Float(player.fall_distance)),
+        ("Fire".into(), Tag::Short(player.fire as i16)),
+        ("Air".into(), Tag::Short(player.air as i16)),
+        ("OnGround".into(), Tag::Byte(i8::from(player.on_ground))),
+        ("Health".into(), Tag::Short(player.health as i16)),
+        ("HurtTime".into(), Tag::Short(player.hurt_time as i16)),
+        ("DeathTime".into(), Tag::Short(player.death_time as i16)),
+        ("AttackTime".into(), Tag::Short(player.attack_time as i16)),
+        ("Inventory".into(), inventory),
+        ("Dimension".into(), Tag::Int(player.dimension)),
+        ("Sleeping".into(), Tag::Byte(i8::from(player.sleeping))),
+        ("SleepTimer".into(), Tag::Short(player.sleep_timer as i16)),
+    ];
+    if let Some([x, y, z]) = player.spawn {
+        fields.push(("SpawnX".into(), Tag::Int(x)));
+        fields.push(("SpawnY".into(), Tag::Int(y)));
+        fields.push(("SpawnZ".into(), Tag::Int(z)));
+    }
+    Ok(Tag::Compound(fields))
+}
+
+/// Encode the named `Player` tag exactly as it appears inside `Data`.
+pub fn native_player_nbt(player: &NativePlayerState) -> Result<Vec<u8>, SaveError> {
+    let root = NamedTag {
+        name: "Player".into(),
+        value: native_player_tag(player)?,
+    };
+    Ok(nbt::write_named(&root, Limits::default())?)
+}
+
+/// SHA-256 of one named tag encoded exactly as `Data.<name>` (type, name and
+/// payload), matching the Python `tag_bytes` projection.
+pub fn named_tag_sha256(name: &str, tag: &Tag) -> Result<String, SaveError> {
+    let root = NamedTag {
+        name: name.to_owned(),
+        value: tag.clone(),
+    };
+    Ok(sha256_hex(&nbt::write_named(&root, Limits::default())?))
+}
+
+/// SHA-256 of the exact decompressed `Data.Player` tag bytes.
+pub fn player_nbt_sha256(player: &NativePlayerState) -> Result<String, SaveError> {
+    named_tag_sha256("Player", &native_player_tag(player)?)
+}
+
+/// Typed `Data` fields written by native `ei.a(List)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeLevelState {
+    pub random_seed: i64,
+    pub spawn: [i32; 3],
+    pub time: i64,
+    pub size_on_disk: i64,
+    pub last_played: i64,
+    pub level_name: String,
+    pub version: i32,
+    pub rain_time: i32,
+    pub raining: bool,
+    pub thunder_time: i32,
+    pub thundering: bool,
+}
+
+fn scalar_or_default<T: ScalarDefault>(
+    fields: &[(String, Tag)],
+    name: &'static str,
+) -> Result<T, SaveError> {
+    match unique_index(fields, name)? {
+        None => Ok(T::default()),
+        Some(index) => T::from_tag(&fields[index].1),
+    }
+}
+
+trait ScalarDefault: Sized {
+    fn from_tag(tag: &Tag) -> Result<Self, SaveError>;
+    fn default() -> Self;
+}
+
+macro_rules! scalar_default {
+    ($type:ty, $variant:ident, $default:expr) => {
+        impl ScalarDefault for $type {
+            fn from_tag(tag: &Tag) -> Result<Self, SaveError> {
+                if let Tag::$variant(value) = tag {
+                    Ok(*value)
+                } else {
+                    Err(SaveError::InvalidFieldType(stringify!($variant)))
+                }
+            }
+            fn default() -> Self {
+                $default
+            }
+        }
+    };
+}
+
+scalar_default!(i64, Long, 0);
+scalar_default!(i32, Int, 0);
+
+impl ScalarDefault for bool {
+    fn from_tag(tag: &Tag) -> Result<Self, SaveError> {
+        if let Tag::Byte(value) = tag {
+            Ok(*value != 0)
+        } else {
+            Err(SaveError::InvalidFieldType("bool"))
+        }
+    }
+    fn default() -> Self {
+        false
+    }
+}
+
+impl ScalarDefault for String {
+    fn from_tag(tag: &Tag) -> Result<Self, SaveError> {
+        if let Tag::String(value) = tag {
+            Ok(value.clone())
+        } else {
+            Err(SaveError::InvalidFieldType("String"))
+        }
+    }
+    fn default() -> Self {
+        String::new()
+    }
+}
+
+impl NativeLevelState {
+    /// Read the typed `ei` fields from a `Data` compound field list.
+    ///
+    /// Missing fields get the native `nu` accessor defaults (0/false/empty);
+    /// a present field of the wrong NBT type is an error, matching the native
+    /// `ClassCastException` the accessor would throw.
+    pub fn from_data_fields(fields: &[(String, Tag)]) -> Result<Self, SaveError> {
+        Ok(Self {
+            random_seed: scalar_or_default(fields, "RandomSeed")?,
+            spawn: [
+                scalar_or_default(fields, "SpawnX")?,
+                scalar_or_default(fields, "SpawnY")?,
+                scalar_or_default(fields, "SpawnZ")?,
+            ],
+            time: scalar_or_default(fields, "Time")?,
+            size_on_disk: scalar_or_default(fields, "SizeOnDisk")?,
+            last_played: scalar_or_default(fields, "LastPlayed")?,
+            level_name: scalar_or_default(fields, "LevelName")?,
+            version: scalar_or_default(fields, "version")?,
+            rain_time: scalar_or_default(fields, "rainTime")?,
+            raining: scalar_or_default(fields, "raining")?,
+            thunder_time: scalar_or_default(fields, "thunderTime")?,
+            thundering: scalar_or_default(fields, "thundering")?,
+        })
+    }
+
+    /// Build the fresh `Data` compound of native `ei.a(nu, nu)`.
+    pub fn data_tag(&self, player: Option<&Tag>) -> Tag {
+        let mut fields = vec![
+            ("RandomSeed".into(), Tag::Long(self.random_seed)),
+            ("SpawnX".into(), Tag::Int(self.spawn[0])),
+            ("SpawnY".into(), Tag::Int(self.spawn[1])),
+            ("SpawnZ".into(), Tag::Int(self.spawn[2])),
+            ("Time".into(), Tag::Long(self.time)),
+            ("SizeOnDisk".into(), Tag::Long(self.size_on_disk)),
+            ("LastPlayed".into(), Tag::Long(self.last_played)),
+            ("LevelName".into(), Tag::String(self.level_name.clone())),
+            ("version".into(), Tag::Int(self.version)),
+            ("rainTime".into(), Tag::Int(self.rain_time)),
+            ("raining".into(), Tag::Byte(i8::from(self.raining))),
+            ("thunderTime".into(), Tag::Int(self.thunder_time)),
+            ("thundering".into(), Tag::Byte(i8::from(self.thundering))),
+        ];
+        if let Some(player) = player {
+            fields.push(("Player".into(), player.clone()));
+        }
+        Tag::Compound(fields)
+    }
+
+    /// Unnamed `{Data: ...}` level root written by native `fm.a`.
+    pub fn root(&self, player: Option<&Tag>) -> NamedTag {
+        NamedTag {
+            name: String::new(),
+            value: Tag::Compound(vec![("Data".into(), self.data_tag(player))]),
+        }
+    }
+}
+
+/// Gzip-encode a full level root the way native `as.a(nu, OutputStream)` does.
+pub fn native_level_gzip(
+    level: &NativeLevelState,
+    player: Option<&Tag>,
+) -> Result<Vec<u8>, SaveError> {
+    gzip_nbt(&level.root(player))
+}
+
+// ---------------------------------------------------------------------------
+// Quit-path dirty policy (`lm.a(Z)`, `fd.a(int)`, `kx.a(Z, yb)`)
+
+/// Native entity re-save interval in world ticks (`lm.a(false)` uses 600).
+pub const NATIVE_ENTITY_RESAVE_TICKS: i64 = 600;
+
+/// The native `lm` save-relevant flags: `o` dirty, `q` entity flag, `r` last
+/// save time, `p` save-disabled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NativeChunkSaveState {
+    pub dirty: bool,
+    pub entity_dirty: bool,
+    pub last_save: i64,
+    pub save_disabled: bool,
+}
+
+/// Native `lm.a(boolean all)` exactly: `all` is the full-save mode, `time` is
+/// `fd.t()`.
+#[must_use]
+pub fn native_chunk_needs_save(state: NativeChunkSaveState, time: i64, save_all: bool) -> bool {
+    if state.save_disabled {
+        return false;
+    }
+    if save_all {
+        if state.entity_dirty && time != state.last_save {
+            return true;
+        }
+    } else if state.entity_dirty
+        && time >= state.last_save.saturating_add(NATIVE_ENTITY_RESAVE_TICKS)
+    {
+        return true;
+    }
+    state.dirty
+}
+
+/// One `fd.a(int)` call of the quit loop: the first call writes `level.dat`,
+/// then `kx.a(false, null)` saves at most two dirty chunks in native local-slot
+/// order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeQuitCall {
+    pub write_level: bool,
+    pub saved: Vec<usize>,
+}
+
+/// Replay `while (!fd.a(i++)) {}` over the given 1024-slot table without any
+/// I/O. Slot order is the native `f[(cx & 31) + 32 * (cz & 31)]` order.
+#[must_use]
+pub fn native_quit_plan(slots: &[Option<NativeChunkSaveState>], time: i64) -> Vec<NativeQuitCall> {
+    let mut states: Vec<Option<NativeChunkSaveState>> = slots.to_vec();
+    let mut calls = Vec::new();
+    let mut index = 0i64;
+    loop {
+        let mut saved = Vec::new();
+        for (slot, state) in states.iter_mut().enumerate() {
+            let Some(state) = state else { continue };
+            if !native_chunk_needs_save(*state, time, false) {
+                continue;
+            }
+            state.last_save = time;
+            state.dirty = false;
+            saved.push(slot);
+            if saved.len() == 2 {
+                break;
+            }
+        }
+        let finished = saved.len() < 2;
+        calls.push(NativeQuitCall {
+            write_level: index == 0,
+            saved,
+        });
+        index += 1;
+        if finished {
+            return calls;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Canonical full-save projections
+
+/// Per-chunk canonical projection of one saved world, matching
+/// `save_full_corpus.chunks_projection`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveFullChunkProjection {
+    pub sha256: String,
+    pub entries: Vec<String>,
+    pub present: usize,
+    pub absent: usize,
+    pub entity_chunks: usize,
+}
+
+/// Per-region logical projection of one saved world, matching
+/// `save_full_corpus.regions_projection`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveFullRegionProjection {
+    pub sha256: String,
+    pub lines: Vec<String>,
+}
+
+fn list_items(tag: Option<&Tag>) -> Result<(TagType, Vec<Tag>), SaveError> {
+    match tag {
+        None => Ok((TagType::End, Vec::new())),
+        Some(Tag::List {
+            element_type,
+            values,
+        }) => Ok((*element_type, values.clone())),
+        Some(_) => Err(SaveError::InvalidFieldType("list")),
+    }
+}
+
+fn multiset_sha256(items: &[Tag]) -> Result<String, SaveError> {
+    let mut canon = Vec::with_capacity(items.len());
+    for item in items {
+        if !matches!(item, Tag::Compound(_)) {
+            return Err(SaveError::InvalidList("multiset"));
+        }
+        canon.push(tag_canon(item)?);
+    }
+    canon.sort();
+    Ok(sha256_hex(canon.join("\n").as_bytes()))
+}
+
+/// Canonical projection of one decompressed chunk record: exact `Level` bytes,
+/// or the normalized Level plus entity/tile multisets when the chunk carries
+/// entities. Absent chunks are handled by [`chunks_projection`].
+pub fn chunk_projection(record: &[u8]) -> Result<String, SaveError> {
+    let level_bytes = level_tag_bytes(record)?;
+    let (root, consumed) = nbt::read_named(record, Limits::default())?;
+    if consumed != record.len() {
+        return Err(SaveError::InvalidArgument("trailing bytes in chunk record"));
+    }
+    let root_fields = compound_fields(&root.value, SaveError::InvalidRoot)?;
+    let level_index =
+        unique_index(root_fields, "Level")?.ok_or(SaveError::MissingField("Level"))?;
+    let fields = compound_fields(&root_fields[level_index].1, SaveError::InvalidLevel)?;
+
+    let (entity_element, entities) =
+        list_items(unique_index(fields, "Entities")?.map(|index| &fields[index].1))?;
+    let (tile_element, tiles) =
+        list_items(unique_index(fields, "TileEntities")?.map(|index| &fields[index].1))?;
+    if entities.is_empty() && tiles.is_empty() {
+        return Ok(format!("exact:{}", sha256_hex(level_bytes)));
+    }
+
+    let mut normalized: Vec<(String, Tag)> = fields.to_vec();
+    for (name, element) in [("Entities", entity_element), ("TileEntities", tile_element)] {
+        let value = Tag::List {
+            element_type: element,
+            values: Vec::new(),
+        };
+        match normalized.iter_mut().find(|(key, _)| key == name) {
+            Some(field) => field.1 = value,
+            None => normalized.push((name.to_owned(), value)),
+        }
+    }
+    Ok(format!(
+        "normalized:{}:e={}:t={}",
+        sha256_hex(tag_canon(&Tag::Compound(normalized))?.as_bytes()),
+        multiset_sha256(&entities)?,
+        multiset_sha256(&tiles)?
+    ))
+}
+
+/// SHA-256 of the sorted `cx,cz:<projection>` lines for the 25-chunk scene.
+///
+/// Entries are ordered like the Python comparator: by `cz` then `cx`. A
+/// missing region file or slot is `absent`.
+pub fn chunks_projection<'a>(
+    chunks: impl IntoIterator<Item = (i32, i32, Option<&'a [u8]>)>,
+) -> Result<SaveFullChunkProjection, SaveError> {
+    let mut input: Vec<(i32, i32, Option<&[u8]>)> = chunks.into_iter().collect();
+    input.sort_by_key(|(cx, cz, _)| (*cz, *cx));
+    let mut entries = Vec::with_capacity(input.len());
+    let mut present = 0;
+    let mut absent = 0;
+    let mut entity_chunks = 0;
+    for (cx, cz, record) in input {
+        match record {
+            None => {
+                entries.push(format!("{cx},{cz}:absent"));
+                absent += 1;
+            }
+            Some(record) => {
+                let projection = chunk_projection(record)?;
+                if projection.starts_with("normalized:") {
+                    entity_chunks += 1;
+                }
+                entries.push(format!("{cx},{cz}:{projection}"));
+                present += 1;
+            }
+        }
+    }
+    Ok(SaveFullChunkProjection {
+        sha256: sha256_hex(entries.join("\n").as_bytes()),
+        entries,
+        present,
+        absent,
+        entity_chunks,
+    })
+}
+
+/// SHA-256 of the sorted `rx,rz:slot:payload_sha256;...` lines for the four
+/// regions of the scene. Offsets, sector counts and timestamps are excluded.
+pub fn regions_projection<'a>(
+    regions: impl IntoIterator<Item = (i32, i32, Option<&'a [u8]>)>,
+    limits: RegionLimits,
+) -> Result<SaveFullRegionProjection, SaveError> {
+    let mut input: Vec<(i32, i32, Option<&[u8]>)> = regions.into_iter().collect();
+    input.sort_by_key(|(rx, rz, _)| (*rx, *rz));
+    let mut lines = Vec::with_capacity(input.len());
+    for (rx, rz, bytes) in input {
+        match bytes {
+            None => lines.push(format!("{rx},{rz}:absent")),
+            Some(bytes) => {
+                let region = RegionFile::open(bytes, limits)?;
+                let mut body = Vec::new();
+                for z in 0..32u8 {
+                    for x in 0..32u8 {
+                        let Some(record) = region.read_local(x, z)? else {
+                            continue;
+                        };
+                        let slot = usize::from(x) + usize::from(z) * 32;
+                        body.push(format!("{slot}:{}", sha256_hex(&record.nbt)));
+                    }
+                }
+                lines.push(format!("{rx},{rz}:{}", body.join(";")));
+            }
+        }
+    }
+    Ok(SaveFullRegionProjection {
+        sha256: sha256_hex(lines.join("\n").as_bytes()),
+        lines,
+    })
+}
+
+/// `last_played_status` of the canonical protocol.
+#[must_use]
+pub fn last_played_status(
+    value: i64,
+    source: i64,
+    started_ms: i64,
+    finished_ms: i64,
+) -> &'static str {
+    if value == source {
+        "unchanged"
+    } else if started_ms.saturating_sub(1000) <= value && value <= finished_ms.saturating_add(1000)
+    {
+        "updated"
+    } else {
+        "violated"
+    }
+}
+
+/// `size_on_disk_status` of the canonical protocol. `first_alloc_delta` is the
+/// allocation delta this side accumulated during its first quit loop.
+#[must_use]
+pub fn size_on_disk_status(
+    point: &str,
+    written: i64,
+    source: i64,
+    first_alloc_delta: i64,
+) -> &'static str {
+    if point == "first" {
+        if written == source {
+            "first_save_unchanged"
+        } else {
+            "violated"
+        }
+    } else if written == source.saturating_add(first_alloc_delta) {
+        "second_save_accumulated"
+    } else {
+        "violated"
+    }
+}
+
+/// `level_dat_old_status` of the canonical protocol.
+#[must_use]
+pub fn level_dat_old_status(
+    old_sha256: Option<&str>,
+    point: &str,
+    source_level_sha256: &str,
+    first_level_sha256: &str,
+) -> &'static str {
+    match old_sha256 {
+        None => "absent",
+        Some(value) if point == "first" => {
+            if value == source_level_sha256 {
+                "source"
+            } else {
+                "violated"
+            }
+        }
+        Some(value) => {
+            if value == first_level_sha256 {
+                "first-save"
+            } else {
+                "violated"
+            }
+        }
+    }
+}
+
+/// `new_region_status` of the canonical protocol: `created` only when a
+/// dropped region file reappeared; `absent` when the region file set is
+/// unchanged.
+#[must_use]
+pub fn new_region_status(
+    dropped: Option<(i32, i32)>,
+    created: bool,
+    before: &[String],
+    after: &[String],
+) -> &'static str {
+    if dropped.is_some() {
+        if created { "created" } else { "violated" }
+    } else if before == after {
+        "absent"
+    } else {
+        "violated"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -127,6 +127,38 @@ pub fn apply_height_after_block_edit(
     Ok(new_height)
 }
 
+/// Full native `lm.b()`/`lm.c()` height scan over a chunk's block array.
+///
+/// For every column `(x, z)` it walks down from `y = 127` while the block below
+/// is transparent and stores the resulting height at `(z << 4) | x`. The second
+/// return value is the minimum column height (`lm.i`), also tracked natively.
+pub fn scan_chunk_height_map(
+    blocks: &[u8],
+    opacity: &[u8; 256],
+) -> Result<([u8; 256], u8), HeightMapError> {
+    if blocks.len() != BLOCKS_LEN {
+        return Err(HeightMapError::InvalidBlockArrayLength {
+            actual: blocks.len(),
+        });
+    }
+    let mut map = [0u8; 256];
+    let mut minimum = 127u8;
+    for x in 0..16usize {
+        for z in 0..16usize {
+            let base = (x << 11) | (z << 7);
+            let mut y = 127usize;
+            while y > 0 && opacity[blocks[base + y - 1] as usize] == 0 {
+                y -= 1;
+            }
+            map[(z << 4) | x] = y as u8;
+            if (y as u8) < minimum {
+                minimum = y as u8;
+            }
+        }
+    }
+    Ok((map, minimum))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
