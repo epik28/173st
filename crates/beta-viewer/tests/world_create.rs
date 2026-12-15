@@ -475,7 +475,9 @@ fn create_world_page_layout_ids_and_actions_match_the_pinned_rows() {
                     }
                     other => panic!("unexpected text role {other}"),
                 };
-                assert_eq!(expected, columns[3], "{line}");
+                // The native row is `world_create_text <viewport> <role> <key> <text>`;
+                // the viewer renders the resolved text, so compare with the last column.
+                assert_eq!(expected, columns[4], "{line}");
                 *counts.entry("text").or_insert(0) += 1;
             }
             Some(&"world_create_anchor") => {
