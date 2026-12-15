@@ -1,5 +1,155 @@
 # Отчёт Codex
 
+## DIMENSIONS-003-C01 — native Nether terrain oracle (qn via wd), fixtures и guard-тесты (эта сессия)
+
+- Задача: `DIMENSIONS-003-C01`; ветка `agents/nether-c01`, worktree
+  `/home/andrew/173st/nether-c01`; модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Rust (A01) и viewer (A02) не писались; чужие worktree/refs/status
+  не трогались.
+- **SHA коммита с кодом/фикстурами/тестами: `10e585977a6b8a350c661d5d581daf4a008177b7`**
+  (`DIMENSIONS-003-C01: native Nether terrain oracle, pinned fixtures and guard tests`);
+  этот handoff зафиксирован следующим коммитом, его SHA выводится из HEAD.
+- Прочитаны полностью `docs/tasks/DIMENSIONS-003.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/parity-testing.md`, `docs/handoffs/codex.md`. JAR SHA
+  до/после: `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`
+  (1465375 байт). `docs/tasks/status/codex.json` не менялся: записи DIMENSIONS-003
+  в `docs/tasks/queue.json` этого worktree нет.
+- Файлы: `tools/oracle/src/DimensionsNetherOracle.java`,
+  `tools/oracle/nether_corpus.py`, `tools/parity/nether_run.py`,
+  `tools/parity/nether_review.py`, `tools/parity/run.py` (аддитивная группа
+  `nether`), `tools/parity/verify_report.py` (dispatch),
+  `tests/python/test_dimensions_nether_corpus.py`,
+  `tests/fixtures/dimensions_nether/*`, этот handoff.
+
+### Что сделано
+
+- Oracle (Java 8 синтаксис, компилируется `--release 8` на JDK 17) сначала
+  проверяет JAR SHA и SHA-256 **14** классов `xa wd hd kd qn fd lm uu cl fv pk
+  uf wt in` (переиспользованы пины DIMENSIONS-001/WORLDGEN-001, новые `fv`,
+  `pk`, `uf` посчитаны заново), затем исполняет только настоящий код JAR:
+  - синтетический `fd`-подкласс `W` аллоцирован через `Unsafe` (ни один `fd`
+    конструктор не вызван), поля `x` (ei seed), `v` (cl stub) и `w` (wt stub)
+    установлены; любой вызов stub'ов бросает исключение, поэтому успешный
+    прогон доказывает `world_constructors=0`, `save_access=false`;
+  - на каждый чанк: настоящий `qn(W, seed)`, затем явно `qn.a(II[B)`,
+    `qn.b(II[B)`, настоящий `fv.a(qn, W, cx, cz, blocks)` (Hell caves `pk`) и
+    `qn.b(II)` (getChunk); блоки явной композиции обязаны совпасть с getChunk;
+    - захват: `lm.b` (block ids), `lm.e.a` (metadata, 16384 nibble; обязан быть
+      нулевым), `lm.h`, histogram и raw f64 bits `qn.o` (425), `qn.p/q/r` (256).
+  - `lm.h` сразу после `qn.b(II)` нулевой (bytecode: qn не вызывает `lm.c()`);
+    это отдельно зафиксировано SHA `height_getchunk`, после чего вызывается
+    настоящий `lm.b()` heightmap-pass и захватывается его `lm.h`. Ни одна
+    формула шума не написана в Java.
+  - `wd` документ: настоящий `xa.a(-1)` → `wd`, `xa.a(fd)`, явный `wd.e()`,
+    `wd.b()` → `qn`, класс менеджера `hd` и имя `kd.l` (`Hell`), `wd.f()`,
+    `wd.a(JF)` f32 bits, `wd.b(FF)` три f64 bits, `e()` массив `f[16]` f32 bits,
+    `wd.c()`.
+- Канонический набор WORLDGEN-001: seeds `0,1,-1,-(1<<63),(1<<63)-1,12345` ×
+  chunks `(0,0),(-1,0),(0,-1),(-1,-1),(7,-3)` = **30** строк. Оракул принимает
+  **≤25** строк чанков за один JVM-вызов, поэтому capture разбит на документы
+  **25 + 5** плюс отдельный `wd` документ; каждый документ прогоняется дважды и
+  два JVM-вывода обязаны быть побайтово равны.
+- `nether_corpus.py`: строгий ASCII/LF парсер документов и строк (точные ширины
+  hex, канонические целые, histogram пересчитывается из block ids, metadata
+  только нули, height 0..127, конечные f64, точный порядок 30 case), проверка
+  audit-счётчиков и 240 array SHA, summary/provenance.json пинов, `--live`
+  (сравнение живого capture с fixtures) и `--write` (только после двух
+  одинаковых JVM-прогонов на документ). Нет JAR → FAIL, никогда pass.
+- `nether_run.py`: native-сторона всегда исполняется дважды на документ,
+  проверяется против fixtures; без `crates/beta-core/examples/worldgen_nether_probe.rs`
+  статус честный `not_implemented` (strict → exit 1). Контракт probe описан в
+  docstring: 4-колоночный TSV на stdin → 13-колоночные `chunk`-строки фикстуры.
+- `nether_review.py` проверяет сохранённый report (пины, source hashes до/после,
+  процессы, retained outputs, статус) и `--protocol` прогоняет 23 guard'а:
+  мутации каждого поля чанка, seed/cx/cz/case, missing/extra/reordered, header
+  jar/rows, wd-поля, audit output SHA/отсутствующая строка, wrong-JAR,
+  altered-JAR и class-hash guard. Все 23 отклонены.
+
+### Команды и результаты
+
+```text
+python3 tools/oracle/nether_corpus.py --write --timeout 180
+  → PASS: wrote/verified DIMENSIONS-003-C01 Nether corpus; cases=30;
+    native_sha256=66fc34e005d3c97194d9c7ab49abf9de30c0fd1aa75110cc260bcc5e6da6c9a3
+python3 tools/oracle/nether_corpus.py --live --timeout 180
+  → PASS (живой capture совпал с fixtures)
+python3 tools/oracle/nether_corpus.py
+  → PASS (offline: strict parse + audit + manifest/provenance)
+python3 tools/parity/run.py nether --strict
+  → not_implemented: Rust worldgen_nether_probe missing; native Nether comparison ran twice
+    report: artifacts/parity/nether/run-7antd0_d/report.json; exit=1
+python3 tools/parity/verify_report.py artifacts/parity/nether/run-7antd0_d/report.json --protocol
+  → PASS: not_implemented, 30 cases, batches 25/5, 13 verified processes, 23/23 guards
+python3 -m unittest tests.python.test_dimensions_nether_corpus -v
+  → 13 PASS
+cargo fmt --all -- --check → PASS
+git diff --check → PASS
+```
+
+Полный `python3 tools/check.py` по карточке C01 намеренно не запускался.
+
+### Хеши фикстур (SHA-256)
+
+```text
+input.tsv            4de7362f783e46784d133458b46fa085dee8caca4674bd86a7fe5762f631cdc1
+native.tsv           66fc34e005d3c97194d9c7ab49abf9de30c0fd1aa75110cc260bcc5e6da6c9a3
+native-repeat.tsv    66fc34e005d3c97194d9c7ab49abf9de30c0fd1aa75110cc260bcc5e6da6c9a3
+native.audit         5bb6f9e6135c7629dbf0320ec08ff06a08fa63a6d751487e6602f76f2d37a001
+native-repeat.audit  5bb6f9e6135c7629dbf0320ec08ff06a08fa63a6d751487e6602f76f2d37a001
+summary.json         a681832632e7f1800ded368ccab4cfda81ea4d8a5ef6f1e4dd3bd328896c1419
+provenance.json      8506935743134db4519d0f903117072f00ca58433061ba2d0aa195b6e55d84f4
+provenance.md        634b6899b1a1660e61b8d08241d54b6bee3ce94c518c6d549971aa6d853351d7
+oracle source        42fe4886c1d07e2ee7d71393d292871140a30c36ffab245c2d0caf41ece30ca5
+corpus checker       ccb304ef50454c074849c4a4a47e50a7dac275057f9ec2c32fe5df58e4c39bbc
+nether_run.py        589d4614ba41fe5878c8b4aa6adf860628125fd2bda6e7f61d240022abf15089
+nether_review.py     bf1a4a71da684fc736d776d5322f5d3d044381b82a2958eb1b72ed94642ab6f2
+test source          c312a6765cab96d79fc89247b7acf375451210545f4ade222630d3b0a91a1296
+```
+
+### Что доказано (native execution)
+
+- `qn`/`wd`/`hd`/`kd`/`lm`/`fv`/`pk`/`uf` исполнены из закреплённого JAR; блоки,
+  metadata, height, density и p/q/r получены из настоящих объектов, не из
+  переписанных формул. s00c00 histogram `{0:5317, 7:1548, 13:3, 87:25900}`
+  совпадает с scratch-сэмплом карточки; s00c04 содержит lava sea (11).
+- Чанк-сид `cx*341873128712L + cz*132897987541L` действительно управляет
+  колоночным проходом: явная композиция `a+b+caves` побайтово равна `getChunk`
+  на всех 30 случаях (`replay_equal=30`).
+- metadata всех 30 чанков нулевая; `lm.h` после getChunk нулевой; height после
+  `lm.b()` закреплён.
+- `wd`: dimension `-1`, `b()`=`qn`, manager `hd`, biome `Hell`, `f()=false`,
+  `a(JF)=0.5f` (`3f000000`), fog `0.2/0.03/0.03` как f64 от f32-констант
+  (`3fc99999a0000000`, `3f9eb851e0000000`), 16 fog-цветов, `c()=true`.
+- Любая мутация строки/поля/манифеста/audit отклоняется; pass невозможен без
+  двух одинаковых JVM-прогонов на документ.
+
+### Ограничения
+
+- Rust-реализации Hell в этом worktree нет (`worldgen_nether_probe` отсутствует),
+  поэтому нативный паритет с Rust не доказан: strict честно `not_implemented`
+  (exit 1). Unit-тесты и native oracle не заменяют A01.
+- Populate Незера, структуры, мобы, огонь, glowstone, mushrooms, lava springs,
+  `DIM-1`/region/level.dat и viewer-переключение вне среза; сохранение не
+  читалось и не писалось.
+- Height в фикстуре — результат явного native `lm.b()` после `qn.b(II)`, а не
+  значение, которое getChunk вернул сам (оно нулевое и тоже закреплено);
+  обе стороны разделены в provenance.
+- `wd`-факты ограничены provider-уровнем (`g`, `b()`, менеджер биомов, fog/sun,
+  `f()`, `c()`), без рендера неба/тумана и без переключения измерения.
+- Только закреплённый client JAR; server JAR, мир и save пользователя не
+  читались. Платформа захвата: Linux/amd64, JDK 17.
+
+### Следующий шаг
+
+A01: реализовать `WorldType::Hell` в `crates/beta-core/src/worldgen.rs` и
+`crates/beta-core/examples/worldgen_nether_probe.rs` по контракту
+`tools/parity/nether_run.py` (13-колоночные chunk-строки, плотность 425, p/q/r
+256, heightmap по `lm`, lava при y<32, колонки, Hell caves без refill lava), затем
+C02: `python3 tools/oracle/nether_corpus.py --live --write`,
+`python3 tools/parity/run.py nether --strict`,
+`python3 tools/parity/verify_report.py artifacts/parity/nether/run-*/report.json --protocol`.
+Координатору: принять `10e585977a6b8a350c661d5d581daf4a008177b7` и этот handoff.
+
 ## CLIENT-UI-001-C01 — native audit Options/Create World/окно, fixtures и guard-тесты (эта сессия)
 
 - Задача: `CLIENT-UI-001-C01`; ветка `agents/client-ui-c01`, worktree
