@@ -30,18 +30,33 @@ except ImportError:  # pragma: no cover - environment dependent
 
 class PauseDetectionTests(unittest.TestCase):
     def test_pause_detector_requires_text_in_the_lower_button_bands(self):
+        profile = native.DEFAULT_PROFILE
+        width, height = profile['width'], profile['height']
+        scale = width // profile['scaled_width']
+
+        def band_rect(offset):
+            x = (profile['scaled_width'] // 2 - 100) * scale
+            y = (profile['scaled_height'] // 4 + offset + 6) * scale
+            return x, y, 200 * scale, 8 * scale
+
         with tempfile.TemporaryDirectory() as local:
             frame = Path(local) / 'frame.png'
-            subprocess.run(['convert', '-size', '854x480', 'xc:black', str(frame)],
+            subprocess.run(['convert', '-size', f'{width}x{height}', 'xc:black', str(frame)],
                            check=True, capture_output=True)
-            self.assertFalse(native.looks_paused(frame, native.PROFILE))
+            self.assertFalse(native.looks_paused(frame, profile))
+            # Every band except the first: the detector requires all rows.
             draw = []
-            for offset in native.PAUSE_BAND_OFFSETS[1:]:
-                y = 480 // 4 + offset - 16
-                draw += ['-draw', f'rectangle 327,{y} 526,{y + 17}']
+            for offset in native.PAUSE_BUTTON_OFFSETS[1:]:
+                x, y, w, h = band_rect(offset)
+                draw += ['-draw', f'rectangle {x},{y} {x + w - 1},{y + h - 1}']
             subprocess.run(['convert', str(frame), '-fill', 'white', *draw, str(frame)],
                            check=True, capture_output=True)
-            self.assertTrue(native.looks_paused(frame, native.PROFILE))
+            self.assertFalse(native.looks_paused(frame, profile))
+            x, y, w, h = band_rect(native.PAUSE_BUTTON_OFFSETS[0])
+            subprocess.run(['convert', str(frame), '-fill', 'white',
+                            '-draw', f'rectangle {x},{y} {x + w - 1},{y + h - 1}', str(frame)],
+                           check=True, capture_output=True)
+            self.assertTrue(native.looks_paused(frame, profile))
 
 
 @unittest.skipUnless(NP is not None, 'numpy is not installed')
