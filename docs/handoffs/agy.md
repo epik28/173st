@@ -1,5 +1,93 @@
 # Отчёт Gemini / agy
 
+## MODULARIZE-001-B01 — каркас `block/` и вынос типов (эта сессия)
+
+- Задача: `MODULARIZE-001-B01` только (B02–B06 не выполнялись). Worktree
+  `/home/andrew/173st/modularize-b01`, ветка `agents/modularize-b01`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. Чужие worktree/refs/status
+  не трогались; `docs/tasks/status/agy.json` не изменялся (владение этой сессии
+  его не включает).
+- **SHA коммита с кодом: `de7fd7f31c363eb153ff440946815212ebf20115`**
+  (`MODULARIZE-001-B01: split block into block/ module skeleton and types`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Прочитаны полностью: `docs/tasks/MODULARIZE-001.md` (вся карточка, включая
+  серию B и разбор `block.rs`), `AGENTS.md`, `docs/workflow.md`,
+  `docs/handoffs/agy.md`; `config/local.toml` присутствует.
+- Файлы: `crates/beta-core/src/block.rs` → `crates/beta-core/src/block/mod.rs`
+  (переименование; git -M видит 92 % сходства), новый
+  `crates/beta-core/src/block/types.rs`, пустые каркасы
+  `block/{edit,raycast,relight,scene}.rs`, этот handoff. Другие крейты и файлы
+  не менялись; `beta-viewer` только проверен сборкой.
+
+### Что сделано
+
+- `block.rs` (3493 строки) переименован в `block/mod.rs`: docs, публичные
+  константы `BLOCK_REACH`/`MAX_SCENE_CHUNKS`/`MAX_RAY_STEPS`/`MAX_RELIGHT_CELLS`
+  и весь оставшийся код остались там.
+- В `block/types.rs` перенесены исходные строки 24–298: `FullCubeStates`,
+  `RayShape`, `door_bounds`, `RayShapes` + blanket impl, `BlockSceneChunk`,
+  `BlockSceneBounds` (+ `new`), `BlockError`, `BlockHitKind`, `BlockHit`,
+  `UnsupportedBlock`, `RayResult`, `BlockEdit`, `RelightResult`, `RelightError`.
+  Публичные пути `beta_core::block::*` сохранены через
+  `mod types; pub use types::*;`.
+- Единственные правки перенесённого кода: `BlockSceneBounds::contains` стал
+  `pub(super)` (вызывается из `BlockScene` в родительском `mod.rs`). В `mod.rs`
+  убраны ставшие ненужными импорты `Error`, `fmt`, `ChunkError`; 12 путей
+  `include_str!("../../../tests/…")` заменены на `../../../../tests/…`
+  (файл стал на каталог глубже), после чего rustfmt перенёс две длинные строки.
+  Логика не менялась.
+- Объявлены `pub(crate) mod edit; raycast; relight; scene;` с одной doc-строкой
+  в каждом файле; проверено, что они компилируются и проходят clippy без
+  предупреждений. `mod tests` не объявлялся: 31 тест остаётся в `mod.rs` до B06.
+- Байтовая сверка: тело `types.rs` совпадает с исходными строками 24–298
+  (кроме `pub(super)`), остаток `mod.rs` — со строками 299–3493 (кроме путей
+  `include_str!` и двух rustfmt-переносов).
+
+### Строки
+
+- До: `block.rs` 3493.
+- После: `block/mod.rs` 3224, `block/types.rs` 284,
+  `block/{edit,raycast,relight,scene}.rs` по 1; итого 3512 (+19: заголовок
+  импортов types.rs +9, четыре файла-каркаса +4, объявления `mod`/`pub use`
+  и rustfmt-переносы в mod.rs +6). Ожидаемые планом ~120 строк mod.rs и ~330
+  types.rs относятся к концу серии B; сейчас в mod.rs остаются relight,
+  raycast, edit, scene и тесты до B02–B06.
+
+### Команды и результаты
+
+```text
+cargo test --locked --offline -p beta-core --all-targets
+  → PASS, exit 0 (78 test-target summary, все ok; lib 295 passed;
+    block::tests 31/31, имена совпадают с baseline до правки)
+cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+git diff --check (и git diff --cached --check до коммита)
+  → PASS, exit 0
+cargo check --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0 (публичные пути beta_core::block::* сохранены)
+git diff -M --stat (до коммита)
+  → rename block.rs => block/mod.rs (92%), add block/types.rs и 4 каркаса
+```
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением).
+
+### Ограничения
+
+- Сделана только первая полоса: типы. `RelightEngine`, raycast/edit/scene-код
+  и тесты остаются в `mod.rs` до B02–B06.
+- При разрезе одного файла на два git помечает rename только для одного
+  приёмника (`mod.rs`, 92 %), `types.rs` показан как новый файл.
+- Файлы `block/{edit,raycast,relight,scene}.rs` пока пустые (только doc-строка).
+
+### Следующий шаг
+
+B02: `RelightEngine`, `relight`, native-константы и `NEIGHBORS` →
+`block/relight.rs`; далее B03 raycast, B04 edit, B05 scene, B06 тесты.
+Координатору: принять `de7fd7f31c363eb153ff440946815212ebf20115` и этот
+handoff.
+
 ## DIMENSIONS-003-A01 — Rust Hell worldgen в beta-core и Nether probe (эта сессия)
 
 - Задача: `DIMENSIONS-003-A01` только (A02 viewer и C02 не выполнялись). Worktree
