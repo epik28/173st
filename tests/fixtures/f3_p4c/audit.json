@@ -1,0 +1,184 @@
+{
+  "schema_version": 1,
+  "suite": "f3_p4c",
+  "task": "PRESENT-008-C01",
+  "reference": {
+    "jar": "../.local/minecraft/client-b1.7.3.jar",
+    "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+    "jar_size": 1465375,
+    "classes": {
+      "uq": {
+        "entry": "uq.class",
+        "sha256": "b4b61c370315e1ed95b42a24a01112afd7c2d44e387e48adc5e801edd4578f12",
+        "source_file": "SourceFile",
+        "hash_source": "reused from tests/fixtures/hud_p4d/audit.json (PRESENT-006-C01)",
+        "super": "ub"
+      },
+      "ub": {
+        "entry": "ub.class",
+        "sha256": "b06f1cd573e3564c3b6405828a6654218bb9807c694f5a45acaca70f59efb670",
+        "source_file": "SourceFile",
+        "hash_source": "reused from tests/fixtures/hud_p4d/audit.json (PRESENT-006-C01)"
+      },
+      "sj": {
+        "entry": "sj.class",
+        "sha256": "c1bec862504ca9b390810ac6eb4e3401032614bf24560757ffb11533ddb66ad3",
+        "source_file": "SourceFile",
+        "hash_source": "reused from tests/fixtures/hud_p4d/audit.json (PRESENT-006-C01)"
+      },
+      "fp": {
+        "entry": "fp.class",
+        "sha256": "3749b3ed11fd0ab6fd46c68645a897d6132350aa87346c745c220ce42f696e77",
+        "source_file": "SourceFile",
+        "hash_source": "computed from the pinned client JAR for PRESENT-008-C01"
+      },
+      "Minecraft": {
+        "entry": "net/minecraft/client/Minecraft.class",
+        "sha256": "db99df969e5f30d01ad4424a4d63d3b1f4a11832055dd291e65d476cfa4c38b3",
+        "source_file": "SourceFile",
+        "hash_source": "reused from tests/fixtures/hud_p4d/audit.json (PRESENT-006-C01)"
+      },
+      "kv": {
+        "entry": "kv.class",
+        "sha256": "fd62ebcc36e2f2a1428cb41b2f1f8ebd86fee9855ec1b7f7055ba307d6577102",
+        "source_file": "SourceFile",
+        "hash_source": "computed from the pinned client JAR for PRESENT-008-C01"
+      },
+      "n": {
+        "entry": "n.class",
+        "sha256": "d3f85a1136da30d4590b16f7bd5db44d0db3e73f6d42e1f0b018426542da0c16",
+        "source_file": "SourceFile",
+        "hash_source": "computed from the pinned client JAR for PRESENT-008-C01"
+      },
+      "fd": {
+        "entry": "fd.class",
+        "sha256": "b91d4726c43ed2dad1a72fd8d925eaded8a7c365af5d9f37c3ad101b957a4100",
+        "source_file": "SourceFile",
+        "hash_source": "computed from the pinned client JAR for PRESENT-008-C01"
+      },
+      "dn": {
+        "entry": "dn.class",
+        "sha256": "a4992db8f7765066458ef19fd471933a0ac5af61257bd1dbe08f67a5be69b57d",
+        "source_file": "SourceFile",
+        "hash_source": "computed from the pinned client JAR for PRESENT-008-C01"
+      },
+      "cl": {
+        "entry": "cl.class",
+        "sha256": "084b914b3257692d1da614b825aab9c0535a02e3feab6991d948a90cb5fae343",
+        "source_file": "SourceFile",
+        "hash_source": "computed from the pinned client JAR for PRESENT-008-C01"
+      },
+      "kx": {
+        "entry": "kx.class",
+        "sha256": "14940267ce471ac818469f02ba01630af969718a44e162c41b2b23c4b0afc087",
+        "source_file": "SourceFile",
+        "hash_source": "computed from the pinned client JAR for PRESENT-008-C01"
+      },
+      "in": {
+        "entry": "in.class",
+        "sha256": "8693f3179fb0ff1df382e1d3388d23ab688ad3e26415454655da88f10b054f63",
+        "source_file": "SourceFile",
+        "hash_source": "computed from the pinned client JAR for PRESENT-008-C01"
+      },
+      "sn": {
+        "entry": "sn.class",
+        "sha256": "b53107a5bdd5ff92637582aaed4fd49366443a11cba96cef0a6ad719e197b7be",
+        "source_file": "SourceFile",
+        "hash_source": "computed from the pinned client JAR for PRESENT-008-C01"
+      },
+      "dc": {
+        "entry": "dc.class",
+        "sha256": "87b04c4731fa66be8a3c6a969d2c5e434b91aa24ab81be0e45906cbc8ed29493",
+        "source_file": "SourceFile",
+        "hash_source": "reused from tests/fixtures/hud_p4d/audit.json (PRESENT-006-C01)",
+        "super": "gs"
+      },
+      "qq": {
+        "entry": "qq.class",
+        "sha256": "10c63e03905247af1fdc0fd6522e0069948a7735e87a2f8a5d0db65d3cbf03f1",
+        "source_file": "SourceFile",
+        "hash_source": "computed from the pinned client JAR for PRESENT-008-C01"
+      }
+    },
+    "resources": {
+      "font/default.png": {
+        "sha256": "6ded9b9e06a61beaa61bf8542c46b5d690d45fdaf42e6539afcbc02e4c7a6408",
+        "size": 3667,
+        "role": "native font atlas: sj glyph cells and char widths"
+      },
+      "font.txt": {
+        "sha256": "cf0eed8e0915ce2f794a521b90eabec0cad62df39b18bbd2a986f475e1c7a8c2",
+        "size": 252,
+        "role": "fp.a: allowed characters indexed by the font display lists"
+      }
+    }
+  },
+  "debug_screen": {
+    "class": "uq",
+    "method": "a",
+    "descriptor": "(FZII)V",
+    "window": [
+      1135,
+      1648
+    ],
+    "gate": "kv.B (Field B:Z); toggled by F3 only while no screen is open",
+    "matrix": "glPushMatrix before the block, glPopMatrix at 1645",
+    "offset": "if (Minecraft.H > 0) glTranslatef(0, 32, 0); H is public static long and the pinned JAR only writes 0 in Minecraft.<clinit>",
+    "lines": 11,
+    "left_x": 2,
+    "right_x": "width - sj.a(text) - 2 (logical qq.a() width)",
+    "y_positions": [
+      2,
+      12,
+      22,
+      32,
+      42,
+      2,
+      12,
+      64,
+      72,
+      80,
+      88
+    ],
+    "colors": {
+      "white": 16777215,
+      "grey": 14737632
+    },
+    "shadow": "all eleven lines go through the shadow variant: shadow at (x+1,y+1), then the text at (x,y); shadow color = (color & 0xFF000000) | ((color & 0x00FCFCFC) >> 2)",
+    "version_line": "\"Minecraft Beta 1.7.3 (\" + Minecraft.K + \")\"",
+    "fps_string": "Minecraft.run(): once per 1000 ms K = fps + \" fps, \" + dk.b + \" chunk updates\"; then dk.b = 0 and the 1000 ms base advances",
+    "memory": "max/total/free = Runtime.maxMemory()/totalMemory()/freeMemory(); used = total - free; appended longs: used*100/max, used/1024/1024, max/1024/1024, total*100/max, total/1024/1024",
+    "chunk_provider": "Minecraft.q() = fd.i() -> cl.c(); singleplayer kx.c() = \"ChunkCache:\" + chunk array length",
+    "facing": "in.b((double)(yaw*4.0F/360.0F)+0.5D) & 3; f32 mul and div, then f64 add and floor, then &3",
+    "absent_values": [
+      "biome: no debug line in b1.7.3",
+      "block light / sky light: no debug line in b1.7.3",
+      "local light: no debug line in b1.7.3",
+      "world time: no debug line in b1.7.3",
+      "player chunk coordinates: no debug line; the only chunk text is the provider string"
+    ]
+  },
+  "capture": {
+    "native_execution": false,
+    "reason": "the debug block is not GL-free: every line goes through sj.a font display lists, and the memory lines call java.lang.Runtime; the tables are bytecode-derived, not a native numeric capture"
+  },
+  "scenarios": [
+    "classes",
+    "resources",
+    "bytecode_evidence",
+    "instruction_order",
+    "lines_table",
+    "values_table",
+    "facing_table",
+    "formats_table",
+    "font_table"
+  ],
+  "row_counts": {
+    "lines": 11,
+    "values": 14,
+    "facing": 18,
+    "formats": 40,
+    "font": 256
+  },
+  "verifier": "python3 tools/oracle/f3_p4c_audit.py --jar ../.local/minecraft/client-b1.7.3.jar"
+}

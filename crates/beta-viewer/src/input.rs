@@ -483,6 +483,11 @@ impl App {
                     if self.inventory_screen.is_open() {
                         return;
                     }
+                    // Native F3 toggles `kv.B` only with no screen open
+                    // (Minecraft.k(): the screen branch skips the F-key block).
+                    if pressed && !event.repeat && code == KeyCode::F3 {
+                        debug_overlay::toggle();
+                    }
                     let number = match code {
                         KeyCode::Digit1 => Some(1),
                         KeyCode::Digit2 => Some(2),

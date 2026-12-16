@@ -1,0 +1,14 @@
+#F3_P4C_LINES 1 af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+#column x: literal, or right:<margin> meaning width-stringWidth(text)-margin
+#row order column y x color shadow text
+0	left	2	2	16777215	1	Minecraft Beta 1.7.3 ({K})
+1	left	12	2	16777215	1	{o}
+2	left	22	2	16777215	1	{p}
+3	left	32	2	16777215	1	{r}
+4	left	42	2	16777215	1	{q}
+5	right	2	right:2	14737632	1	Used memory:{used_pct}% ({used_mb}MB) of{max_mb}MB
+6	right	12	right:2	14737632	1	Allocated memory:{alloc_pct}% ({alloc_mb}MB)
+7	left	64	2	14737632	1	x:{pos_x}
+8	left	72	2	14737632	1	y:{pos_y}
+9	left	80	2	14737632	1	z:{pos_z}
+10	left	88	2	14737632	1	f:{facing}

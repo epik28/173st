@@ -351,6 +351,9 @@ pub(crate) struct Gpu {
     pub(crate) durability_vertex: wgpu::Buffer,
     pub(crate) count_shadow_vertex: wgpu::Buffer,
     pub(crate) count_foreground_vertex: wgpu::Buffer,
+    /// F3 debug text quads (28-byte `DebugVertex`, `hud_cube_pipeline` with
+    /// the font atlas bind): shadow and text for all eleven native lines.
+    pub(crate) debug_text_vertex: wgpu::Buffer,
     pub(crate) mob_vertex: wgpu::Buffer,
     pub(crate) font_bind: wgpu::BindGroup,
     pub(crate) camera_buffer: wgpu::Buffer,

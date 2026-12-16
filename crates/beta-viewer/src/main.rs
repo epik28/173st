@@ -20,6 +20,7 @@ mod create_world_screen;
 mod crop_runtime;
 mod crop_support;
 mod debug_inventory;
+mod debug_overlay;
 mod dimension_runtime;
 mod door_runtime;
 mod drop_runtime;

@@ -1,0 +1,16 @@
+#F3_P4C_VALUES 1 af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+#row name owner expression java_type
+K	Minecraft	K	String
+o	Minecraft	o()	String
+p	Minecraft	p()	String
+r	Minecraft	r()	String
+q	Minecraft	q()	String
+used_pct	Runtime.getRuntime()	(totalMemory()-freeMemory())*100L/maxMemory()	long
+used_mb	Runtime.getRuntime()	(totalMemory()-freeMemory())/1024L/1024L	long
+max_mb	Runtime.getRuntime()	maxMemory()/1024L/1024L	long
+alloc_pct	Runtime.getRuntime()	totalMemory()*100L/maxMemory()	long
+alloc_mb	Runtime.getRuntime()	totalMemory()/1024L/1024L	long
+pos_x	sn	aM	double
+pos_y	sn	aN	double
+pos_z	sn	aO	double
+facing	sn	in.b((double)(aS*4.0F/360.0F)+0.5D)&3	int

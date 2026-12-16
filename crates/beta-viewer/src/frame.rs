@@ -1347,6 +1347,73 @@ impl App {
                             p.draw(range, 0..1);
                         }
                     }
+                    // F3 debug screen: native gate `kv.B` only (also over a hidden
+                    // HUD), drawn after the hotbar/health lines like `uq.a(FZII)V`.
+                    // It is drawn on top of container screens here because the
+                    // viewer has one HUD pass; native draws screens afterwards.
+                    if debug_overlay::is_enabled() {
+                        let scale = hud::gui_scale_with_setting(
+                            g.config.width,
+                            g.config.height,
+                            gui_scale_setting,
+                        );
+                        let metrics = debug_overlay::FontMetrics::from_atlas(&self.font_atlas);
+                        let memory = match debug_overlay::process_memory() {
+                            Some(memory) => debug_overlay::DebugValue::known(memory),
+                            None => debug_overlay::DebugValue::unavailable(
+                                "process memory is not readable on this platform",
+                            ),
+                        };
+                        let state = debug_overlay::DebugState {
+                            version: debug_overlay::VersionInfo {
+                                fps: debug_overlay::DebugValue::known(
+                                    debug_overlay::observe_frame(),
+                                ),
+                                chunk_updates: debug_overlay::DebugValue::unavailable(
+                                    "the viewer does not count chunk mesh updates",
+                                ),
+                            },
+                            renderer: debug_overlay::DebugValue::unavailable(
+                                "the viewer has no native chunk render-pass counters",
+                            ),
+                            profiler_sections: debug_overlay::DebugValue::unavailable(
+                                "the viewer has no profiler section list",
+                            ),
+                            entity_count: debug_overlay::DebugValue::unavailable(
+                                "the viewer entity stores expose no loaded entity count",
+                            ),
+                            chunk_provider: debug_overlay::DebugValue::known(format!(
+                                "ChunkCache:{}",
+                                self.loaded_chunks
+                            )),
+                            memory,
+                            position: self.controller.state.position,
+                            yaw: self.controller.state.yaw_degrees,
+                            native_offset: 0,
+                        };
+                        match debug_overlay::overlay_vertices(
+                            &state,
+                            (g.config.width, g.config.height),
+                            scale,
+                            &metrics,
+                        ) {
+                            Ok(vertices) if !vertices.is_empty() => {
+                                g.queue.write_buffer(
+                                    &g.debug_text_vertex,
+                                    0,
+                                    bytemuck::cast_slice(&vertices),
+                                );
+                                p.set_pipeline(&g.hud_cube_pipeline);
+                                p.set_bind_group(0, &g.font_bind, &[]);
+                                p.set_vertex_buffer(0, g.debug_text_vertex.slice(..));
+                                p.draw(0..vertices.len() as u32, 0..1);
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                log_warn!("viewer.debug", "debug overlay rejected: {error}")
+                            }
+                        }
+                    }
                 }
                 g.queue.submit([e.finish()]);
                 g.queue.present(frame)

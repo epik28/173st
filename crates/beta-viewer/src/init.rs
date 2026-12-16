@@ -885,6 +885,13 @@ impl App {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let debug_text_vertex = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("native F3 debug text vertices"),
+            size: (debug_overlay::MAX_VERTICES * std::mem::size_of::<debug_overlay::DebugVertex>())
+                as wgpu::BufferAddress,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let mob_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("textured mob vertices"),
             size: (mob_render::MAX_VIEWER_MOB_VERTICES
@@ -1089,6 +1096,7 @@ impl App {
             durability_vertex,
             count_shadow_vertex,
             count_foreground_vertex,
+            debug_text_vertex,
             mob_vertex,
             font_bind,
             camera_buffer,
