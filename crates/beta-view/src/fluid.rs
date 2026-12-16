@@ -46,6 +46,18 @@ pub struct Mesh {
 const WATER_TOP_TILE: u16 = 205;
 const WATER_SIDE_TILE: u16 = 206;
 const MAX_VERTICES: usize = 30;
+// Lava uses the same atlas columns as water, two rows lower: the native
+// renderer shifts every interpolated V by 0.125 (32/256, i.e. two tiles).
+const LAVA_UV_OFFSET: f32 = 0.125;
+const MAX_LAVA_VERTICES: usize = 36;
+
+fn is_water(id: u8) -> bool {
+    matches!(id, 8 | 9)
+}
+
+fn is_lava(id: u8) -> bool {
+    matches!(id, 10 | 11)
+}
 
 fn native_corner(
     center: FluidCell,
@@ -179,38 +191,16 @@ fn push_quad(
     }
 }
 
-/// Builds the native water quads at `(x, y, z)`.
+/// Builds the native fluid quads at `(x, y, z)`.
 pub fn mesh(x: i32, y: i32, z: i32, input: FluidNeighborhood) -> Result<Mesh, ViewError> {
-    if matches!(input.center.id, 10 | 11) {
-        let normalize = |cell: Option<FluidCell>| {
-            cell.map(|mut c| {
-                c.id = match c.id {
-                    10 => 8,
-                    11 => 9,
-                    8 | 9 => 1,
-                    id => id,
-                };
-                c
-            })
-        };
-        let mut water = input;
-        water.center.id -= 2;
-        water.below = normalize(input.below);
-        water.above = normalize(input.above);
-        water.east = normalize(input.east);
-        water.west = normalize(input.west);
-        water.north = normalize(input.north);
-        water.south = normalize(input.south);
-        water.north_east = normalize(input.north_east);
-        water.north_west = normalize(input.north_west);
-        water.south_east = normalize(input.south_east);
-        water.south_west = normalize(input.south_west);
-        let mut result = mesh(x, y, z, water)?;
-        for vertex in &mut result.vertices {
-            vertex.uv[1] += 0.125;
-        }
-        return Ok(result);
+    match input.center.id {
+        8 | 9 => water_mesh(x, y, z, input),
+        10 | 11 => lava_mesh(x, y, z, input),
+        id => Err(ViewError::UnsupportedFluid(id)),
     }
+}
+
+fn water_mesh(x: i32, y: i32, z: i32, input: FluidNeighborhood) -> Result<Mesh, ViewError> {
     if input.center.id != 8 && input.center.id != 9 {
         return Err(ViewError::UnsupportedFluid(input.center.id));
     }
@@ -345,6 +335,224 @@ pub fn mesh(x: i32, y: i32, z: i32, input: FluidNeighborhood) -> Result<Mesh, Vi
         );
     }
     // The native cv.b branch order submits north, south, west, east.
+    vertices.extend_from_slice(&sides);
+    Ok(Mesh { vertices })
+}
+
+// Native lava corner height (`cv.l`): the same interpolation as water, but
+// only lava counts as the rendered fluid.  Water neighbours fall into the
+// air-like branch (they add 1.0), while solid blocks contribute nothing.
+fn lava_corner(center: FluidCell, above: Option<FluidCell>, cells: [Option<FluidCell>; 3]) -> f32 {
+    if above.is_some_and(|cell| is_lava(cell.id)) {
+        return 1.0;
+    }
+    let mut sum = 0.0;
+    let mut count = 0i32;
+    for cell in [Some(center), cells[0], cells[1], cells[2]] {
+        match cell {
+            Some(c) if is_lava(c.id) => {
+                let level = if c.metadata >= 8 { 0 } else { c.metadata };
+                let d = f32::from(level + 1) / 9.0;
+                if c.metadata == 0 || c.metadata >= 8 {
+                    sum += d * 10.0;
+                    count += 10;
+                }
+                sum += d;
+                count += 1;
+            }
+            Some(c) if c.id != 0 && !is_water(c.id) => {}
+            _ => {
+                sum += 1.0;
+                count += 1;
+            }
+        }
+    }
+    1.0 - sum / count as f32
+}
+
+// Native lava face visibility: the same lava hides a face, water does not,
+// and every other non-air block is treated as an opaque cube (the bounded
+// neighbourhood carries no material table).  The bottom face uses the same
+// predicate against the block below.
+fn lava_face_visible(cell: Option<FluidCell>) -> bool {
+    match cell {
+        Some(c) if is_lava(c.id) => false,
+        Some(c) if c.id != 0 && !is_water(c.id) => false,
+        _ => true,
+    }
+}
+
+fn lava_flow_angle(input: FluidNeighborhood) -> Option<f32> {
+    let level = |cell: FluidCell| if cell.metadata >= 8 { 0 } else { cell.metadata };
+    let center = i32::from(level(input.center));
+    let mut dx = 0i32;
+    let mut dz = 0i32;
+    for (neighbor, x, z) in [
+        (input.west, -1, 0),
+        (input.north, 0, -1),
+        (input.east, 1, 0),
+        (input.south, 0, 1),
+    ] {
+        if let Some(cell) = neighbor.filter(|c| is_lava(c.id)) {
+            let delta = i32::from(level(cell)) - center;
+            dx += x * delta;
+            dz += z * delta;
+        }
+    }
+    if dx == 0 && dz == 0 {
+        None
+    } else {
+        Some((f64::from(dz).atan2(f64::from(dx)) - std::f64::consts::FRAC_PI_2) as f32)
+    }
+}
+
+// Native bottom face: the still-lava texture window with the max edges
+// inset by TILE_INSET.  The vertex order is the Tessellator order
+// (z+1, z, x+1/z, x+1/z+1) with indices 0,1,2,0,2,3.
+fn push_lava_bottom(out: &mut Vec<Vertex>, x: f32, y: f32, z: f32) {
+    let tx = f32::from(WATER_TOP_TILE % 16);
+    let ty = f32::from(WATER_TOP_TILE / 16) + 2.0;
+    let u0 = tx * TILE_SIZE / ATLAS_SIZE;
+    let v0 = ty * TILE_SIZE / ATLAS_SIZE;
+    let u1 = (tx * TILE_SIZE + TILE_SIZE - TILE_INSET) / ATLAS_SIZE;
+    let v1 = (ty * TILE_SIZE + TILE_SIZE - TILE_INSET) / ATLAS_SIZE;
+    let corners = [
+        ([x, y, z + 1.0], [u0, v1]),
+        ([x, y, z], [u0, v0]),
+        ([x + 1.0, y, z], [u1, v0]),
+        ([x + 1.0, y, z + 1.0], [u1, v1]),
+    ];
+    for index in [0, 1, 2, 0, 2, 3] {
+        let (position, uv) = corners[index];
+        out.push(Vertex {
+            position,
+            uv,
+            color: 0xff7f_7f7f,
+        });
+    }
+}
+
+fn lava_mesh(x: i32, y: i32, z: i32, input: FluidNeighborhood) -> Result<Mesh, ViewError> {
+    if input.center.metadata > 15 {
+        return Err(ViewError::InvalidMetadata(input.center.metadata));
+    }
+    let xf = x as f32;
+    let yf = y as f32;
+    let zf = z as f32;
+    let corner = [
+        lava_corner(
+            input.center,
+            input.above,
+            [input.north, input.west, input.north_west],
+        ),
+        lava_corner(
+            input.center,
+            input.above,
+            [input.south, input.west, input.south_west],
+        ),
+        lava_corner(
+            input.center,
+            input.above,
+            [input.south, input.east, input.south_east],
+        ),
+        lava_corner(
+            input.center,
+            input.above,
+            [input.north, input.east, input.north_east],
+        ),
+    ];
+    let side_tile = WATER_SIDE_TILE
+        + u16::from(if input.center.metadata >= 8 {
+            0
+        } else {
+            input.center.metadata
+        });
+    let mut top = Vec::with_capacity(6);
+    if !input.above.is_some_and(|cell| is_lava(cell.id)) {
+        push_quad(
+            &mut top,
+            [
+                [xf, yf + corner[0], zf],
+                [xf, yf + corner[1], zf + 1.0],
+                [xf + 1.0, yf + corner[2], zf + 1.0],
+                [xf + 1.0, yf + corner[3], zf],
+            ],
+            0xffff_ffff,
+            WATER_TOP_TILE,
+            None,
+            lava_flow_angle(input),
+        );
+    }
+    let mut sides = Vec::with_capacity(24);
+    if lava_face_visible(input.north) {
+        push_quad(
+            &mut sides,
+            [
+                [xf, yf + corner[0], zf],
+                [xf + 1.0, yf + corner[3], zf],
+                [xf + 1.0, yf, zf],
+                [xf, yf, zf],
+            ],
+            0xffcc_cccc,
+            side_tile,
+            Some([corner[0], corner[3]]),
+            None,
+        );
+    }
+    if lava_face_visible(input.south) {
+        push_quad(
+            &mut sides,
+            [
+                [xf + 1.0, yf + corner[2], zf + 1.0],
+                [xf, yf + corner[1], zf + 1.0],
+                [xf, yf, zf + 1.0],
+                [xf + 1.0, yf, zf + 1.0],
+            ],
+            0xffcc_cccc,
+            side_tile,
+            Some([corner[2], corner[1]]),
+            None,
+        );
+    }
+    if lava_face_visible(input.west) {
+        push_quad(
+            &mut sides,
+            [
+                [xf, yf + corner[1], zf + 1.0],
+                [xf, yf + corner[0], zf],
+                [xf, yf, zf],
+                [xf, yf, zf + 1.0],
+            ],
+            0xff99_9999,
+            side_tile,
+            Some([corner[1], corner[0]]),
+            None,
+        );
+    }
+    if lava_face_visible(input.east) {
+        push_quad(
+            &mut sides,
+            [
+                [xf + 1.0, yf + corner[3], zf],
+                [xf + 1.0, yf + corner[2], zf + 1.0],
+                [xf + 1.0, yf, zf + 1.0],
+                [xf + 1.0, yf, zf],
+            ],
+            0xff99_9999,
+            side_tile,
+            Some([corner[3], corner[2]]),
+            None,
+        );
+    }
+    // Lava's texture windows sit two atlas rows below water's.
+    for vertex in top.iter_mut().chain(sides.iter_mut()) {
+        vertex.uv[1] += LAVA_UV_OFFSET;
+    }
+    let mut vertices = Vec::with_capacity(MAX_LAVA_VERTICES);
+    vertices.extend_from_slice(&top);
+    if lava_face_visible(input.below) {
+        push_lava_bottom(&mut vertices, xf, yf, zf);
+    }
     vertices.extend_from_slice(&sides);
     Ok(Mesh { vertices })
 }
@@ -501,73 +709,222 @@ mod tests {
         assert_eq!(offset, actual.len());
     }
 
-    #[test]
-    fn lava_native_fixture_all_vertices() {
-        let mut name = String::new();
-        let mut expected = Vec::new();
-        let verify = |name: &str, expected: &Vec<Vec<u32>>| {
-            if name.is_empty() {
-                return;
-            }
-            let water_name = name
-                .replace("level-10-", "level-8-")
-                .replace("level-11-", "level-9-")
-                .replace("diagonal-lava", "diagonal-water")
-                .replace("lava-above", "water-above");
-            let mut n = sample(&water_name);
-            let lava = |c: Option<FluidCell>| {
-                c.map(|mut c| {
-                    if c.id == 8 || c.id == 9 {
-                        c.id += 2;
-                    }
-                    c
-                })
-            };
-            n.center.id += 2;
-            n.below = lava(n.below);
-            n.above = lava(n.above);
-            n.east = lava(n.east);
-            n.west = lava(n.west);
-            n.north = lava(n.north);
-            n.south = lava(n.south);
-            n.north_east = lava(n.north_east);
-            n.north_west = lava(n.north_west);
-            n.south_east = lava(n.south_east);
-            n.south_west = lava(n.south_west);
-            let actual = mesh(0, 64, 0, n).unwrap();
-            assert_eq!(actual.vertices.len(), expected.len(), "{name}");
-            for (i, (v, e)) in actual.vertices.iter().zip(expected).enumerate() {
-                assert_eq!(
-                    [
-                        v.position[0].to_bits(),
-                        v.position[1].to_bits(),
-                        v.position[2].to_bits(),
-                        v.uv[0].to_bits(),
-                        v.uv[1].to_bits(),
-                        v.color
-                    ],
-                    [e[0], e[1], e[2], e[3], e[4], e[5]],
-                    "{name} vertex {i}"
-                );
-            }
+    const LAVA_SUITE: &str = "LAVA-RENDER-001-C01\tids=10,11\tmetadata=0..15\tneighbors=east-source,west-flow,north-source,south-flow,diagonal-lava,four-sources,lava-above,flow-column,solid-east,solid-west,solid-north,solid-south\tdimensions=0,-1";
+
+    fn lava_cell(cell: FluidCell) -> FluidCell {
+        FluidCell {
+            id: match cell.id {
+                8 => 10,
+                9 => 11,
+                id => id,
+            },
+            metadata: cell.metadata,
+        }
+    }
+
+    // The primary matrix is the water corpus shape with lava ids, plus the
+    // native oracle's stone floor at y-1 (flow-column overwrites its own
+    // below cell with falling lava).
+    fn lava_sample(name: &str) -> FluidNeighborhood {
+        let water_name = name
+            .replace("level-10-", "level-8-")
+            .replace("level-11-", "level-9-")
+            .replace("diagonal-lava", "diagonal-water")
+            .replace("lava-above", "water-above");
+        let mut n = sample(&water_name);
+        if n.below.is_none() {
+            n.below = Some(FluidCell { id: 1, metadata: 0 });
+        }
+        n.center = lava_cell(n.center);
+        n.below = n.below.map(lava_cell);
+        n.above = n.above.map(lava_cell);
+        n.east = n.east.map(lava_cell);
+        n.west = n.west.map(lava_cell);
+        n.north = n.north.map(lava_cell);
+        n.south = n.south.map(lava_cell);
+        n.north_east = n.north_east.map(lava_cell);
+        n.north_west = n.north_west.map(lava_cell);
+        n.south_east = n.south_east.map(lava_cell);
+        n.south_west = n.south_west.map(lava_cell);
+        n
+    }
+
+    // Nether scenes from LavaOracle: dimension -1 is not observable through
+    // xp/cv.b, so these are ordinary coordinates at y with a netherrack floor
+    // (except the world bottom at y=0, which has no floor).
+    fn nether_sample(name: &str) -> (i32, FluidNeighborhood) {
+        let rock = Some(FluidCell {
+            id: 87,
+            metadata: 0,
+        });
+        let mut n = FluidNeighborhood {
+            center: FluidCell {
+                id: 10,
+                metadata: 0,
+            },
+            below: rock,
+            above: None,
+            east: None,
+            west: None,
+            north: None,
+            south: None,
+            north_east: None,
+            north_west: None,
+            south_east: None,
+            south_west: None,
         };
-        for line in include_str!("../../../tests/fixtures/lava_render/native.tsv").lines() {
-            let f: Vec<_> = line.split('\t').collect();
-            if f[0] == "case" {
-                verify(&name, &expected);
-                name = f[1].to_owned();
-                expected.clear();
+        let lava = |id| Some(FluidCell { id, metadata: 0 });
+        match name {
+            "nether-lava-sea" => {
+                n.east = lava(11);
+                n.west = lava(11);
+                n.north = lava(11);
+                n.south = lava(11);
+                (32, n)
             }
-            if f[0] == "vertex" {
-                expected.push(
-                    f[2..]
-                        .iter()
-                        .map(|s| u32::from_str_radix(s, 16).unwrap())
-                        .collect(),
-                );
+            "nether-lava-fall" => {
+                n.above = lava(10);
+                n.east = rock;
+                n.west = rock;
+                (32, n)
+            }
+            "nether-lava-ceiling" => {
+                n.center.id = 11;
+                n.above = lava(11);
+                n.east = rock;
+                n.south = rock;
+                (126, n)
+            }
+            "nether-lava-bottom" => {
+                n.center.metadata = 3;
+                n.below = None;
+                n.east = rock;
+                n.south = rock;
+                (0, n)
+            }
+            _ => panic!("unknown Nether fixture case {name}"),
+        }
+    }
+
+    struct NativeCase {
+        name: String,
+        nether: bool,
+        words: Vec<[u32; 8]>,
+    }
+
+    fn native_cases() -> Vec<NativeCase> {
+        let mut cases: Vec<NativeCase> = Vec::new();
+        let mut declared = 0usize;
+        for line in include_str!("../../../tests/fixtures/lava_render/native.tsv").lines() {
+            if line.starts_with('#') || line.is_empty() {
+                continue;
+            }
+            let fields: Vec<&str> = line.split('\t').collect();
+            match fields[0] {
+                "case" | "nether_case" => {
+                    assert_eq!(cases.last().map_or(0, |case| case.words.len()), declared);
+                    assert!(fields.len() >= 6, "short case row: {line}");
+                    declared = fields[5].parse().unwrap();
+                    cases.push(NativeCase {
+                        name: fields[1].to_owned(),
+                        nether: fields[0] == "nether_case",
+                        words: Vec::with_capacity(declared),
+                    });
+                }
+                "vertex" | "nether_vertex" => {
+                    let case = cases.last_mut().expect("vertex before case");
+                    assert_eq!(fields.len(), 10, "vertex field count: {line}");
+                    assert_eq!(fields[1], case.name, "vertex bound to wrong case");
+                    let mut words = [0u32; 8];
+                    for (word, text) in words.iter_mut().zip(&fields[2..]) {
+                        assert_eq!(text.len(), 8, "non-canonical vertex word {text}");
+                        *word = u32::from_str_radix(text, 16).unwrap();
+                    }
+                    case.words.push(words);
+                }
+                other => panic!("unexpected native row tag {other}"),
             }
         }
-        verify(&name, &expected);
+        assert_eq!(cases.last().map_or(0, |case| case.words.len()), declared);
+        cases
+    }
+
+    #[test]
+    fn lava_native_fixture_all_vertices() {
+        // input.tsv is the frozen C01 matrix; reproducing it from native.tsv
+        // only makes sense while the suite is unchanged.
+        assert_eq!(
+            include_str!("../../../tests/fixtures/lava_render/input.tsv"),
+            format!("{LAVA_SUITE}\n")
+        );
+        let cases = native_cases();
+        let primary: Vec<_> = cases.iter().filter(|case| !case.nether).collect();
+        let nether: Vec<_> = cases.iter().filter(|case| case.nether).collect();
+        assert_eq!(primary.len(), 44);
+        assert_eq!(nether.len(), 4);
+        assert_eq!(
+            primary.iter().map(|case| case.words.len()).sum::<usize>(),
+            1242
+        );
+        assert_eq!(
+            nether.iter().map(|case| case.words.len()).sum::<usize>(),
+            54
+        );
+        let mut errors = Vec::new();
+        for case in &cases {
+            let (y, neighborhood) = if case.nether {
+                nether_sample(&case.name)
+            } else {
+                (64, lava_sample(&case.name))
+            };
+            let actual = match mesh(0, y, 0, neighborhood) {
+                Ok(mesh) => mesh,
+                Err(error) => {
+                    errors.push(format!("{}: mesh error {error:?}", case.name));
+                    continue;
+                }
+            };
+            if actual.vertices.len() != case.words.len() {
+                errors.push(format!(
+                    "{}: {} vertices, native has {}",
+                    case.name,
+                    actual.vertices.len(),
+                    case.words.len()
+                ));
+                continue;
+            }
+            for (index, (vertex, expected)) in actual.vertices.iter().zip(&case.words).enumerate() {
+                let words = [
+                    vertex.position[0].to_bits(),
+                    vertex.position[1].to_bits(),
+                    vertex.position[2].to_bits(),
+                    vertex.uv[0].to_bits(),
+                    vertex.uv[1].to_bits(),
+                    vertex.color,
+                    0,
+                    0,
+                ];
+                // The fixture's last two words (normal/light placeholders)
+                // are not modelled by fluid::Vertex; the corpus pins them
+                // to zero.
+                assert_eq!(expected[6..], [0, 0], "{} vertex {index} extras", case.name);
+                let fields = ["x", "y", "z", "u", "v", "color"];
+                for field in 0..6 {
+                    if words[field] != expected[field] {
+                        errors.push(format!(
+                            "{} vertex {index} {}: got {:08x}, native {:08x}",
+                            case.name, fields[field], words[field], expected[field]
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(
+            errors.is_empty(),
+            "lava native fixture mismatches ({}):\n{}",
+            errors.len(),
+            errors.join("\n")
+        );
     }
 
     #[test]
