@@ -9,12 +9,15 @@
 //! origin and are stored as raw IEEE-754 bits, so no decimal literal can round
 //! them.
 //!
-//! Only states pinned by that corpus are accepted; every other block,
+//! Only states pinned by those corpora are accepted; every other block,
 //! metadata value or wire connection mask returns a typed error instead of an
-//! invented cube. The corpus scene is a single block with air around it and a
-//! stone floor below, so neighbour-dependent face culling of the standard cube
-//! path is captured for that scene only. Brightness is the corpus value
-//! (`1.0`), matching the synthetic world the native capture used.
+//! invented cube. The first corpus scene is a single block with air around it
+//! and a stone floor below, so neighbour-dependent face culling of the
+//! standard cube path is captured for that scene only; the second corpus
+//! (`REDSTONE-RENDER-002-C01`, `tests/fixtures/redstone_render_002/`) pins
+//! explicit neighbour scenes and is reproduced by
+//! [`render_with_neighbors`]. Brightness is the corpus value (`1.0`),
+//! matching the synthetic world the native capture used.
 
 use std::fmt;
 
@@ -43,6 +46,54 @@ impl WireConnections {
             | ((self.south as u8) << 2)
             | ((self.west as u8) << 3)
     }
+}
+
+/// One neighbouring block cell used to resolve redstone geometry.
+///
+/// `opaque` is the native "opaque full cube" answer the caller already knows
+/// for its scene (`isOpaqueCube` plus `renderAsNormalBlock`). A cell the world
+/// has not loaded is air: `id = 0`, `metadata = 0`, `opaque = false`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NeighborBlock {
+    pub id: u8,
+    pub metadata: u8,
+    pub opaque: bool,
+}
+
+impl NeighborBlock {
+    /// Unloaded neighbour: treated as air, never as an error.
+    pub const AIR: Self = Self {
+        id: 0,
+        metadata: 0,
+        opaque: false,
+    };
+}
+
+/// Six-axis neighbour context of one redstone block.
+///
+/// The scene fills every axis; axes it cannot load stay [`NeighborBlock::AIR`].
+/// This mirrors the native `xp` accessors, which answer air outside loaded
+/// chunks and never throw.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RedstoneNeighbors {
+    pub north: NeighborBlock,
+    pub east: NeighborBlock,
+    pub south: NeighborBlock,
+    pub west: NeighborBlock,
+    pub up: NeighborBlock,
+    pub down: NeighborBlock,
+}
+
+impl RedstoneNeighbors {
+    /// Air on every axis.
+    pub const EMPTY: Self = Self {
+        north: NeighborBlock::AIR,
+        east: NeighborBlock::AIR,
+        south: NeighborBlock::AIR,
+        west: NeighborBlock::AIR,
+        up: NeighborBlock::AIR,
+        down: NeighborBlock::AIR,
+    };
 }
 
 /// One raw Tessellator vertex: 32-bit words are kept verbatim by the probe.
@@ -165,21 +216,21 @@ pub fn render_at(
             true
         }
         69 => {
-            emit_quads(
-                &mut vertices,
-                table_slice(LEVER, block, metadata, 1)?,
-                origin,
-                |_| 0.0,
-            );
+            let quads = if metadata == 0 {
+                LEVER_0
+            } else {
+                table_slice(LEVER, block, metadata, 1)?
+            };
+            emit_quads(&mut vertices, quads, origin, |_| 0.0);
             true
         }
         77 => {
-            emit_quads(
-                &mut vertices,
-                table_slice(BUTTON, block, metadata, 1)?,
-                origin,
-                |_| 0.0,
-            );
+            let quads = if metadata == 0 {
+                BUTTON_0
+            } else {
+                table_slice(BUTTON, block, metadata, 1)?
+            };
+            emit_quads(&mut vertices, quads, origin, |_| 0.0);
             true
         }
         93 | 94 => {
@@ -239,6 +290,186 @@ pub fn render_at(
         other => return Err(RedstoneError::UnsupportedBlock(other)),
     };
     Ok(RedstoneMesh { rendered, vertices })
+}
+
+/// Renders one redstone block state with the six-axis neighbour context.
+///
+/// This is the neighbour-aware extension of [`render_at`]:
+///
+/// - wire `55` computes its native connection mask from the neighbours
+///   (`sm.e`: adjacent wire, opaque cube, or a repeater facing that side) and
+///   uses the native per-mask geometry; the *soft* mask (wire or facing
+///   repeater, never an opaque cube) selects the emitted layers, exactly as the
+///   pinned corpus shows;
+/// - repeater `93/94` selects the direction with `metadata & 3` and shifts the
+///   moving torch by `metadata >> 2` (delay);
+/// - quads that lie exactly on a block boundary are culled when the neighbour
+///   on that side is opaque, for the models where the corpus proved it
+///   (lever, button, pistons, head). Chest, repeater, wire, torch and the empty
+//    moving piston `36` keep their captured geometry.
+///
+/// Missing context is air (see [`RedstoneNeighbors`]); this function cannot
+/// panic on an unloaded neighbour.
+pub fn render_with_neighbors(
+    block: u8,
+    metadata: u8,
+    neighbors: &RedstoneNeighbors,
+    origin: [i32; 3],
+) -> Result<RedstoneMesh, RedstoneError> {
+    match block {
+        55 => {
+            if metadata > 15 {
+                return Err(invalid(block, metadata));
+            }
+            let mut vertices = Vec::new();
+            let mask = soft_wire_mask(neighbors);
+            for (layer, wire) in WIRE_SOFT[usize::from(mask)].iter().enumerate() {
+                let quad = Quad {
+                    corners: wire.corners,
+                    uvs: wire.uvs,
+                    color: if layer == 0 {
+                        WIRE_COLORS[usize::from(metadata)]
+                    } else {
+                        0xffff_ffff
+                    },
+                };
+                emit_quad(&mut vertices, &quad, origin, 0.0);
+            }
+            Ok(RedstoneMesh {
+                rendered: true,
+                vertices,
+            })
+        }
+        93 | 94 => {
+            if metadata > 15 {
+                return Err(invalid(block, metadata));
+            }
+            let quads = table_slice(REPEATER, block, metadata & 3, 0)?;
+            let delay = f32::from(metadata >> 2);
+            let (dx, dz) = REPEATER_DELAY_DIRECTION[usize::from(metadata & 3)];
+            let mut vertices = Vec::new();
+            for (index, quad) in quads.iter().enumerate() {
+                let mut quad = *quad;
+                if (4..=8).contains(&index) && delay != 0.0 {
+                    for corner in &mut quad.corners {
+                        corner[0] = (f32::from_bits(corner[0]) + dx * 0.125 * delay).to_bits();
+                        corner[2] = (f32::from_bits(corner[2]) + dz * 0.125 * delay).to_bits();
+                    }
+                }
+                let v_shift = if block == 94 {
+                    REPEATER_V_SHIFT[index]
+                } else {
+                    0.0
+                };
+                emit_quad(&mut vertices, &quad, origin, v_shift);
+            }
+            Ok(RedstoneMesh {
+                rendered: true,
+                vertices,
+            })
+        }
+        _ => {
+            let mut mesh = render_at(block, metadata, WireConnections::NONE, origin)?;
+            if cull_boundary_quads(block) {
+                mesh.vertices = cull_against(neighbors, &mesh.vertices, origin);
+            }
+            Ok(mesh)
+        }
+    }
+}
+
+/// Native side numbers used by `sm.e`/`jj.b`: south `0`, west `1`,
+/// north `2`, east `3`.
+const REPEATER_FACING: [u8; 4] = [2, 3, 0, 1];
+
+fn repeater_faces(cell: NeighborBlock, side: u8) -> bool {
+    matches!(cell.id, 93 | 94) && REPEATER_FACING[usize::from(cell.metadata & 3)] == side
+}
+
+/// Full native connection mask (`sm.e` for each horizontal side).
+#[must_use]
+pub fn wire_connections(neighbors: &RedstoneNeighbors) -> WireConnections {
+    WireConnections {
+        north: neighbors.north.id == 55
+            || neighbors.north.opaque
+            || repeater_faces(neighbors.north, 2),
+        east: neighbors.east.id == 55 || neighbors.east.opaque || repeater_faces(neighbors.east, 3),
+        south: neighbors.south.id == 55
+            || neighbors.south.opaque
+            || repeater_faces(neighbors.south, 0),
+        west: neighbors.west.id == 55 || neighbors.west.opaque || repeater_faces(neighbors.west, 1),
+    }
+}
+
+/// Sides the wire geometry reacts to: adjacent wire or a facing repeater.
+/// Opaque connections only extend the logical mask; the captured geometry is
+/// identical for every opaque-only mask.
+fn soft_wire_mask(neighbors: &RedstoneNeighbors) -> u8 {
+    let mut mask = 0_u8;
+    if neighbors.north.id == 55 || repeater_faces(neighbors.north, 2) {
+        mask |= 1;
+    }
+    if neighbors.east.id == 55 || repeater_faces(neighbors.east, 3) {
+        mask |= 2;
+    }
+    if neighbors.south.id == 55 || repeater_faces(neighbors.south, 0) {
+        mask |= 4;
+    }
+    if neighbors.west.id == 55 || repeater_faces(neighbors.west, 1) {
+        mask |= 8;
+    }
+    mask
+}
+
+/// Models whose boundary quads the native renderer culls against an opaque
+/// neighbour. Chest, repeater, wire and torch keep their captured geometry.
+fn cull_boundary_quads(block: u8) -> bool {
+    !matches!(block, 36 | 54 | 55 | 75 | 76 | 93 | 94)
+}
+
+/// Removes quads whose four corners all lie on a block boundary plane whose
+/// neighbour is opaque. Vertex order of the remaining quads is untouched.
+fn cull_against(
+    neighbors: &RedstoneNeighbors,
+    vertices: &[RedstoneVertex],
+    origin: [i32; 3],
+) -> Vec<RedstoneVertex> {
+    let cells = [
+        neighbors.down,
+        neighbors.up,
+        neighbors.north,
+        neighbors.south,
+        neighbors.west,
+        neighbors.east,
+    ];
+    let mut out = Vec::with_capacity(vertices.len());
+    for quad in vertices.chunks_exact(6) {
+        let corners = [quad[0], quad[1], quad[2], quad[5]];
+        let culled = cells.iter().enumerate().any(|(face, cell)| {
+            cell.opaque
+                && corners
+                    .iter()
+                    .all(|corner| corner_on_face(*corner, face, origin))
+        });
+        if !culled {
+            out.extend_from_slice(quad);
+        }
+    }
+    out
+}
+
+/// `face` order is the accepted [`crate::view::vertex::face_delta`] order:
+/// 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
+fn corner_on_face(corner: RedstoneVertex, face: usize, origin: [i32; 3]) -> bool {
+    let (axis, boundary) = match face {
+        0 => (1, origin[1] as f32),
+        1 => (1, origin[1] as f32 + 1.0),
+        2 => (2, origin[2] as f32),
+        3 => (2, origin[2] as f32 + 1.0),
+        4 => (0, origin[0] as f32),
+        _ => (0, origin[0] as f32 + 1.0),
+    };
+    corner.position[axis] == boundary
 }
 
 fn table_slice<'a>(
@@ -433,6 +664,21 @@ const LEVER: &[&[Quad]] = &[
       Quad { corners: [[0x3f000000, 0x3e000000, 0x3f100000], [0x3f188353, 0x3d36f000, 0x3f100000], [0x3f7f5990, 0x3f05ff80, 0x3f100000], [0x3f66d63e, 0x3f1a9080, 0x3f100000]], uvs: [[0x3ce00000, 0x3edffae1], [0x3d0fd70a, 0x3edffae1], [0x3d0fd70a, 0x3ecc0000], [0x3ce00000, 0x3ecc0000]], color: 0xffffffff },
   ],
 ];
+#[rustfmt::skip]
+const LEVER_0: &[Quad] = &[
+  Quad { corners: [[0x3f400000, 0x3f199980, 0x3f400000], [0x3f400000, 0x3f199980, 0x3e800000], [0x3e800000, 0x3f199980, 0x3e800000], [0x3e800000, 0x3f199980, 0x3f400000]], uvs: [[0x3d3fd70a, 0x3ddfeb85], [0x3d3fd70a, 0x3da00000], [0x3c800000, 0x3da00000], [0x3c800000, 0x3ddfeb85]], color: 0xffffffff },
+  Quad { corners: [[0x3e800000, 0x3f199980, 0x3e800000], [0x3f400000, 0x3f199980, 0x3e800000], [0x3f400000, 0x00000000, 0x3e800000], [0x3e800000, 0x00000000, 0x3e800000]], uvs: [[0x3d3fd70a, 0x3db33333], [0x3c800000, 0x3db33333], [0x3c800000, 0x3dffeb85], [0x3d3fd70a, 0x3dffeb85]], color: 0xffcccccc },
+  Quad { corners: [[0x3e800000, 0x3f199980, 0x3f400000], [0x3e800000, 0x00000000, 0x3f400000], [0x3f400000, 0x00000000, 0x3f400000], [0x3f400000, 0x3f199980, 0x3f400000]], uvs: [[0x3c800000, 0x3db33333], [0x3c800000, 0x3dffeb85], [0x3d3fd70a, 0x3dffeb85], [0x3d3fd70a, 0x3db33333]], color: 0xffcccccc },
+  Quad { corners: [[0x3e800000, 0x3f199980, 0x3f400000], [0x3e800000, 0x3f199980, 0x3e800000], [0x3e800000, 0x00000000, 0x3e800000], [0x3e800000, 0x00000000, 0x3f400000]], uvs: [[0x3d3fd70a, 0x3db33333], [0x3c800000, 0x3db33333], [0x3c800000, 0x3dffeb85], [0x3d3fd70a, 0x3dffeb85]], color: 0xff999999 },
+  Quad { corners: [[0x3f400000, 0x00000000, 0x3f400000], [0x3f400000, 0x00000000, 0x3e800000], [0x3f400000, 0x3f199980, 0x3e800000], [0x3f400000, 0x3f199980, 0x3f400000]], uvs: [[0x3c800000, 0x3dffeb85], [0x3d3fd70a, 0x3dffeb85], [0x3d3fd70a, 0x3db33333], [0x3c800000, 0x3db33333]], color: 0xff999999 },
+  Quad { corners: [[0x3ee00000, 0x3f000000, 0x3f600000], [0x3f100000, 0x3f000000, 0x3f600000], [0x3f100000, 0x3f188380, 0x3f749140], [0x3ee00000, 0x3f188380, 0x3f749140]], uvs: [[0x3ce00000, 0x3ecffae1], [0x3d0fd70a, 0x3ecffae1], [0x3d0fd70a, 0x3ecc0000], [0x3ce00000, 0x3ecc0000]], color: 0xffffffff },
+  Quad { corners: [[0x3ee00000, 0x3f7f5980, 0x3ef40142], [0x3f100000, 0x3f7f5980, 0x3ef40142], [0x3f100000, 0x3f66d600, 0x3ecadec3], [0x3ee00000, 0x3f66d600, 0x3ecadec3]], uvs: [[0x3ce00000, 0x3ecffae1], [0x3d0fd70a, 0x3ecffae1], [0x3d0fd70a, 0x3ecc0000], [0x3ce00000, 0x3ecc0000]], color: 0xffffffff },
+  Quad { corners: [[0x3f100000, 0x3f000000, 0x3f600000], [0x3ee00000, 0x3f000000, 0x3f600000], [0x3ee00000, 0x3f66d600, 0x3ecadec3], [0x3f100000, 0x3f66d600, 0x3ecadec3]], uvs: [[0x3ce00000, 0x3edffae1], [0x3d0fd70a, 0x3edffae1], [0x3d0fd70a, 0x3ecc0000], [0x3ce00000, 0x3ecc0000]], color: 0xffffffff },
+  Quad { corners: [[0x3f100000, 0x3f188380, 0x3f749140], [0x3f100000, 0x3f000000, 0x3f600000], [0x3f100000, 0x3f66d600, 0x3ecadec3], [0x3f100000, 0x3f7f5980, 0x3ef40142]], uvs: [[0x3ce00000, 0x3edffae1], [0x3d0fd70a, 0x3edffae1], [0x3d0fd70a, 0x3ecc0000], [0x3ce00000, 0x3ecc0000]], color: 0xffffffff },
+  Quad { corners: [[0x3ee00000, 0x3f188380, 0x3f749140], [0x3f100000, 0x3f188380, 0x3f749140], [0x3f100000, 0x3f7f5980, 0x3ef40142], [0x3ee00000, 0x3f7f5980, 0x3ef40142]], uvs: [[0x3ce00000, 0x3edffae1], [0x3d0fd70a, 0x3edffae1], [0x3d0fd70a, 0x3ecc0000], [0x3ce00000, 0x3ecc0000]], color: 0xffffffff },
+  Quad { corners: [[0x3ee00000, 0x3f000000, 0x3f600000], [0x3ee00000, 0x3f188380, 0x3f749140], [0x3ee00000, 0x3f7f5980, 0x3ef40142], [0x3ee00000, 0x3f66d600, 0x3ecadec3]], uvs: [[0x3ce00000, 0x3edffae1], [0x3d0fd70a, 0x3edffae1], [0x3d0fd70a, 0x3ecc0000], [0x3ce00000, 0x3ecc0000]], color: 0xffffffff },
+];
+
 // button 77, meta 1..6
 #[rustfmt::skip]
 const BUTTON: &[&[Quad]] = &[
@@ -485,6 +731,15 @@ const BUTTON: &[&[Quad]] = &[
       Quad { corners: [[0x3f300000, 0x3ec00000, 0x3f800000], [0x3f300000, 0x3ec00000, 0x3f600000], [0x3f300000, 0x3f200000, 0x3f600000], [0x3f300000, 0x3f200000, 0x3f800000]], uvs: [[0x3df00000, 0x3d1fd70a], [0x3dffeb85, 0x3d1fd70a], [0x3dffeb85, 0x3cc00000], [0x3df00000, 0x3cc00000]], color: 0xff999999 },
   ],
 ];
+#[rustfmt::skip]
+const BUTTON_0: &[Quad] = &[
+  Quad { corners: [[0x3f800000, 0x3f800000, 0x3f800000], [0x3f800000, 0x3f800000, 0x00000000], [0x00000000, 0x3f800000, 0x00000000], [0x00000000, 0x3f800000, 0x3f800000]], uvs: [[0x3dffeb85, 0x3d7fd70a], [0x3dffeb85, 0x00000000], [0x3d800000, 0x00000000], [0x3d800000, 0x3d7fd70a]], color: 0xffffffff },
+  Quad { corners: [[0x00000000, 0x3f800000, 0x00000000], [0x3f800000, 0x3f800000, 0x00000000], [0x3f800000, 0x00000000, 0x00000000], [0x00000000, 0x00000000, 0x00000000]], uvs: [[0x3dffeb85, 0x00000000], [0x3d800000, 0x00000000], [0x3d800000, 0x3d7fd70a], [0x3dffeb85, 0x3d7fd70a]], color: 0xffcccccc },
+  Quad { corners: [[0x00000000, 0x3f800000, 0x3f800000], [0x00000000, 0x00000000, 0x3f800000], [0x3f800000, 0x00000000, 0x3f800000], [0x3f800000, 0x3f800000, 0x3f800000]], uvs: [[0x3d800000, 0x00000000], [0x3d800000, 0x3d7fd70a], [0x3dffeb85, 0x3d7fd70a], [0x3dffeb85, 0x00000000]], color: 0xffcccccc },
+  Quad { corners: [[0x00000000, 0x3f800000, 0x3f800000], [0x00000000, 0x3f800000, 0x00000000], [0x00000000, 0x00000000, 0x00000000], [0x00000000, 0x00000000, 0x3f800000]], uvs: [[0x3dffeb85, 0x00000000], [0x3d800000, 0x00000000], [0x3d800000, 0x3d7fd70a], [0x3dffeb85, 0x3d7fd70a]], color: 0xff999999 },
+  Quad { corners: [[0x3f800000, 0x00000000, 0x3f800000], [0x3f800000, 0x00000000, 0x00000000], [0x3f800000, 0x3f800000, 0x00000000], [0x3f800000, 0x3f800000, 0x3f800000]], uvs: [[0x3d800000, 0x3d7fd70a], [0x3dffeb85, 0x3d7fd70a], [0x3dffeb85, 0x00000000], [0x3d800000, 0x00000000]], color: 0xff999999 },
+];
+
 // repeater 93, meta 0..3
 #[rustfmt::skip]
 const REPEATER: &[&[Quad]] = &[
@@ -978,6 +1233,182 @@ const WIRE_UVS: [&[[[u32; 2]; 4]; 2]; 6] = [
         ],
     ],
 ];
+/// One wire layer: four native corners and their per-corner texture coordinates.
+/// The native renderer emits `A, B, C, A, C, D` from these four corners.
+#[derive(Clone, Copy)]
+struct WireLayer {
+    corners: [[u32; 3]; 4],
+    uvs: [[u32; 2]; 4],
+}
+
+// wire 55: native soft-connection mask (sides connected to wire or a facing
+// repeater) -> the two emitted layers. Opaque connections do not change the
+// geometry; the first layer is tinted by metadata (WIRE_COLORS), the second
+// is the white overlay. Positions are relative to the block origin.
+#[rustfmt::skip]
+const WIRE_SOFT: [&[WireLayer; 2]; 16] = [
+  &[
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3e9ffae1, 0x3f2ffd71], [0x3e9ffae1, 0x3f200000], [0x3e800000, 0x3f200000], [0x3e800000, 0x3f2ffd71]],
+      },
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3e9ffae1, 0x3f3ffd71], [0x3e9ffae1, 0x3f300000], [0x3e800000, 0x3f300000], [0x3e800000, 0x3f3ffd71]],
+      },
+  ],
+  &[
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3ebffae1, 0x3f2ffd71], [0x3ea00000, 0x3f2ffd71], [0x3ea00000, 0x3f200000], [0x3ebffae1, 0x3f200000]],
+      },
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3ebffae1, 0x3f3ffd71], [0x3ea00000, 0x3f3ffd71], [0x3ea00000, 0x3f300000], [0x3ebffae1, 0x3f300000]],
+      },
+  ],
+  &[
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3ebffae1, 0x3f2ffd71], [0x3ebffae1, 0x3f200000], [0x3ea00000, 0x3f200000], [0x3ea00000, 0x3f2ffd71]],
+      },
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3ebffae1, 0x3f3ffd71], [0x3ebffae1, 0x3f300000], [0x3ea00000, 0x3f300000], [0x3ea00000, 0x3f3ffd71]],
+      },
+  ],
+  &[
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f300000], [0x3f800000, 0x3c800000, 0x00000000], [0x3ea00000, 0x3c800000, 0x00000000], [0x3ea00000, 0x3c800000, 0x3f300000]],
+          uvs: [[0x3e9ffae1, 0x3f2afd71], [0x3e9ffae1, 0x3f200000], [0x3e8a0000, 0x3f200000], [0x3e8a0000, 0x3f2afd71]],
+      },
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f300000], [0x3f800000, 0x3c800000, 0x00000000], [0x3ea00000, 0x3c800000, 0x00000000], [0x3ea00000, 0x3c800000, 0x3f300000]],
+          uvs: [[0x3e9ffae1, 0x3f3afd71], [0x3e9ffae1, 0x3f300000], [0x3e8a0000, 0x3f300000], [0x3e8a0000, 0x3f3afd71]],
+      },
+  ],
+  &[
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3ebffae1, 0x3f2ffd71], [0x3ea00000, 0x3f2ffd71], [0x3ea00000, 0x3f200000], [0x3ebffae1, 0x3f200000]],
+      },
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3ebffae1, 0x3f3ffd71], [0x3ea00000, 0x3f3ffd71], [0x3ea00000, 0x3f300000], [0x3ebffae1, 0x3f300000]],
+      },
+  ],
+  &[
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3ebffae1, 0x3f2ffd71], [0x3ea00000, 0x3f2ffd71], [0x3ea00000, 0x3f200000], [0x3ebffae1, 0x3f200000]],
+      },
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3ebffae1, 0x3f3ffd71], [0x3ea00000, 0x3f3ffd71], [0x3ea00000, 0x3f300000], [0x3ebffae1, 0x3f300000]],
+      },
+  ],
+  &[
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x3ea00000], [0x3ea00000, 0x3c800000, 0x3ea00000], [0x3ea00000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3e9ffae1, 0x3f2ffd71], [0x3e9ffae1, 0x3f250000], [0x3e8a0000, 0x3f250000], [0x3e8a0000, 0x3f2ffd71]],
+      },
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x3ea00000], [0x3ea00000, 0x3c800000, 0x3ea00000], [0x3ea00000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3e9ffae1, 0x3f3ffd71], [0x3e9ffae1, 0x3f350000], [0x3e8a0000, 0x3f350000], [0x3e8a0000, 0x3f3ffd71]],
+      },
+  ],
+  &[
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x00000000], [0x3ea00000, 0x3c800000, 0x00000000], [0x3ea00000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3e9ffae1, 0x3f2ffd71], [0x3e9ffae1, 0x3f200000], [0x3e8a0000, 0x3f200000], [0x3e8a0000, 0x3f2ffd71]],
+      },
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x00000000], [0x3ea00000, 0x3c800000, 0x00000000], [0x3ea00000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3e9ffae1, 0x3f3ffd71], [0x3e9ffae1, 0x3f300000], [0x3e8a0000, 0x3f300000], [0x3e8a0000, 0x3f3ffd71]],
+      },
+  ],
+  &[
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3ebffae1, 0x3f2ffd71], [0x3ebffae1, 0x3f200000], [0x3ea00000, 0x3f200000], [0x3ea00000, 0x3f2ffd71]],
+      },
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3ebffae1, 0x3f3ffd71], [0x3ebffae1, 0x3f300000], [0x3ea00000, 0x3f300000], [0x3ea00000, 0x3f3ffd71]],
+      },
+  ],
+  &[
+      WireLayer {
+          corners: [[0x3f300000, 0x3c800000, 0x3f300000], [0x3f300000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f300000]],
+          uvs: [[0x3e95fae1, 0x3f2afd71], [0x3e95fae1, 0x3f200000], [0x3e800000, 0x3f200000], [0x3e800000, 0x3f2afd71]],
+      },
+      WireLayer {
+          corners: [[0x3f300000, 0x3c800000, 0x3f300000], [0x3f300000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f300000]],
+          uvs: [[0x3e95fae1, 0x3f3afd71], [0x3e95fae1, 0x3f300000], [0x3e800000, 0x3f300000], [0x3e800000, 0x3f3afd71]],
+      },
+  ],
+  &[
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3ebffae1, 0x3f2ffd71], [0x3ebffae1, 0x3f200000], [0x3ea00000, 0x3f200000], [0x3ea00000, 0x3f2ffd71]],
+      },
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3ebffae1, 0x3f3ffd71], [0x3ebffae1, 0x3f300000], [0x3ea00000, 0x3f300000], [0x3ea00000, 0x3f3ffd71]],
+      },
+  ],
+  &[
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f300000], [0x3f800000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f300000]],
+          uvs: [[0x3e9ffae1, 0x3f2afd71], [0x3e9ffae1, 0x3f200000], [0x3e800000, 0x3f200000], [0x3e800000, 0x3f2afd71]],
+      },
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f300000], [0x3f800000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f300000]],
+          uvs: [[0x3e9ffae1, 0x3f3afd71], [0x3e9ffae1, 0x3f300000], [0x3e800000, 0x3f300000], [0x3e800000, 0x3f3afd71]],
+      },
+  ],
+  &[
+      WireLayer {
+          corners: [[0x3f300000, 0x3c800000, 0x3f800000], [0x3f300000, 0x3c800000, 0x3ea00000], [0x00000000, 0x3c800000, 0x3ea00000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3e95fae1, 0x3f2ffd71], [0x3e95fae1, 0x3f250000], [0x3e800000, 0x3f250000], [0x3e800000, 0x3f2ffd71]],
+      },
+      WireLayer {
+          corners: [[0x3f300000, 0x3c800000, 0x3f800000], [0x3f300000, 0x3c800000, 0x3ea00000], [0x00000000, 0x3c800000, 0x3ea00000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3e95fae1, 0x3f3ffd71], [0x3e95fae1, 0x3f350000], [0x3e800000, 0x3f350000], [0x3e800000, 0x3f3ffd71]],
+      },
+  ],
+  &[
+      WireLayer {
+          corners: [[0x3f300000, 0x3c800000, 0x3f800000], [0x3f300000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3e95fae1, 0x3f2ffd71], [0x3e95fae1, 0x3f200000], [0x3e800000, 0x3f200000], [0x3e800000, 0x3f2ffd71]],
+      },
+      WireLayer {
+          corners: [[0x3f300000, 0x3c800000, 0x3f800000], [0x3f300000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3e95fae1, 0x3f3ffd71], [0x3e95fae1, 0x3f300000], [0x3e800000, 0x3f300000], [0x3e800000, 0x3f3ffd71]],
+      },
+  ],
+  &[
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x3ea00000], [0x00000000, 0x3c800000, 0x3ea00000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3e9ffae1, 0x3f2ffd71], [0x3e9ffae1, 0x3f250000], [0x3e800000, 0x3f250000], [0x3e800000, 0x3f2ffd71]],
+      },
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x3ea00000], [0x00000000, 0x3c800000, 0x3ea00000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3e9ffae1, 0x3f3ffd71], [0x3e9ffae1, 0x3f350000], [0x3e800000, 0x3f350000], [0x3e800000, 0x3f3ffd71]],
+      },
+  ],
+  &[
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3e9ffae1, 0x3f2ffd71], [0x3e9ffae1, 0x3f200000], [0x3e800000, 0x3f200000], [0x3e800000, 0x3f2ffd71]],
+      },
+      WireLayer {
+          corners: [[0x3f800000, 0x3c800000, 0x3f800000], [0x3f800000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x00000000], [0x00000000, 0x3c800000, 0x3f800000]],
+          uvs: [[0x3e9ffae1, 0x3f3ffd71], [0x3e9ffae1, 0x3f300000], [0x3e800000, 0x3f300000], [0x3e800000, 0x3f3ffd71]],
+      },
+  ],
+];
+
 const WIRE_COLORS: [u32; 16] = [
     0xff00004c, 0xff000070, 0xff00007a, 0xff000084, 0xff00008e, 0xff000099, 0xff0000a3, 0xff0000ad,
     0xff0000b7, 0xff0000c1, 0xff0000cc, 0xff0000d6, 0xff0000e0, 0xff0006ea, 0xff001bf4, 0xff0032ff,
@@ -989,6 +1420,10 @@ const REPEATER_V_SHIFT: [f32; 15] = [
     0.0, 0.0, 0.0, 0.0, -0.0625, -0.0625, -0.0625, -0.0625, -0.0625, -0.0625, -0.0625, -0.0625,
     -0.0625, -0.0625, 0.0625,
 ];
+/// Unit direction the moving torch travels for repeater metadata `0..3`:
+/// south, west, north, east (the same side order as `jj.b`).
+const REPEATER_DELAY_DIRECTION: [(f32, f32); 4] =
+    [(0.0, 1.0), (-1.0, 0.0), (0.0, -1.0), (1.0, 0.0)];
 
 #[cfg(test)]
 mod tests {

@@ -119,9 +119,10 @@ fn fixture_sources(module: RenderModule) -> &'static [&'static str] {
         RenderModule::Rail => &[include_str!(
             "../../../../../tests/fixtures/rail_render/native.tsv"
         )],
-        RenderModule::Redstone => &[include_str!(
-            "../../../../../tests/fixtures/redstone_render/native.tsv"
-        )],
+        RenderModule::Redstone => &[
+            include_str!("../../../../../tests/fixtures/redstone_render/native.tsv"),
+            include_str!("../../../../../tests/fixtures/redstone_render_002/native.tsv"),
+        ],
         RenderModule::Slab => &[include_str!(
             "../../../../../tests/fixtures/slab_render/native.tsv"
         )],
@@ -234,11 +235,16 @@ fn narrowed_metadata_domains_are_pinned_to_the_proven_values() {
     assert_eq!(
         narrowed,
         vec![
+            (29, BlockModel::Redstone, 0x3f3f),
+            (33, BlockModel::Redstone, 0x3f3f),
+            (34, BlockModel::Redstone, 0x003f),
             (36, BlockModel::Redstone, 0x003f),
             (53, BlockModel::Stairs, 0x000f),
             (54, BlockModel::Redstone, 0x000f),
             (65, BlockModel::Ladder, 0x003c),
             (67, BlockModel::Stairs, 0x000f),
+            (69, BlockModel::Redstone, 0x007f),
+            (77, BlockModel::Redstone, 0x007f),
         ]
     );
 }
@@ -421,4 +427,99 @@ fn lava_10_11_reach_the_fluid_mesh_through_the_accepted_path() {
             "water {id} entered the opaque pass"
         );
     }
+}
+
+fn wire_words(vertices: &[crate::redstone::RedstoneVertex]) -> Vec<[u32; 5]> {
+    vertices
+        .iter()
+        .map(|vertex| {
+            [
+                vertex.position[0].to_bits(),
+                vertex.position[1].to_bits(),
+                vertex.position[2].to_bits(),
+                vertex.uv[0].to_bits(),
+                vertex.uv[1].to_bits(),
+            ]
+        })
+        .collect()
+}
+
+fn wire_height_words(mesh: &crate::view::vertex::Mesh) -> Vec<[u32; 5]> {
+    mesh.vertices
+        .iter()
+        .filter(|vertex| vertex.position[1].to_bits() == 0x4280_0800)
+        .map(|vertex| {
+            [
+                vertex.position[0].to_bits(),
+                vertex.position[1].to_bits(),
+                vertex.position[2].to_bits(),
+                vertex.uv[0].to_bits(),
+                vertex.uv[1].to_bits(),
+            ]
+        })
+        .collect()
+}
+
+#[test]
+fn redstone_neighbour_context_reaches_wire_connections_and_culling() {
+    use crate::redstone::{self, NeighborBlock, RedstoneNeighbors};
+
+    let wire = NeighborBlock {
+        id: 55,
+        metadata: 0,
+        opaque: false,
+    };
+    let stone = NeighborBlock {
+        id: 1,
+        metadata: 0,
+        opaque: true,
+    };
+
+    // Wire next to wire: soft connections on both sides.
+    let scene = blocks_scene(&[(0, 64, 0, 55, 0), (1, 64, 0, 55, 0)], vec![]);
+    let mesh = scene.mesh(MeshLimits::default()).unwrap();
+    assert_eq!(mesh.unsupported_blocks, 0);
+    let east = redstone::render_with_neighbors(
+        55,
+        0,
+        &RedstoneNeighbors {
+            east: wire,
+            ..RedstoneNeighbors::EMPTY
+        },
+        [0, 64, 0],
+    )
+    .unwrap();
+    let west = redstone::render_with_neighbors(
+        55,
+        0,
+        &RedstoneNeighbors {
+            west: wire,
+            ..RedstoneNeighbors::EMPTY
+        },
+        [1, 64, 0],
+    )
+    .unwrap();
+    let mut expected = wire_words(&east.vertices);
+    expected.extend(wire_words(&west.vertices));
+    expected.sort();
+    let mut got = wire_height_words(&mesh);
+    got.sort();
+    assert_eq!(got, expected, "wire-to-wire scene");
+
+    // Wire next to an opaque stone cube: the connection is opaque, so the
+    // captured soft-mask geometry stays at mask 0.
+    let scene = blocks_scene(&[(0, 64, 0, 55, 0), (1, 64, 0, 1, 0)], vec![mapping(1)]);
+    let mesh = scene.mesh(MeshLimits::default()).unwrap();
+    assert_eq!(mesh.unsupported_blocks, 0);
+    let isolated = redstone::render_with_neighbors(
+        55,
+        0,
+        &RedstoneNeighbors {
+            east: stone,
+            ..RedstoneNeighbors::EMPTY
+        },
+        [0, 64, 0],
+    )
+    .unwrap();
+    assert_eq!(wire_height_words(&mesh), wire_words(&isolated.vertices));
 }

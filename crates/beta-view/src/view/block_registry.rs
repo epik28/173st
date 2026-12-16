@@ -95,6 +95,17 @@ impl MetadataDomain {
     pub const fn mask(self) -> u16 {
         self.0
     }
+
+    /// Sparse domain from a raw 16-bit mask (bit `n` = metadata `n`).
+    pub const fn from_mask(mask: u16) -> Self {
+        Self(mask)
+    }
+
+    /// Union of two proven domains.
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
 }
 
 /// Why an ID has no accepted render model. Every reason is a statement about
@@ -202,10 +213,7 @@ const fn registry_table() -> [BlockRenderClass; BLOCK_ID_COUNT] {
     use BlockRenderClass::{Air, CrossPlant, Fluid, FullCube, Special, Unsupported};
     use FluidKind::{Lava, Water};
     use MetadataDomain as Domain;
-    use UnsupportedReason::{
-        ModelNotIntegrated, NeighborContextRequired, NotInBetaRegistry, PartialModelNotProven,
-        RenderTypeNotIntegrated,
-    };
+    use UnsupportedReason::{NotInBetaRegistry, PartialModelNotProven, RenderTypeNotIntegrated};
 
     let mut table = [Unsupported(NotInBetaRegistry); BLOCK_ID_COUNT];
 
@@ -287,39 +295,45 @@ const fn registry_table() -> [BlockRenderClass; BLOCK_ID_COUNT] {
     table[50] = Special(Model::Torch, Domain::ALL);
     table[53] = Special(Model::Stairs, Domain::range(0, 3)); // wood stairs
     table[54] = Special(Model::Redstone, Domain::range(0, 3)); // chest
+    table[55] = Special(Model::Redstone, Domain::ALL); // redstone wire (neighbour mask)
     table[59] = Special(Model::Crops, Domain::ALL); // wheat
     table[60] = Special(Model::Farmland, Domain::ALL);
     table[64] = Special(Model::Door, Domain::ALL); // wooden door
     table[65] = Special(Model::Ladder, Domain::range(2, 5));
     table[66] = Special(Model::Rail, Domain::ALL); // plain rail
     table[67] = Special(Model::Stairs, Domain::range(0, 3)); // stone stairs
+    table[69] = Special(Model::Redstone, Domain::range(0, 6)); // lever
     table[70] = Special(Model::PressurePlate, Domain::ALL); // stone plate
     table[71] = Special(Model::Door, Domain::ALL); // iron door
     table[72] = Special(Model::PressurePlate, Domain::ALL); // wooden plate
     table[75] = Special(Model::Torch, Domain::ALL); // redstone torch off
     table[76] = Special(Model::Torch, Domain::ALL); // redstone torch on
+    table[77] = Special(Model::Redstone, Domain::range(0, 6)); // button
     table[78] = Special(Model::Snow, Domain::ALL); // snow layer
     table[81] = Special(Model::Cactus, Domain::ALL);
     table[85] = Special(Model::Fence, Domain::ALL);
     table[90] = Special(Model::Portal, Domain::ALL);
+    table[93] = Special(Model::Redstone, Domain::ALL); // repeater off (direction + delay)
+    table[94] = Special(Model::Redstone, Domain::ALL); // repeater on
     // Moving piston renders nothing natively (render type -1); the model is
     // reached only to reproduce that explicit empty result.
     table[36] = Special(Model::Redstone, Domain::range(0, 5));
 
-    // Registered natively but without an accepted beta-view model.
+    // Registered natively but not proven by an accepted beta-view corpus.
     table[26] = Unsupported(RenderTypeNotIntegrated); // bed
-    table[29] = Unsupported(ModelNotIntegrated); // sticky piston
-    table[33] = Unsupported(ModelNotIntegrated); // piston
-    table[34] = Unsupported(ModelNotIntegrated); // piston head
+    table[29] = Special(
+        Model::Redstone,
+        Domain::range(0, 5).union(Domain::range(8, 13)),
+    ); // sticky piston
+    table[33] = Special(
+        Model::Redstone,
+        Domain::range(0, 5).union(Domain::range(8, 13)),
+    ); // piston
+    table[34] = Special(Model::Redstone, Domain::range(0, 5)); // piston head
     table[51] = Unsupported(RenderTypeNotIntegrated); // fire
-    table[55] = Unsupported(NeighborContextRequired); // redstone wire
     table[63] = Unsupported(RenderTypeNotIntegrated); // sign
     table[68] = Unsupported(RenderTypeNotIntegrated); // wall sign
-    table[69] = Unsupported(ModelNotIntegrated); // lever
-    table[77] = Unsupported(ModelNotIntegrated); // button
     table[92] = Unsupported(PartialModelNotProven); // cake
-    table[93] = Unsupported(ModelNotIntegrated); // repeater off
-    table[94] = Unsupported(ModelNotIntegrated); // repeater on
     table[96] = Unsupported(PartialModelNotProven); // trapdoor
 
     table

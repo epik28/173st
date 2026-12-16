@@ -1242,10 +1242,35 @@ impl Scene {
                                     let source_minimum = emission_minimum
                                         .as_deref_mut()
                                         .map_or(0, |minimum| minimum(block.id));
-                                    match redstone::render_at(
+                                    let mut neighbors = redstone::RedstoneNeighbors::EMPTY;
+                                    for face in 0..6_u8 {
+                                        let (dx, dy, dz) = face_delta(face)?;
+                                        let neighbor =
+                                            self.block(wx + dx, i32::from(y) + dy, wz + dz)?;
+                                        let above =
+                                            self.block(wx + dx, i32::from(y) + dy + 1, wz + dz)?.id;
+                                        let cell = redstone::NeighborBlock {
+                                            id: neighbor.id,
+                                            metadata: neighbor.metadata,
+                                            opaque: self.is_supported_cube(
+                                                neighbor.id,
+                                                neighbor.metadata,
+                                                above,
+                                            ),
+                                        };
+                                        match face {
+                                            0 => neighbors.down = cell,
+                                            1 => neighbors.up = cell,
+                                            2 => neighbors.north = cell,
+                                            3 => neighbors.south = cell,
+                                            4 => neighbors.west = cell,
+                                            _ => neighbors.east = cell,
+                                        }
+                                    }
+                                    match redstone::render_with_neighbors(
                                         block.id,
                                         block.metadata,
-                                        redstone::WireConnections::NONE,
+                                        &neighbors,
                                         [wx, i32::from(y), wz],
                                     ) {
                                         Ok(rendered) => {
