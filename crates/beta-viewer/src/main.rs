@@ -53,6 +53,10 @@ mod mining_runtime;
 mod mob_combat_runtime;
 mod mob_render;
 mod mob_runtime;
+// The runtime is a self-contained module also compiled by its integration
+// test; each build uses a different subset of its public surface.
+#[allow(dead_code)]
+mod network_runtime;
 mod placement_runtime;
 mod portal_runtime;
 #[allow(dead_code)]
@@ -168,6 +172,14 @@ fn main() {
     log_info!("viewer.main", "exiting cleanly");
 }
 fn run() -> Result<(), Box<dyn std::error::Error>> {
+    // NET-003-A01: `--connect ADDR` (or BETA_SERVER) runs the headless network
+    // session instead of the GUI. Networking is off by default.
+    if let Some(address) = network_runtime::connect_address(
+        std::env::args().skip(1),
+        std::env::var("BETA_SERVER").ok(),
+    )? {
+        return network_runtime::run_headless(&address);
+    }
     let mut event = EventLoop::new()?;
     let client_jar = client_jar_path()?;
     let menu_assets = menu::MenuAssets::load(&client_jar)?;

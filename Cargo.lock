@@ -152,6 +152,8 @@ name = "beta-viewer"
 version = "0.1.0"
 dependencies = [
  "beta-core",
+ "beta-protocol",
+ "beta-server",
  "beta-view",
  "bytemuck",
  "flate2",

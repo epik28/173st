@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 beta-core = { path = "../beta-core" }
+beta-protocol = { path = "../beta-protocol" }
 beta-view = { path = "../beta-view" }
 bytemuck.workspace = true
 flate2.workspace = true
@@ -20,6 +21,9 @@ winit.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs"] }
+
+[dev-dependencies]
+beta-server = { path = "../beta-server" }
 
 [lints]
 workspace = true
