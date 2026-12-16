@@ -7423,3 +7423,148 @@ arbitrary world/environment queries.
   (явные импорты и минимальная видимость по модулям) и последовательные
   подшаги A12 (frame → world_render/hud_ui/inventory_ui/container_ui), A13
   (input по arms) и A16 (распределение тестов, чистка `main.rs` до ~200 строк).
+
+## DIMENSIONS-003-A02 — viewer: переключение измерения Overworld <-> Nether (эта сессия)
+
+- Задача: `DIMENSIONS-003-A02` только (C02 приёмка не выполнялась).
+  Worktree `/home/andrew/173st/nether-a02`, ветка `agents/nether-a02`;
+  модель Muse Ember 1.1 Free (opencode), без делегирования.
+  Предпосылки приняты и не переоткрывались: `DIMENSIONS-003-C01`
+  (native Nether corpus, 30 кейсов), `DIMENSIONS-003-A01`
+  (`WorldType::Hell` в beta-core, 30/30 байт-в-байт) и accepted
+  DIMENSIONS-002 (`portal.rs`/`portal_runtime.rs`/`weather_runtime.rs`:
+  f32 `timeInPortal`, события `portal.trigger`/`portal.travel`).
+  Прочитаны полностью раздел A02 в `docs/tasks/DIMENSIONS-003.md`,
+  handoff-и C01 (`docs/handoffs/codex.md`) и A01 (`docs/handoffs/agy.md`),
+  `AGENTS.md`, `docs/workflow.md`. `config/local.toml` присутствует.
+  Чужие worktree/refs/status не трогались.
+- **SHA коммита с кодом/тестами:
+  `4eb571050cf40e31b2f390b09871224ab9c038d0`**
+  (`DIMENSIONS-003-A02: viewer dimension switching via generated Nether window`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Файлы: `crates/beta-viewer/src/dimension_runtime.rs` (новый),
+  `portal_runtime.rs` (аддитивно: contact/cooldown), `weather_runtime.rs`
+  (dimension getter/setter), `main.rs` (модуль + поле `App`),
+  `loader/registry.rs` (mapping hellsand 88). Из-за modularize-разреза
+  (impl App и `save_disposable_copy_inner` больше не в `main.rs`)
+  минимальная проводка в трёх соседних модулях: `tick.rs`
+  (`Travel` -> switch, ~30 строк), `save_ui.rs` (save guard, 4 строки в
+  начале `save_disposable_copy_inner`) и `scene_loader.rs` (init поля
+  слота в `load_world_app` + `pub(crate)` у `build_section_mesh_cache`).
+  `loader.rs` не менялся: helper для `ChunkData` из генератора живёт в
+  `dimension_runtime.rs`. Этот handoff.
+
+### Что сделано
+
+- `dimension_runtime`: два слота `DimensionSlot { dimension,
+  scene_chunks, block_scene }` в `DimensionRuntime` (Overworld-слот
+  всегда есть, Nether — после первой генерации) плюс `active`.
+  Валидация: dimension только 0/-1, ≤25 чанков на слот, координаты в
+  границах окна. Неактивный слот хранится в памяти и никогда не
+  перечитывается с диска (для Незера диска в срезе нет вообще).
+- По `PortalEvent::Travel` (один раз за пересечение):
+  `feet_to_sn` (явная конверсия feet <-> `sn.aM/aN/aO`: sn.y = feet.y +
+  (double)(f32)1.62, как принятые save/load-пути; round-trip тест
+  точный по битам) -> принятый `scale_travel` -> окно Незера 5x5 из
+  `WorldMetadata.seed` через A01 `generate_chunk(..., WorldType::Hell)`
+  вокруг `floor(scaled/16)` (существующий Nether-слот переиспользуется,
+  только если его центр совпадает) -> `Scene`/`BlockScene` -> `Grid`
+  (только ненулевые клетки, ≤819200) -> принятые
+  `find_portal`/`make_portal`/`travel_via_portal` через `TravelEntity`
+  (eye 1.62, pitch 0) с детерминированным `JavaRandom`:
+  политика viewer записана в коде — seed = mix(world seed, from/to,
+  битов scaled sn), потому что нативный `ur` сида не принимает.
+  `TravelOutcome.writes` применяются к клону целевой `BlockScene`
+  атомарно `apply_travel_writes` -> `apply_block_states`: все writes
+  валидируются до мутации (id поддержан mapping-ом/AIR/портальным
+  pass-ом 90, клетка загружена), дубли схлопываются last-wins;
+  неподдерживаемый id откатывает весь переход (тест на revision).
+  Позиция применяется новым `MotionController` (MotionState::new +
+  сохранённый yaw, pitch = 0 в controller/camera/App).
+- Контакт/cooldown аддитивно в `PortalRuntime`: зеркальный
+  `PortalContactEntity` (accepted `portal_contact`, gs.S(): z>0 ->
+  z=10, иначе inPortal=true), `tick_contact_cell` подаёт его результат
+  в неизменённый accepted f32 `tick()`; без контакта z спадает на
+  1/тик. После успешного перехода `arm_travel_cooldown()` ставит
+  z=10, f32 `timeInPortal` не сбрасывается (остаётся 1.0 и спадает
+  0.05/тик), ping-pong стоя в портале невозможен. `PortalRuntime`
+  целиком не сбрасывается.
+- Переключение: `weather_runtime.set_dimension`, `light_dimension`,
+  `sky_subtraction` (Незер = 11 через accepted `sky_subtraction`),
+  полная пересборка scene/mesh-кэшей и GPU-буферов на клонах до
+  публикации; при ошибке на любом fallible шаге активный dimension,
+  сцена и позиция не меняются (лог warn в tick).
+- Чанки Незера: `ChunkData::from_raw` с metadata из A01 (нули),
+  `sky_light = 0`, `block_light` только эмиттеры лава 10/11 и
+  glowstone 89 = `emission_level` (15); распространения света нет
+  (ограничение среза). Добавлен mapping hellsand 88 -> tiles [104;6]:
+  tile подтверждён байткодом JAR (`uu.bd = new oa(88, 104)`, между
+  hellrock 103 и glowstone 105).
+- Возврат: Overworld-слот восстанавливается из памяти, по его Grid
+  ищется/создаётся портал принятым teleporter-ом, масштаб обратный.
+- Save guard: `ensure_save_allowed(active)` в начале
+  `save_disposable_copy_inner`: при active dimension != 0 возвращает
+  ошибку; Незер не пишется ни в `DIM-1`, ни в overworld region, ни в
+  `level.dat`. Переход не сохраняется вообще.
+- Тесты (не приёмка): слоты/неактивный слот, save guard, chunk_coord,
+  точный round-trip feet<->sn, grid только ненулевые, portal
+  find/create на малой сетке (обе стороны, yaw сохранён),
+  teleporter seed детерминирован, атомарный откат по unsupported id,
+  генерация Nether-слота (25 чанков, metadata/sky нули, block_light
+  только эмиттеры), cooldown блокирует ping-pong, weather setter
+  (sky=11, часы не сброшены).
+
+### Команды и результаты
+
+```text
+cargo test --locked --offline -p beta-viewer --all-targets
+  -> PASS, exit 0: 33 test-target ok (bin 305 passed, 3 ignored; lib 173)
+cargo test --locked --offline -p beta-viewer dimension
+  -> PASS: 15 dimension-тестов в bin + weather setter + 2 фильтра по имени
+cargo test --locked --offline -p beta-core
+  -> PASS, exit 0 (все цели ok)
+cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
+  -> PASS, exit 0
+cargo fmt --all -- --check -> PASS
+git diff --check -> PASS
+env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1280x800x24" \
+  python3 tools/viewer_smoke.py --binary target/debug/beta-viewer \
+  --enter-world --single-window --output artifacts/viewer-smoke-nether-a02
+  -> PASS: same_window=true, 854x480; реальный load_world_app с init слота работает
+```
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён
+назначением); C02 не выполнялся.
+
+### Ограничения
+
+- Нет populate Незера: в окне нет glowstone (кроме принятого
+  emission-правила), огня, грибов, lava springs — только terrain +
+  Hell caves + lava sea + bedrock из A01.
+- Нет чтения `DIM-1`: Незер всегда генерируется из seed вокруг точки
+  перехода; окно только 5x5, потоковой загрузки нет, за окном чанков
+  не существует. При переходе в другую область Nether-окно
+  перегенерируется вокруг новой точки (старые writes окна теряются).
+- Нет сохранения перехода: `DIM-1` не создаётся, `level.dat`/region не
+  меняются, при активном Незере save запрещён guard-ом.
+- Нет распространения света: block_light только на самих эмиттерах;
+  sky_light везде 0.
+- Cooldown z спадает только в тиках без контакта (viewer-порядок
+  поверх принятого `portal_contact`; сам decrement в принятом core
+  отсутствует), f32-семантика `tick()` не менялась.
+- Мобы/drops/туман/небо Незера пиксельно не моделируются; смена
+  dimension собрана из принятых моделей и помечена viewer-адаптацией
+  (`Minecraft.m()` не исполнялся).
+- Юнит-тесты — не доказательство приёмки: нужен C02 (parity nether +
+  Xvfb smoke с реальным переходом).
+
+### Следующий шаг
+
+C02: `python3 tools/oracle/nether_corpus.py --live --write`,
+`python3 tools/parity/run.py nether --strict`,
+`python3 tools/parity/verify_report.py artifacts/parity/nether/run-*/report.json --protocol`,
+`cargo test -p beta-core --locked --offline worldgen_hell`,
+`cargo test -p beta-viewer --locked --offline dimension`,
+`python3 tools/check.py`, `cargo build --workspace --all-targets --locked --offline`
+плюс Xvfb smoke viewer. Координатору: принять
+`4eb571050cf40e31b2f390b09871224ab9c038d0` и этот handoff.
