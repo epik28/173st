@@ -1,5 +1,181 @@
 # Отчёт Gemini / agy
 
+## PRESENT-005-A02 — chest screen и viewer routing (эта сессия)
+
+- Задача: `PRESENT-005-A02` только (C02 не выполнялся). Worktree
+  `/home/andrew/173st/present005-a02`, ветка `agents/present005-a02`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. Предпосылки
+  `PRESENT-005-C01` и `PRESENT-005-A01` приняты и не переоткрывались: в этом
+  worktree они интегрированы cherry-pick-коммитами `ed945c3`/`475b986`
+  (исходные SHA `3fa815039f65037061a124c544ddde5b3da67929` /
+  `aaf7e5d2b890301e9bc2b17166b6e55cd32ab381`). Fixtures не изменялись:
+  `slots.tsv` SHA-256
+  `d0cb838af25efe9aebc057d5e4e28ccf72ffa589867b7dee735cc8f0d8b5e88f`,
+  `layout.tsv` `3ffbbff8b1f87db286d92e64ea4ce707ac8c4c4e80ab6b87f74dbb4d66e0a700`.
+  Чужие worktree/refs/status не трогались; `docs/tasks/status/agy.json` не
+  менялся (записи PRESENT-005 в очереди этого worktree нет). `config/local.toml`
+  присутствует; JAR только читался.
+- **SHA коммита с кодом/тестами: `5674dde0e804d36dc9a7202c2d0aaf427f3689ba`**
+  (`PRESENT-005-A02: chest screen and viewer routing`). Этот handoff
+  зафиксирован следующим коммитом; его SHA выводится из HEAD.
+- Прочитаны полностью: `docs/tasks/PRESENT-005.md` (раздел A02), handoff
+  PRESENT-005-C01 в `docs/handoffs/codex.md`, handoff PRESENT-005-A01 в
+  `docs/handoffs/agy.md`, `AGENTS.md`, `docs/workflow.md`, принятые
+  `chest_view.rs`/`chest_runtime.rs`, `inventory_screen.rs`, `furnace_screen.rs`,
+  `hud.rs`, `frame.rs`, `input.rs`, `init.rs`, `gpu.rs`, `scene_loader.rs`.
+
+### Файлы
+
+- `crates/beta-viewer/src/chest_screen.rs` (новый) — экран сундука: состояние,
+  hit-test, клики, close/focus-loss политика, вершины панели, предметов,
+  прочности и курсора, unit-тесты.
+- `crates/beta-viewer/src/hud.rs` — `CONTAINER_SIZE = 2795`,
+  `CONTAINER_SHA256`, `load_container_atlas`, JAR-тест.
+- `crates/beta-viewer/src/main.rs` — `mod chest_screen;` и поля `App`
+  (`container_atlas`, `chest_screen`, `chest_runtime`).
+- `crates/beta-viewer/tests/chest_screen.rs` (новый) — replay `hp`
+  layout/draw и `slots.tsv`, 63-slot mapping, close/commit/no-loss политика.
+- `crates/beta-viewer/src/{frame.rs,input.rs,init.rs,gpu.rs,scene_loader.rs}` —
+  см. «Отступление о владении».
+- этот handoff.
+
+### Отступление о владении
+
+Карточка написана до `MODULARIZE-001`: в текущем дереве `main.rs` — только
+crate root (351 строка), а event loop, HUD/container draw path, App-поля и GPU
+инициализация живут в `input.rs`, `frame.rs`, `scene_loader.rs`, `init.rs`,
+`gpu.rs`. Поэтому routing/fields/draw path/screen guard физически невозможно
+реализовать только в `chest_screen.rs`/`hud.rs`/`main.rs`: без этих пяти
+файлов chest не был бы ни открыт, ни нарисован, а `App` не собрался бы (новые
+поля инициализируются в `scene_loader.rs`, bind group — в `init.rs`/`gpu.rs`).
+Расширение списка зафиксировано здесь явно, как в SAVE-002-A02 (`save_ui.rs`).
+Правки в них минимальные и аддитивные: один `chest_bind` в GPU, chest-ветки
+guard'ов и draw, один атлас в `scene_loader`. Если координатор сочтёт
+расширение недопустимым, модульная часть (`chest_screen.rs`, `hud.rs`,
+`tests/chest_screen.rs`) сохраняется, а интеграционные строки откатываются.
+
+### Что сделано
+
+- `hud.rs`: `load_container_atlas(&Path)` читает закреплённый JAR,
+  проверяет его SHA, извлекает `gui/container.png` в память существующим
+  `extract_zip_resource`, требует точный размер 2795 байт, SHA-256
+  `8840838e…060a` и 256x256 через `decode_atlas`. Неверный JAR/ресурс/размер/
+  размерность — ошибка; на диск ничего не пишется. `gui/trap.png` не
+  добавлялся (остаётся F01).
+- `chest_screen.rs`: `ChestScreen` (`open`, `view`, `cursor_stack`, `hit_at`,
+  `click`, `close`, `key_event`, `focus_lost`). Панель — две hp-полосы:
+  upper `176x71` UV `(0,0)`, lower `176x96` UV `(0,126)` при `y+71`. 63 слота
+  рисуются через `inventory_screen::stack_vertices`: 27 из `ChestView::chest()`
+  и 36 из player inventory в container-порядке (`27..53` → player `9..35`,
+  `54..62` → `0..8`; эта же формула даёт `player_inventory_slot`). Counts
+  входят в `stack_vertices`, durability и cursor идут через
+  `append_durability_vertices`/`cursor_vertices`. Неподдержанные identity
+  пропускаются (счётчик `unsupported_chest` только для гарантированно
+  пропускаемых), замены нет. Заголовки, hover-подсветка и tooltips не
+  реализованы.
+- Close-политика: сначала `ChestView::return_cursor` в player inventory; при
+  полном инвентаре экран остаётся открытым с курсором, `commit` не вызывается.
+  Только после успешного возврата tile коммитится в `ChestRuntime`.
+  `focus_lost` делает то же через `ChestView::focus_lost`.
+- Routing: `chest_open_target(aimed_hit)` открывает только block id 54;
+  right-click (когда блок станет targetable) освобождает capture, сохраняет
+  shift-состояние, открывает `ChestRuntime::ensure/open` и ставит
+  `inventory_resume_capture`. Левая/правая кнопки идут
+  `hit_at -> ChestView::click(..., shift = sneak)`; Shift отслеживается и
+  пока экран открыт. Escape/E закрывают с возвратом курсора, коммитом и
+  восстановлением capture; focus loss возвращает курсор, коммитит и
+  закрывает. Chest включён в `inventory_open`/`show_hud`/gameplay-input
+  guard'ы, `screen_open()` (Escape не открывает pause) и в
+  `controls_for_inventory`. Модель/реестр блока сундука не добавлялись.
+- Буферы GPU увеличены под 63 слота + курсор (иконки/кубы/прочность/counts);
+  размеры посчитаны точно: 64 стека × 3 quad × 6 = 1152 вершины прочности,
+  64 × 12 вершин counts.
+
+### Команды и результаты (все в `/home/andrew/173st/present005-a02`)
+
+```text
+cargo test --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0 (bin 320 passed / 0 failed / 3 ignored; lib 182 passed;
+    chest_screen integration 5 passed; hud 24 passed, включая container-атлас;
+    все остальные targets ok, 0 failed)
+cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+git diff --check
+  → PASS, exit 0
+```
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением).
+
+### Guarded Xvfb smoke
+
+Pinned-world integrity guard разрешил: манифест
+`../artifacts/user-world-postplay.sha256` сверен для
+`.../saves/New World` до и после прогона — совпал (8 записей, OK). Команда:
+
+```text
+env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1280x720x24" \
+  python3 tools/viewer_smoke.py --enter-world --binary target/debug/beta-viewer \
+  --output /tmp/opencode/present005-a02-smoke
+  → result "opened disposable world preview in the same window";
+    same_window=true, single_window=true, window 854x480, gui_scale_setting=0
+```
+
+Снимки (854x480; mean = средняя Rec.601-яркость RGBA-пикселей в 0..1):
+
+```text
+main-menu.png     mean 0.182020  sha256 0d91aaa900a8dd4811c098d922bc0240ee5c8f7feb1f276648aee85771190350
+world-list.png    mean 0.096100  sha256 2f374de2ef7265f5b947dd38035dc819743560bda8754603f404248daa7b0e37
+world-preview.png mean 0.110217  sha256 cfda1fda575992b46ab6d49ca903f9e9d7cb18621bf64e35108b53beb56bbf1e
+```
+
+Визуально кадр мира отрендерился без ошибок/паник wgpu; container-атлас
+загрузился (иначе `load_world_app` завершился бы ошибкой). Это проверка Rust UI
+flow, не pixel parity.
+
+### Что viewer умеет теперь
+
+- `hud::load_container_atlas` даёт проверенный in-memory `/gui/container.png`.
+- `ChestScreen` рисует нативную hp-панель и все 63 слота с counts,
+  durability и курсором; клики маршрутизируются через принятый
+  `ChestView` (включая shift-click), закрытие возвращает курсор и коммитит
+  tile в bounded `ChestRuntime`.
+- Открытие по блоку сундука реализовано, но **дормантно**: block 54 не
+  отображён в viewer-реестре, поэтому `aimed_hit` не может его нести.
+  Guard проверен unit-тестом (`chest_open_target` для 54/53/55/None), а не
+  playthrough.
+
+### Ограничения
+
+- Дормантный routing: сундук нельзя увидеть, нацелить или открыть в
+  закреплённой сцене; в smoke панель сундука не снималась. Для реального
+  открытия нужна будущая карточка с mapping блока 54 (и его модели).
+- Нет pixel parity: заголовки (`Chest`/`Inventory`), hover fill, tooltips и
+  тёмный градиент не реализованы; сравнение только числовое по fixtures.
+- Только один 27-slot chest; double/large chest вне scope. Мир/save не
+  читаются и не пишутся: содержимое живёт в памяти и теряется при выходе;
+  chunk TileEntities viewer не хранит.
+- Shift-click с занятым курсором отклоняется принятым `ChestView`; нативный
+  drop-on-close/outside-panel заменён no-loss политикой (вернуть в inventory
+  или оставить экран открытым).
+- Right Shift учитывается в input, но `controls.sneak` привязан к
+  ShiftLeft в обычном gameplay; пока экран открыт, обе клавиши обновляют sneak.
+- Counts/durability/cursor для chest проверены unit-тестами в бинарном модуле,
+  потому что `tests/chest_screen.rs` не может импортировать binary-модуль;
+  integration-файл пиннит layout/draw, 63-slot order и close/no-loss политику
+  через library adapters.
+- Только закреплённый client JAR; JAR/PNG в Git не добавлены.
+
+### Следующий шаг
+
+C02: принять `5674dde0e804d36dc9a7202c2d0aaf427f3689ba` и этот handoff,
+прогнать `cargo test -p beta-core -p beta-viewer --all-targets`, clippy
+`-D warnings`, `cargo fmt --check`, `git diff --check`, native container audit
+и `python3 tools/check.py`; подтвердить неизменность C01/A01 фикстур и
+контрактов. Отдельной будущей карточке — mapping блока 54, чтобы routing
+перестал быть дормантным.
+
 ## UI-PIXEL-PARITY-001-A01 (2026-12-16)
 
 - Задача: `UI-PIXEL-PARITY-001-A01` (in-game GUI scale из закреплённой
