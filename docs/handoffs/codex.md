@@ -7245,3 +7245,79 @@ changes since the prior estimate, not for the number of test-only experiments.
   oracles reproduced both checked-in fixtures byte-for-byte. The overall
   estimate stays at approximately 53% until the model is integrated into a
   complete, native-parity gameplay path.
+
+## PRESENT-012-C01 (C01+A01) — нативный аудит Video Settings и Controls (эта сессия)
+
+- Задача: `PRESENT-012` целиком (C01 oracle + A01 Rust; C02 не выполнялся).
+  Worktree `/home/andrew/173st/present012-a01`, ветка `agents/present012-a01`,
+  база `5aa9170`. Модель SubQ Savant 1.4 Free (opencode), без делегирования.
+  Чужие worktree/refs/status не трогались; `config/local.toml` присутствует.
+  JAR только читался; `tests/fixtures/client_ui/` не изменялся.
+- **SHA коммита с кодом/фикстурами/тестами: `27220fb6e50742a357f2288a53beff84bac02187`**
+  (`PRESENT-012: native video settings and controls audit and screens`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится из HEAD.
+- Прочитаны: `docs/tasks/PRESENT-012.md`, `crates/beta-viewer/src/options_screen.rs`,
+  `settings.rs`, обработка `Screen::Options/Pause` в `client.rs` и один oracle-пример
+  (`tools/oracle/client_ui_audit.py`).
+
+### Что доказано (bytecode, javap по закреплённому JAR)
+
+- JAR SHA-256 `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`
+  (1465375 байт); SHA-256 классов `nj`, `up`, `ht`, `kv`, `qb`, `ke`, `ab`,
+  `vz`, `da`, `nh`, `qq`, `do`, `Minecraft`; ресурсов `lang/en_US.lang` и
+  `gui/gui.png`; значения 36 translation-ключей.
+- `nj.l` = GRAPHICS, RENDER_DISTANCE, AMBIENT_OCCLUSION, FRAMERATE_LIMIT, ANAGLYPH,
+  VIEW_BOBBING, GUI_SCALE, ADVANCED_OPENGL (ht-ординалы 10,4,11,8,6,5,12,7);
+  все восемь — `ab`-кнопки 150x20 (ни одна не `vz`), сетка
+  `x=w/2-155+(k%2)*160, y=h/6+24*(k>>1)`, Done 200 в `(w/2-100, h/6+168)` 200x20,
+  заголовок в `(w/2, 20)`.
+- Клик по настройке: `kv.a(ht.a(), 1)`; `kv.a(ht,int)` завершается `kv.b()`
+  (сохранение), затем native заново вызывает initGui (`qq` + `da.a(mc,...)`).
+  Done 200: `kv.b()`, затем `Minecraft.a(parent)`.
+- `up`: 10 кнопок 70x20 по `kv.w` (forward,left,back,right,jump,sneak,drop,
+  inventory,chat,fog с кодами 17,30,31,32,57,42,16,18,20,33), левый край
+  `w/2-155`, `y=h/6+24*(i>>1)`; описание действия белым в
+  `x=(w/2-155)+(i%2)*160+76, y=h/6+24*(i>>1)+7`; Done 200 там же.
+  Клик по привязке: `l=id`, подпись `">"+kv.b(id)+" <"`; следующий keyTyped:
+  `kv.a(l,keyCode)` (пишет qb.b и сохраняет), `l=-1`. Done возвращает к parent
+  без сохранения. **Reset-виджета в b1.7.3 нет.**
+- `kv.b()` порядок: music,sound,invertYMouse,mouseSensitivity,viewDistance,
+  guiScale,bobView,anaglyph3d,advancedOpengl,fpsLimit,difficulty,fancyGraphics,
+  ao,skin,lastServer + 10 строк `key_<qb.a>:<qb.b>`.
+
+### Файлы
+
+- `tools/oracle/video_controls_audit.py` (новый) — bytecode-аудит: JAR/классы/
+  ресурсы, 41 javap-доказательство, 25 дескрипторов методов, вывод таблиц из
+  дизассемблера, строгие TSV-парсеры, mutation-guard.
+- `tests/fixtures/video_controls/{layout.tsv,settings.tsv,audit.json,provenance.md}` (новые).
+- `tests/python/test_video_controls_audit.py` (новый) — 22 теста: pins, строгий
+  разбор, мутации JAR/evidence/дескрипторов/документов/derived-таблиц.
+- Rust-часть A01 перечислена в handoff `docs/handoffs/agy.md`.
+
+### Команды и результаты
+
+```text
+python3 tools/oracle/video_controls_audit.py --jar ../.local/minecraft/client-b1.7.3.jar
+  → PASS: 13 classes, 2 resources, 66 layout rows, 59 settings rows
+    layout.tsv    2e4c7f4a740505e6b8e8e69c6eb99358b8f876f0984e95858f6f72256ea54523
+    settings.tsv  61bba7c6e1514b005832943cb74262fc653104a79611db53c81c9c18a7771c5b
+python3 -m unittest tests.python.test_video_controls_audit -v
+  → OK: Ran 22 tests in 27.730s
+```
+
+### Ограничения
+
+- Аудит только bytecode: JVM-oracle для этих подэкранов не запускался; ветки
+  кликов закреплены окнами инструкций, а не исполнением. Существующий
+  `client_ui` корпус не переиспользовался и не менялся.
+- LWJGL отсутствует в закреплённом JAR: `Keyboard.getKeyName` не исполнить;
+  имена клавиш в фикстуре и вьювере — локальное сопоставление 10 дефолтов,
+  прочие коды отображаются как `KEY<code>`.
+- Нет pixel parity; проверено только на Linux/amd64.
+
+### Следующий шаг
+
+C02: принять `27220fb6e50742a357f2288a53beff84bac02187` и этот handoff,
+прогнать команды приёмки карточки и подтвердить, что `tests/fixtures/client_ui/`
+не изменился.

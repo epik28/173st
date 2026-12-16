@@ -9943,3 +9943,85 @@ C02: принять `20188b08c5590bc331250073b59433569c5d1db0` и этот hando
 `cargo test --locked --offline -p beta-viewer --all-targets`, clippy
 `-D warnings`, `cargo fmt --all -- --check`, `git diff --check` и, при
 возможности, Xvfb smoke с открытым чатом и затухающими строками.
+
+## PRESENT-012-A01 (C01+A01) — экраны Video Settings и Controls (эта сессия)
+
+- Задача: `PRESENT-012` целиком (C01 oracle + A01 Rust; C02 не выполнялся).
+  Worktree `/home/andrew/173st/present012-a01`, ветка `agents/present012-a01`,
+  база `5aa9170`. Модель SubQ Savant 1.4 Free (opencode), без делегирования.
+  Чужие worktree/refs/status не трогались; `config/local.toml` присутствует;
+  JAR только читался.
+- **SHA коммита с кодом/тестами: `27220fb6e50742a357f2288a53beff84bac02187`**
+  (`PRESENT-012: native video settings and controls audit and screens`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится из HEAD.
+- Прочитаны: `docs/tasks/PRESENT-012.md`, `options_screen.rs`, `settings.rs`,
+  `client.rs` (Screen::Options/Pause), `tools/oracle/client_ui_audit.py`.
+  C01-фикстуры и аудит: `tools/oracle/video_controls_audit.py`,
+  `tests/fixtures/video_controls/`, `tests/python/test_video_controls_audit.py`
+  (подробности в секции C01 handoff `docs/handoffs/codex.md`).
+
+### Файлы
+
+- `crates/beta-viewer/src/settings.rs` (аддитивно): `VideoSetting` (8, порядок
+  `nj.l`, id = ht-ординал, ключи options.txt), `KeyBinding` (10, порядок
+  `kv.w`), `VideoValues`, `KeyBindings` (валидация 0..=255, reset),
+  `GameSettings.video/keys`, модель options.txt расширена 23 подтверждёнными
+  полями в нативном порядке `kv.b()`; `Options::set_video`/`reset_keys`.
+  `skin`/`lastServer` остаются raw-строками.
+- `crates/beta-viewer/src/video_settings_screen.rs` (новый): сетка 8 кнопок
+  + Done по C01; `click` циклит значения формулами `kv`.
+- `crates/beta-viewer/src/controls_screen.rs` (новый): 10 кнопок привязок
+  70x20 + описания + Done; Reset Keys 201 в `(w/2-100, h/6+144)`.
+- `crates/beta-viewer/src/menu/{mod.rs,draw.rs,tests.rs}` (аддитивно):
+  `Page::VideoSettings`/`Page::Controls` и их отрисовка.
+- `crates/beta-viewer/src/client.rs` (минимально): `Screen::VideoSettings/
+  Controls(OptionsReturn)`, навигация Options → Video/Controls → Done →
+  Options (Escape → Options), сохранение в нативных точках,
+  `apply_video_setting` для GUI Scale. `main.rs` не менялся;
+  `options_screen.rs` изменений не потребовал.
+
+### Что применяется в runtime, а что stored-only
+
+Применяется: GUI Scale (существующие `Client.gui_scale_setting` → menu layout
+и `App.gui_scale_setting` → HUD); ранее существовавшие Difficulty, Sensitivity,
+Invert Mouse.
+
+Stored-only (читаются/пишутся в options.txt, runtime-поля нет): Music, Sound;
+видео Graphics, Render Distance, Ambient Occlusion, Framerate Limit, Anaglyph,
+View Bobbing, Advanced OpenGL (7 из 8); все 10 привязок клавиш (`input.rs`
+жёстко сопоставляет winit KeyCode, binding-таблицы нет → remap не реализован).
+
+### Команды и результаты
+
+```text
+cargo test --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0 (750 passed, 0 failed, 3 ignored, 36 targets)
+cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check → PASS
+git diff --check → PASS
+python3 tools/check.py (на чистом коммите 27220fb)
+  → PASS: 976 Python tests OK (63 skipped); workspace fmt/check/clippy;
+    cargo tests 1485 passed / 0 failed / 4 ignored; doc tests OK
+```
+
+### Ограничения
+
+- Reset Keys — расширение вьювера: в нативном `up` b1.7.3 Reset-виджета нет;
+  он стоит в свободной строке `h/6+144` и не меняет нативные координаты.
+- Remap не реализован: binding-таблицы нет, клик по привязке намеренно инертен.
+- Имена клавиш не нативные (LWJGL отсутствует); неизвестный код → `KEY<code>`.
+- GUI Scale применяется сразу (нативно `qq` пересчитывается на каждый клик);
+  остальные значения только сохраняются.
+- `skin`/`lastServer` не моделируются: сохраняются raw и не синтезируются при
+  отсутствии (отличие от `kv.b()`, унаследованное от прежней модели).
+- При загрузке видео-значения clamp'ятся к нативному диапазону; невалидные
+  строки сохраняются raw рядом с добавленным дефолтом.
+- Проверка численная (геометрия/вершины), не пиксельная; GPU/интеграционный
+  тест новых экранов не запускался; только Linux/amd64.
+
+### Следующий шаг
+
+C02/интеграция: принять коммит, проверить в реальном окне переходы
+Options → Video/Controls → Done → Options для main menu и pause;
+при появлении binding-таблицы в `input` подключить remap.
