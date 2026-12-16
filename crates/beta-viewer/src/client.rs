@@ -4,10 +4,11 @@ use crate::scene_loader::load_world_app;
 // consuming them from the crate root keeps that file warning-free here,
 // since this task does not own `main.rs`.
 use crate::{
-    App, ApplicationHandler, Controls, WindowId, create_world_screen, loader, log_info, menu,
-    options_screen, settings, world_create,
+    App, ApplicationHandler, Controls, WindowId, create_world_screen, depth, loader, log_info,
+    menu, options_screen, settings, world_create,
 };
 use std::{sync::Arc, time::Instant};
+use wgpu::util::DeviceExt;
 use winit::{
     dpi::PhysicalSize,
     event::{DeviceEvent, ElementState, MouseButton, WindowEvent},
@@ -734,5 +735,76 @@ impl Client {
         if let Some(window) = &self.window {
             window.request_redraw();
         }
+    }
+}
+
+impl App {
+    /// Draws the menu/pause/options overlay through the world surface. The
+    /// world is not ticked while a menu owns input.
+    pub(crate) fn render_menu_overlay(&mut self, vertices: &[menu::Vertex]) {
+        if vertices.is_empty() {
+            return;
+        }
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+        let Some(g) = &mut self.gpu else {
+            return;
+        };
+        let size = window.inner_size();
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        if g.config.width != size.width || g.config.height != size.height {
+            g.config.width = size.width;
+            g.config.height = size.height;
+            g.surface.configure(&g.device, &g.config);
+            g.depth = depth(&g.device, size);
+        }
+        let buffer = g
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("native menu overlay vertices"),
+                contents: bytemuck::cast_slice(vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let frame = match g.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
+            error => {
+                eprintln!("beta-viewer menu overlay surface error: {error:?}");
+                return;
+            }
+        };
+        let view = frame.texture.create_view(&Default::default());
+        let mut encoder = g
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("native menu overlay frame"),
+            });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("native menu overlay pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&g.menu_pipeline);
+            pass.set_bind_group(0, &g.menu_bind, &[]);
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..vertices.len() as u32, 0..1);
+        }
+        g.queue.submit([encoder.finish()]);
+        g.queue.present(frame);
     }
 }
