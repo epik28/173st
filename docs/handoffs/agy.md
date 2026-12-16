@@ -1,5 +1,169 @@
 # Отчёт Gemini / agy
 
+## NET-003-A01 — viewer network runtime (эта сессия)
+
+- Задача: `NET-003-A01` только (C02 не выполнялся). Worktree
+  `/home/andrew/173st/net003-a01`, ветка `agents/net003-a01`, база `6b90bb3`.
+  Модель SubQ Savant 1.4 Free (opencode), без делегирования. Предпосылки
+  `NET-001` (client codec + `ClientConnection`) и `NET-002` (server core +
+  `beta-server`) приняты и не переоткрывались: `connection.rs`, `codec.rs`,
+  `server.rs` и `beta-server` не менялись. Чужие worktree/refs/status не
+  трогались; `docs/tasks/status/agy.json` не менялся (записи NET-003 в очереди
+  этого worktree нет). `config/local.toml` присутствует.
+- **SHA коммита с кодом/тестами: `120bab5a055c24d329c7adfdaa90d6446905422d`**
+  (`NET-003-A01: viewer network runtime with bounded scene and beta-server e2e`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится из HEAD.
+- Прочитаны полностью: `docs/tasks/NET-003.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/handoffs/agy.md`, `docs/handoffs/codex.md`
+  (NET-001/NET-002 записи), принятые `beta-protocol/{connection,codec,packet,
+  registry,server}.rs`, `beta-server/{lib,main,world}.rs`, `beta-viewer`
+  `main.rs`, `lib.rs`, `client.rs`, `scene_loader.rs`, `tick.rs`, `frame.rs`,
+  `beta-core` `chunk.rs`/`block/*`, `beta-view` `scene.rs`.
+
+### Файлы
+
+- `crates/beta-viewer/src/network_runtime.rs` (новый) — `NetworkRuntime`,
+  `NetworkState`, `NetworkConfig`, `NetworkEvent`, `NetworkError`,
+  `PlayerPose`, `native_move_packet`, `connect_address`, `run_headless`,
+  unit-тесты.
+- `crates/beta-viewer/src/main.rs` — `mod network_runtime;` и минимальная
+  проводка в `run()`: `--connect ADDR`/`--connect=ADDR` или env `BETA_SERVER`
+  запускают headless-сессию; без них GUI стартует как раньше.
+- `crates/beta-viewer/tests/network_runtime.rs` (новый) — end-to-end тесты с
+  `beta-server` в процессе и с `beta_protocol::server::Server`.
+- `crates/beta-viewer/Cargo.toml`, `Cargo.lock` — dependency wiring (см.
+  «Отступление о владении»).
+- этот handoff.
+
+### Отступление о владении (Cargo.toml/Cargo.lock)
+
+В этом дереве `beta-viewer` не зависел ни от `beta-protocol`, ни от
+`beta-server`, а `network_runtime.rs` по карточке обязан использовать принятый
+`ClientConnection` и e2e с `beta-server`. Поэтому в `[dependencies]` добавлен
+`beta-protocol`, в `[dev-dependencies]` — `beta-server`; `Cargo.lock` обновлён
+resolver'ом (запись `beta-viewer` получила оба path-пакета). Все прогоны шли с
+`--locked --offline` и прошли, то есть lockfile согласован. Других изменений в
+зависимостях нет. `network_runtime.rs` — модуль бинарного crate (объявлен в
+`main.rs`); integration-тест подключает его через `#[path]`, как это уже
+делают `tests/save_publish.rs` и др., поэтому `lib.rs` не менялся.
+
+### Что сделано
+
+- Состояния `Disconnected → Connecting → Playing → Closed`:
+  `NetworkRuntime::new` даёт Disconnected, `connect` открывает TCP (Connecting),
+  `ClientEvent::LoggedIn` из принятого `nz` даёт Playing, любая ошибка,
+  `0xFF` или end-of-stream дают Closed. `tick()` вызывает не более одного
+  `ClientConnection::tick` (нативный лимит 100 пакетов) и возвращает
+  ограниченную очередь событий.
+- Bounded-состояние: очереди incoming/outgoing — принятые каналы
+  `ConnectionConfig`; сверху свои лимиты `max_announced_chunks` (4096),
+  `max_events` (256), `max_chat_lines` (64), поле `scene_edge` (≤5×5) и
+  `ReadBufferOverflow`/`ReadTimeout` из принятого connection loop.
+- `0x32 se` строго раньше `0x33 ef`: `se visible=true` регистрирует чанк,
+  `ef` без `se` для того же чанка → `ChunkWithoutVisibility` и Closed;
+  `se visible=false` выгружает опубликованный чанк.
+- `0x33 ef` декодируется в `ChunkColumn` (принятый `apply_payload`, точные
+  x/z/y origin и размеры), затем в `ChunkData`; публикация атомарна: кандидат
+  `BlockScene` строится на клоне карты до подмены, при ошибке не меняются ни
+  карта чанков, ни `BlockScene`, ни `scene_revision`.
+- `0x35 tv`/`0x34 wu` применяются с нативными масками (`id as u8`,
+  `metadata & 15`; для `wu` — упаковка short `dx=>>12`, `dz=>>8`, `dy=&255`);
+  атомарность та же.
+- `0x08 eu` → health, `0x65 mn` → событие, `0x03 pe` → bounded chat,
+  `0x00 lz` → keep-alive каждые 20 тиков (принятый таймер), `0xFF` → явное
+  Disconnected.
+- Отправка позы: `set_player_pose` + не более одного `ev/af/vh/ig` за тик,
+  выбор варианта как в нативном `tk.am()`: `ev` при движении+повороте, `af`
+  только движение, `vh` только поворот, `ig` при смене on-ground. Поля — как
+  в нативном пакете: `y` = bbox minimum, `stance` = position y, повороты f32;
+  `PlayerPose::from_motion` строит их из motion state, `from_player` — из
+  серверного echo. Лишнего округления нет: f64/f32 биты уходят как есть.
+- Ошибки не паникуют: `fail` ставит Closed, пишет причину в stderr и хранит
+  её в `last_error()`.
+
+### Тесты
+
+- Unit в модуле (исполняются и в bin, и в integration target): переход
+  состояний через реальный loopback-сокет; `ef` до `se`; атомарность
+  (неудачный `ef` не меняет опубликованный чанк); bounded announced/chat/read
+  buffer; read timeout; `se(false)` unload; нативная упаковка `wu`; выбор
+  `ev/af/vh/ig` с точными битами; парсинг `--connect`/`BETA_SERVER`.
+- E2E с `beta_server::ServerRuntime` (in-process, loopback, `view_radius=2`):
+  join (`Accepted`), 25 чанков 5×5 побайтово равны `GeneratedWorldSource`,
+  chat доходит до `ChatBroadcast`, disconnect доводит `connection_count` до 0.
+- E2E с `beta_protocol::server::Server` (тот же `GeneratedWorldSource`):
+  две позы до тика схлопываются в один `ev`, поля и `connection.player()`
+  совпадают, повторные тики без изменений не шлют movement-пакетов.
+
+### Команды и результаты (все в `/home/andrew/173st/net003-a01`)
+
+```text
+cargo test --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0 (bin 333 passed / 0 failed / 3 ignored; lib 182 passed;
+    tests/network_runtime.rs 15 passed; все остальные targets ok, 0 failed)
+cargo test --locked --offline -p beta-server -p beta-protocol
+  → PASS, exit 0 (57 passed, 0 failed во всех targets)
+cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check → PASS, exit 0
+git diff --check → PASS, exit 0
+```
+
+Ручной headless smoke (после `cargo build ... -p beta-viewer -p beta-server`):
+
+```text
+target/debug/beta-server --bind 127.0.0.1:0 --seed 42 --view-radius 2   # фон
+target/debug/beta-viewer --connect 127.0.0.1:42613
+  → network: connected; logged in entity=1 user=Player seed=42 dimension=0;
+    25 × «chunk (x, z) loaded» (5×5); 7 keep-alive за 8 c (каждые 20 тиков);
+    процесс остановлен timeout, сессия держалась открытой, паник нет
+target/debug/beta-viewer --connect 127.0.0.1:1
+  → «beta-viewer network closed: socket error: Connection refused» + ERROR
+    «fatal: …», exit 1: явный Closed с логом, без паники
+```
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением).
+
+### Что viewer умеет теперь
+
+- `beta-viewer --connect ADDR` (или `BETA_SERVER=ADDR`) подключается к Beta
+  серверу, проходит `mp → nz → Playing`, принимает join-чанки в bounded
+  `BlockScene` (5×5), печатает chat/health/disconnect, отправляет позу не чаще
+  раза за тик и держит `lz` keep-alive. Без аргумента поведение GUI прежнее.
+- API runtime (`block_scene()`, `chunks()`, `scene_chunks()`,
+  `set_player_pose`) готов для подключения к GUI-циклу.
+
+### Ограничения
+
+- GUI-режим: `--connect` сейчас headless и не рисует сетевой мир в окне.
+  Подключение `NetworkRuntime` к `App` требует поля в `App`, тика в
+  `frame.rs`/`tick.rs` и инициализации в `scene_loader.rs` — эти файлы вне
+  владения A01. Runtime отдаёт готовые `BlockScene`/`SceneChunk` для этого шага.
+- Сцена ограничена фиксированным окном 5×5 вокруг spawn: чанки вне окна
+  декодируются и проверяются, но не хранятся (`skipped_chunks`); правки вне
+  окна пропускаются (`skipped_edits`). При view radius 10 сервер шлёт 441
+  чанк, в сцене остаются 25.
+- Частичные `ef` с нечётным origin/size_y отклоняются (принятый `beta-server`
+  шлёт только чётные секции; нативный клиент такие пакеты применил бы).
+- Свежий чанк до первого `ef` стартует с нулевым sky light (нативный `uv` —
+  `0xFF`); полный join-пакет перезаписывает все массивы.
+- Нет online-mode/auth/шифрования, сущностей, других игроков и полной
+  симуляции; покрыто 21 из 57 пакетов.
+- Headless-сессия не имеет локального ввода: отправляется серверная join-поза;
+  чат только принимается/печатается. `lz` keep-alive продолжается, потому что
+  `finish_terrain_loading` не вызывается (соответствует требованию карточки).
+
+### Следующий шаг
+
+C02: принять `120bab5a055c24d329c7adfdaa90d6446905422d` и этот handoff,
+прогнать `cargo test --locked --offline -p beta-viewer --all-targets`,
+`cargo test --locked --offline -p beta-server -p beta-protocol`,
+`cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings`,
+`cargo fmt --all -- --check`, `git diff --check` и проверить чистоту worktree.
+Отдельная следующая карточка: встроить `NetworkRuntime` в `App` (окно,
+рендер сетевого мира, поза из `MotionController`, chat input) — нужны
+`scene_loader.rs`/`frame.rs`/`tick.rs`, вне владения A01.
+
 ## PRESENT-005-A02 — chest screen и viewer routing (эта сессия)
 
 - Задача: `PRESENT-005-A02` только (C02 не выполнялся). Worktree
