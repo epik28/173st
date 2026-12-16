@@ -143,3 +143,17 @@ fn posed_vertices_are_finite_and_bounded() {
             .all(|vertex| vertex.position.iter().all(|value| value.is_finite()))
     );
 }
+
+#[test]
+fn not_rendered_mobs_return_a_typed_error_and_append_nothing() {
+    let mut out = Vec::new();
+    for kind in MobKind::V2_CORPUS {
+        assert_eq!(
+            append_posed_vertices(kind, [0.0; 3], 0.0, &mut out),
+            Err(MobError::NotRendered(kind)),
+            "{}",
+            kind.as_str()
+        );
+        assert!(out.is_empty(), "{} appended vertices", kind.as_str());
+    }
+}

@@ -39,6 +39,10 @@ pub const PUMPKINBLUR_SHA256: &str =
     "621a23795ed4749886bf74f7b5a6cd63a7a8911bad9db72f267ca011e116ce0c";
 
 /// Pinned mob textures in `MobKind::ALL` order: Creeper, Pig, Sheep, Zombie.
+///
+/// The four ENTITIES-004 types (`Chicken`, `Cow`, `Skeleton`, `Spider`) are
+/// explicitly `not_rendered` in `beta-view` until a native render capture
+/// proves their geometry, so no texture is pinned or loaded for them here.
 pub const MOB_TEXTURE_NAMES: [&str; 4] = [
     "mob/creeper.png",
     "mob/pig.png",

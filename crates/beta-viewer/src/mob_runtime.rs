@@ -10,7 +10,8 @@
 use beta_core::{
     block::BlockScene,
     chunk::BlockData,
-    entities::{mob, registry::MobKind},
+    entities::{mob, registry::MobKind, v2},
+    entities_combat::mob_attack_damage,
     geometry::Aabb,
     motion::{self, MotionState},
 };
@@ -32,19 +33,28 @@ pub const ATTACK_COOLDOWN: i32 = 20;
 pub const WANDER_INTERVAL: i32 = 40;
 /// Deterministic block offsets around the anchor, one per [`MobKind::ALL`].
 pub const SPAWN_OFFSETS: [(i32, i32); 4] = [(2, 0), (-2, 0), (0, 2), (0, -2)];
+/// Deterministic block offsets for [`MobKind::V2_CORPUS`], same order.
+pub const V2_SPAWN_OFFSETS: [(i32, i32); 4] = [(4, 0), (-4, 0), (0, 4), (0, -4)];
+/// Brightness of the frozen ENTITIES-004 synthetic world (always 0.0).
+const V2_BRIGHTNESS: f32 = 0.0;
+/// Far control distance of the frozen Skeleton arrow row.
+const V2_FAR_ARROW_DISTANCE: f32 = 12.0;
 
 /// Width and height from the native entity constructors.
 ///
 /// Creeper/Zombie keep the default 0.6x1.8 `sn` box; Pig is 0.9x0.9 and Sheep
-/// 0.9x1.3 (`wh`/`dl` call `b(FF)`). `MobKind` in `beta-core` is not extended:
-/// this table is local to the viewer.
+/// 0.9x1.3 (`wh`/`dl` call `b(FF)`). The ENTITIES-004 types take the size from
+/// the accepted C01 registry profile (`v2_profile`); if that profile were ever
+/// missing, the explicit fallback is the native default `sn` box.
 #[must_use]
 pub fn mob_size(kind: MobKind) -> (f32, f32) {
     match kind {
-        MobKind::Creeper => (0.6, 1.8),
+        MobKind::Creeper | MobKind::Zombie => (0.6, 1.8),
         MobKind::Pig => (0.9, 0.9),
         MobKind::Sheep => (0.9, 1.3),
-        MobKind::Zombie => (0.6, 1.8),
+        MobKind::Chicken | MobKind::Cow | MobKind::Skeleton | MobKind::Spider => kind
+            .v2_profile()
+            .map_or((0.6, 1.8), |profile| (profile.width, profile.height)),
     }
 }
 
@@ -124,8 +134,9 @@ impl MobState {
             kind,
             motion,
             // No damage is applied in this bounded runtime, so health is only
-            // carried and never reduced.
-            health: 20,
+            // carried and never reduced. The v2 types use their native
+            // constructor health; the v1 types keep the previous 20.
+            health: kind.v2_profile().map_or(20, |profile| profile.health),
             hurt_cooldown: 0,
             attack_cooldown: 0,
             ai_timer: 0,
@@ -184,12 +195,51 @@ impl MobEntities {
         start_position: [f64; 3],
         safe_spawn: [f64; 3],
     ) -> usize {
+        self.spawn_kinds(
+            world,
+            start_position,
+            safe_spawn,
+            &MobKind::ALL,
+            &SPAWN_OFFSETS,
+        )
+    }
+
+    /// Places at most one mob of each ENTITIES-004 v2 type (Chicken, Cow,
+    /// Skeleton, Spider) on deterministic offsets around `start_position`.
+    ///
+    /// The app still spawns only the v1 set because the v2 types are
+    /// `not_rendered`; this entry point keeps the v2 spawn/tick path exercised
+    /// and ready for a future native render model.
+    #[allow(dead_code)] // exercised by the v2 runtime tests; no app caller yet
+    pub fn spawn_v2(
+        &mut self,
+        world: &impl MobWorld,
+        start_position: [f64; 3],
+        safe_spawn: [f64; 3],
+    ) -> usize {
+        self.spawn_kinds(
+            world,
+            start_position,
+            safe_spawn,
+            &MobKind::V2_CORPUS,
+            &V2_SPAWN_OFFSETS,
+        )
+    }
+
+    fn spawn_kinds(
+        &mut self,
+        world: &impl MobWorld,
+        start_position: [f64; 3],
+        safe_spawn: [f64; 3],
+        kinds: &[MobKind],
+        offsets: &[(i32, i32)],
+    ) -> usize {
         let anchors = [start_position, safe_spawn];
         let mut spawned = 0;
-        for (kind, offset) in MobKind::ALL.into_iter().zip(SPAWN_OFFSETS) {
+        for (kind, offset) in kinds.iter().zip(offsets) {
             if let Some(state) = anchors
                 .iter()
-                .find_map(|anchor| spawn_at(world, kind, *anchor, offset))
+                .find_map(|anchor| spawn_at(world, *kind, *anchor, *offset))
             {
                 self.mobs.push(state);
                 spawned += 1;
@@ -218,7 +268,15 @@ impl MobEntities {
             if mob.hurt_cooldown > 0 {
                 mob.hurt_cooldown -= 1;
             }
-            if mob.kind.is_monster() {
+            if is_v2_kind(mob.kind) {
+                tick_v2(
+                    mob,
+                    self.seed,
+                    player_position,
+                    player_health,
+                    &mut outcome.events,
+                );
+            } else if mob.kind.is_monster() {
                 let distance_sq = squared_distance(mob.motion.position, player_position);
                 if distance_sq <= MONSTER_TARGET_RADIUS * MONSTER_TARGET_RADIUS {
                     let target = mob::target(mob.kind, tuple(player_position));
@@ -248,10 +306,7 @@ impl MobEntities {
                     mob.target = None;
                 }
             } else if mob.ai_timer.rem_euclid(WANDER_INTERVAL) == 0 {
-                let seed = self
-                    .seed
-                    .wrapping_add(i64::from(mob.age))
-                    .wrapping_add(kind_ordinal(mob.kind).wrapping_mul(0x9E37_79B9));
+                let seed = decision_seed(self.seed, mob);
                 let decision = mob::wander(
                     mob.kind,
                     seed,
@@ -389,8 +444,129 @@ fn tuple(value: [f64; 3]) -> (f64, f64, f64) {
 fn kind_ordinal(kind: MobKind) -> i64 {
     MobKind::ALL
         .iter()
+        .chain(MobKind::V2_CORPUS.iter())
         .position(|candidate| *candidate == kind)
         .unwrap_or(0) as i64
+}
+
+/// Deterministic viewer seed for one mob decision at its current age.
+fn decision_seed(world_seed: i64, mob: &MobState) -> i64 {
+    world_seed
+        .wrapping_add(i64::from(mob.age))
+        .wrapping_add(kind_ordinal(mob.kind).wrapping_mul(0x9E37_79B9))
+}
+
+fn is_v2_kind(kind: MobKind) -> bool {
+    MobKind::V2_CORPUS.contains(&kind)
+}
+
+/// Native `gs` player box: 0.6 wide, 1.8 tall, bottom-center at `position`.
+fn player_box(position: [f64; 3]) -> Aabb {
+    Aabb::new(
+        [position[0] - 0.3, position[1], position[2] - 0.3],
+        [position[0] + 0.3, position[1] + 1.8, position[2] + 0.3],
+    )
+}
+
+/// Runs the accepted ENTITIES-004 v2 decisions for one new mob.
+///
+/// Brightness is the pinned synthetic-world value `0.0` and line of sight is
+/// clear: those are the only native-verified inputs. The animal wander model
+/// is pinned at the frozen origin `(8.5, 2.5, 8.5)`, so its block offset is
+/// applied to the live position. Combat outcomes are logged only: this
+/// runtime never damages the player.
+fn tick_v2(
+    mob: &mut MobState,
+    world_seed: i64,
+    player_position: [f64; 3],
+    player_health: i32,
+    events: &mut Vec<String>,
+) {
+    let seed = decision_seed(world_seed, mob);
+    match mob.kind {
+        MobKind::Chicken | MobKind::Cow => {
+            if mob.ai_timer.rem_euclid(WANDER_INTERVAL) != 0 {
+                return;
+            }
+            let decision = v2::animal_wander(mob.kind, seed);
+            if decision.path_len == 0 {
+                mob.target = None;
+                return;
+            }
+            let target = [
+                mob.motion.position[0] + f64::from(decision.tx - 8),
+                mob.motion.position[1],
+                mob.motion.position[2] + f64::from(decision.tz - 8),
+            ];
+            mob.target = Some(target);
+            mob.yaw = yaw_towards(mob.motion.position, target);
+            events.extend(decision.events);
+        }
+        MobKind::Skeleton => {
+            let Some(distance) = v2_monster_target(mob, player_position) else {
+                return;
+            };
+            if distance < 10.0 && mob.attack_cooldown == 0 {
+                let decision = v2::skeleton_arrow(
+                    seed,
+                    mob.attack_cooldown,
+                    distance,
+                    V2_FAR_ARROW_DISTANCE,
+                    player_position[0] - mob.motion.position[0],
+                    player_position[2] - mob.motion.position[2],
+                );
+                events.extend(decision.events.iter().map(|event| (*event).to_string()));
+                mob.attack_cooldown = decision.ae_after;
+            }
+        }
+        MobKind::Spider => {
+            let Some(distance) = v2_monster_target(mob, player_position) else {
+                return;
+            };
+            if distance < ATTACK_RANGE && mob.attack_cooldown == 0 {
+                let decision = v2::spider_melee(
+                    distance,
+                    mob.attack_cooldown,
+                    mob_attack_damage(mob.kind),
+                    player_health,
+                    player_box(player_position),
+                    mob.motion.bbox,
+                );
+                events.extend(decision.events.iter().map(|event| (*event).to_string()));
+                mob.attack_cooldown = decision.ae_after;
+            } else if distance > 2.0 && distance < 6.0 {
+                let leap = v2::spider_leap(
+                    seed,
+                    mob.motion.on_ground,
+                    distance,
+                    V2_BRIGHTNESS,
+                    player_position,
+                    mob.motion.position,
+                    mob.attack_cooldown,
+                    mob.motion.velocity,
+                );
+                mob.motion.velocity = [leap.a_p, leap.a_q, leap.a_r];
+            }
+        }
+        MobKind::Creeper | MobKind::Pig | MobKind::Sheep | MobKind::Zombie => {}
+    }
+}
+
+/// Accepted v2 target lookup for Skeleton/Spider; returns the distance.
+fn v2_monster_target(mob: &mut MobState, player_position: [f64; 3]) -> Option<f32> {
+    let distance_sq = squared_distance(mob.motion.position, player_position);
+    if distance_sq > MONSTER_TARGET_RADIUS * MONSTER_TARGET_RADIUS {
+        mob.target = None;
+        return None;
+    }
+    let target = v2::monster_target(mob.kind, V2_BRIGHTNESS, Some(player_position), true);
+    if !target.found {
+        mob.target = None;
+        return None;
+    }
+    mob.target = Some(player_position);
+    mob.yaw = yaw_towards(mob.motion.position, player_position);
+    Some(distance_sq.sqrt() as f32)
 }
 
 #[cfg(test)]
@@ -631,5 +807,78 @@ mod tests {
         assert_eq!(entities.event_count, tick.events.len() as u64);
         assert_eq!(entities.last_events, tick.events);
         assert!(tick.events.iter().any(|event| event == "effect:2"));
+    }
+
+    #[test]
+    fn mob_size_and_health_cover_every_registry_kind() {
+        // The four v1 types keep their exact previous native boxes and health.
+        assert_eq!(mob_size(MobKind::Creeper), (0.6, 1.8));
+        assert_eq!(mob_size(MobKind::Pig), (0.9, 0.9));
+        assert_eq!(mob_size(MobKind::Sheep), (0.9, 1.3));
+        assert_eq!(mob_size(MobKind::Zombie), (0.6, 1.8));
+        for kind in MobKind::ALL {
+            assert_eq!(MobState::new(kind, [0.0; 3]).health, 20);
+        }
+        // The four v2 types take size and health from the accepted profile.
+        for kind in MobKind::V2_CORPUS {
+            let profile = kind.v2_profile().expect("v2 corpus kind has a profile");
+            assert_eq!(mob_size(kind), (profile.width, profile.height));
+            assert_eq!(MobState::new(kind, [0.0; 3]).health, profile.health);
+        }
+    }
+
+    #[test]
+    fn one_new_mob_of_each_type_spawns_and_ticks() {
+        let world = FakeWorld::flat();
+        let mut entities = MobEntities::new(42);
+        assert_eq!(
+            entities.spawn_v2(&world, [8.5, 3.0, 8.5], [1.5, 3.0, 1.5]),
+            4
+        );
+        assert_eq!(
+            entities
+                .mobs()
+                .iter()
+                .map(|mob| mob.kind)
+                .collect::<Vec<_>>(),
+            MobKind::V2_CORPUS
+        );
+        let player = [8.5, 1.0, 8.5];
+        for _ in 0..100 {
+            entities.tick(&world, player, 20);
+        }
+        assert_eq!(entities.mobs().len(), 4, "a v2 mob left the world");
+        assert!(entities.event_count > 0, "v2 decisions produced no events");
+    }
+
+    #[test]
+    fn v2_ticks_are_deterministic() {
+        let world = FakeWorld::flat();
+        let mut first = MobEntities::new(7);
+        let mut second = MobEntities::new(7);
+        assert_eq!(first.spawn_v2(&world, [8.5, 3.0, 8.5], [8.5, 3.0, 8.5]), 4);
+        assert_eq!(second.spawn_v2(&world, [8.5, 3.0, 8.5], [8.5, 3.0, 8.5]), 4);
+        for tick in 0..100 {
+            let player = [8.5, 1.0, 8.5];
+            assert_eq!(
+                first.tick(&world, player, 20),
+                second.tick(&world, player, 20),
+                "tick {tick}"
+            );
+            assert_eq!(first, second, "tick {tick}");
+        }
+    }
+
+    #[test]
+    fn v2_monsters_target_only_inside_the_native_radius() {
+        let world = FakeWorld::flat();
+        let mut entities = MobEntities::new(0);
+        entities
+            .mobs
+            .push(MobState::new(MobKind::Skeleton, [8.5, 1.0, 8.5]));
+        entities.tick(&world, [8.5 + 16.5, 1.0, 8.5], 20);
+        assert_eq!(entities.mobs[0].target, None);
+        entities.tick(&world, [8.5 + 16.0, 1.0, 8.5], 20);
+        assert_eq!(entities.mobs[0].target, Some([24.5, 1.0, 8.5]));
     }
 }

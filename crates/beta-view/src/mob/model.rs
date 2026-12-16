@@ -45,7 +45,34 @@ pub struct MobModel {
     pub parts: &'static [MobPart],
 }
 
+impl MobModel {
+    /// True when a frozen native capture proved this model's geometry.
+    ///
+    /// The ENTITIES-004 types have no captured render corpus, so their model
+    /// is [`NOT_RENDERED_MODEL`] and this returns false. They are never drawn
+    /// with an approximated or invented model.
+    #[must_use]
+    pub fn is_rendered(&self) -> bool {
+        !self.parts.is_empty()
+    }
+}
+
+/// Explicit marker for mob types without a native-verified viewer model.
+///
+/// ENTITIES-004 added `Chicken`, `Cow`, `Skeleton` and `Spider` to
+/// [`MobKind`], but no frozen native render capture exists for them in this
+/// worktree. They carry this empty model instead of invented geometry;
+/// [`crate::mob::append_posed_vertices`] rejects them with
+/// [`crate::mob::MobError::NotRendered`].
+pub static NOT_RENDERED_MODEL: MobModel = MobModel {
+    native_class: "not_rendered",
+    parts: &[],
+};
+
 /// Returns the hardcoded native model for `kind`.
+///
+/// The four ENTITIES-002 types have captured geometry; the four ENTITIES-004
+/// types explicitly return [`NOT_RENDERED_MODEL`].
 #[must_use]
 pub fn model(kind: MobKind) -> &'static MobModel {
     match kind {
@@ -53,6 +80,9 @@ pub fn model(kind: MobKind) -> &'static MobModel {
         MobKind::Pig => &PIG_MODEL,
         MobKind::Sheep => &SHEEP_MODEL,
         MobKind::Zombie => &ZOMBIE_MODEL,
+        MobKind::Chicken | MobKind::Cow | MobKind::Skeleton | MobKind::Spider => {
+            &NOT_RENDERED_MODEL
+        }
     }
 }
 

@@ -97,6 +97,19 @@ fn negative_zero_is_preserved() {
 }
 
 #[test]
+fn v2_mob_kinds_are_explicitly_not_rendered() {
+    for kind in MobKind::V2_CORPUS {
+        let native = model(kind);
+        assert!(!native.is_rendered(), "{}", kind.as_str());
+        assert_eq!(native.native_class, "not_rendered");
+        assert!(native.parts.is_empty());
+    }
+    for kind in MobKind::ALL {
+        assert!(model(kind).is_rendered(), "{}", kind.as_str());
+    }
+}
+
+#[test]
 fn rendered_mask_matches_native_counts() {
     for (kind, count) in [
         (MobKind::Creeper, 6),

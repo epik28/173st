@@ -90,6 +90,22 @@ mod tests {
     }
 
     #[test]
+    fn v2_mob_kinds_are_explicitly_not_rendered() {
+        for kind in MobKind::V2_CORPUS {
+            assert!(
+                !beta_view::mob::model(kind).is_rendered(),
+                "{}",
+                kind.as_str()
+            );
+            assert!(
+                vertices(kind, [8.0, 2.0, 8.0], 0.5, 0.75).is_empty(),
+                "{} produced vertices",
+                kind.as_str()
+            );
+        }
+    }
+
+    #[test]
     fn invalid_pose_or_brightness_never_panics() {
         assert!(vertices(MobKind::Pig, [f32::NAN, 0.0, 0.0], 0.0, 1.0).is_empty());
         let vertices = vertices(MobKind::Pig, [0.0, 0.0, 0.0], 0.0, f32::NAN);

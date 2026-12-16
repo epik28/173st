@@ -18,6 +18,9 @@ pub enum MobError {
     VertexLimitExceeded { requested: usize, limit: usize },
     /// Position or yaw was NaN or infinite; nothing was appended.
     NonFinitePose,
+    /// The mob has no native-verified viewer model (ENTITIES-004 types);
+    /// nothing was appended and no model was invented.
+    NotRendered(MobKind),
 }
 
 impl fmt::Display for MobError {
@@ -30,6 +33,11 @@ impl fmt::Display for MobError {
                 )
             }
             Self::NonFinitePose => write!(f, "pose position and yaw must be finite"),
+            Self::NotRendered(kind) => write!(
+                f,
+                "no native-verified model for {}: not rendered",
+                kind.as_str()
+            ),
         }
     }
 }
@@ -39,6 +47,8 @@ impl Error for MobError {}
 /// Appends every vertex of the rendered parts of `kind` at `position` with entity `yaw`.
 ///
 /// Parts and quads keep the fixed native corpus order; non-rendered parts are skipped.
+/// The ENTITIES-004 types have no native-verified model and return
+/// [`MobError::NotRendered`] without appending anything.
 /// The call is atomic: on error `out` is unchanged.
 pub fn append_posed_vertices(
     kind: MobKind,
@@ -50,6 +60,9 @@ pub fn append_posed_vertices(
         return Err(MobError::NonFinitePose);
     }
     let native = model(kind);
+    if !native.is_rendered() {
+        return Err(MobError::NotRendered(kind));
+    }
     let rendered = native.parts.iter().filter(|part| part.rendered).count();
     let requested = out.len() + rendered * QUADS_PER_PART * CORNERS_PER_QUAD;
     if requested > MAX_POSED_VERTICES {
