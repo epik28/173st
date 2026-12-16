@@ -390,6 +390,25 @@ impl App {
         // brightness input is a bounded approximation of `sn.a(F)F`: the
         // camera block's light sample with the accepted sky subtraction; eye
         // interpolation and the native minimum brightness are not claimed.
+        let portal_vertices = if show_hud {
+            let scale =
+                hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting);
+            p4d_portal_vertices(
+                &self.portal_runtime,
+                g.config.width.div_ceil(scale) as f32,
+                g.config.height.div_ceil(scale) as f32,
+            )
+        } else {
+            None
+        };
+        let portal_buffer = portal_vertices.as_ref().map(|vertices| {
+            g.device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("temporary P4d portal vertices"),
+                    contents: bytemuck::cast_slice(vertices),
+                    usage: wgpu::BufferUsages::VERTEX,
+                })
+        });
         let pumpkin_blur_drawn = if show_hud {
             let position = self.camera.position;
             let brightness = self
@@ -1179,6 +1198,14 @@ impl App {
                             p.set_bind_group(0, &g.pumpkinblur_bind, &[]);
                             p.draw(6..12, 0..1);
                         }
+                        // P4d portal wash (`uq.b(FII)V`): native order puts
+                        // it after the pumpkin blur and before the hotbar.
+                        if let Some(buffer) = &portal_buffer {
+                            p.set_pipeline(&g.hud_cube_pipeline);
+                            p.set_bind_group(0, &g.bind, &[]);
+                            p.set_vertex_buffer(0, buffer.slice(..));
+                            p.draw(0..6, 0..1);
+                        }
                         p.set_pipeline(&g.hud_pipeline);
                         p.set_bind_group(0, &g.gui_bind, &[]);
                         p.set_vertex_buffer(0, g.hud_gui_vertex.slice(..));
@@ -1241,5 +1268,77 @@ impl App {
                 eprintln!("beta-viewer surface validation failure")
             }
         }
+    }
+}
+
+/// Native `uq.b(FII)V` portal wash vertices, in logical GUI coordinates.
+///
+/// The native call site is `f = C + (B - C) * partial` followed by `f > 0`.
+/// `PortalRuntime` owns only `dc.B` (`dc.C` is not kept), so `f = B`
+/// (`partial = 1`). The fixed 28-byte HUD cube vertex has no alpha channel,
+/// so the draw is limited to the exact native case `alpha == 1.0`; the fade
+/// is modelled and bit-tested in `hud_overlay` but cannot be uploaded
+/// without a pipeline outside this card's ownership.
+fn p4d_portal_vertices(
+    runtime: &portal_runtime::PortalRuntime,
+    width: f32,
+    height: f32,
+) -> Option<Vec<hud_overlay::OverlayVertex>> {
+    let overlay = hud_overlay::PortalOverlay::from_current(runtime.time_in_portal()).ok()?;
+    let alpha = overlay.alpha(1.0).ok()??;
+    if alpha.to_bits() != 1.0f32.to_bits() {
+        return None;
+    }
+    let vertices = overlay
+        .vertices(
+            width,
+            height,
+            i32::from(beta_view::portal::PORTAL_TILE),
+            1.0,
+        )
+        .ok()??;
+    Some(
+        vertices
+            .iter()
+            .map(|vertex| hud_overlay::OverlayVertex {
+                position: vertex.position,
+                uv: vertex.uv,
+                tint: [vertex.color[0], vertex.color[1], vertex.color[2]],
+            })
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod p4d_tests {
+    use super::*;
+
+    #[test]
+    fn portal_vertices_are_drawn_only_at_full_native_alpha() {
+        let mut runtime = portal_runtime::PortalRuntime::new();
+        assert_eq!(p4d_portal_vertices(&runtime, 320.0, 240.0), None);
+        for _ in 0..81 {
+            runtime.tick(true);
+        }
+        assert_eq!(runtime.time_in_portal().to_bits(), 1.0f32.to_bits());
+        let vertices = p4d_portal_vertices(&runtime, 320.0, 240.0).expect("full alpha");
+        assert_eq!(vertices.len(), 6);
+        assert_eq!(vertices[0].position, [0.0, 240.0]);
+        assert_eq!(vertices[0].uv, [14.0f32 / 16.0, 1.0f32 / 16.0]);
+        assert_eq!(vertices[0].tint, [1.0, 1.0, 1.0]);
+        // One decay tick leaves the fade range, which the fixed vertex
+        // layout cannot represent.
+        runtime.tick(false);
+        assert_eq!(p4d_portal_vertices(&runtime, 320.0, 240.0), None);
+    }
+
+    #[test]
+    fn portal_vertices_accept_a_zero_viewport() {
+        let mut runtime = portal_runtime::PortalRuntime::new();
+        for _ in 0..81 {
+            runtime.tick(true);
+        }
+        let vertices = p4d_portal_vertices(&runtime, 0.0, 0.0).expect("full alpha");
+        assert!(vertices.iter().all(|vertex| vertex.position == [0.0, 0.0]));
     }
 }

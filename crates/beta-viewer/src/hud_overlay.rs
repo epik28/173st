@@ -1,13 +1,16 @@
 //! Beta 1.7.3 full-screen HUD overlays: vignette state and overlay geometry.
 //!
-//! This mirrors the two full-screen overlays drawn by `uq.a(FZII)V` in the
+//! This mirrors the full-screen overlays drawn by `uq.a(FZII)V` in the
 //! pinned client JAR:
 //!
 //! * the vignette (`uq.a(FII)V`): a `/misc/vignette.png` quad, blend
 //!   `(GL_ZERO, GL_ONE_MINUS_SRC_COLOR)`, vertex color `(c, c, c)`, where
 //!   `c = uq.c` is updated once per rendered frame toward `1 - brightness`;
 //! * the pumpkin blur (`uq.a(II)V`): a `/misc/pumpkinblur.png` quad with
-//!   normal alpha blending and white vertex color, gated by the helmet slot.
+//!   normal alpha blending and white vertex color, gated by the helmet slot;
+//! * the P4d overlays (PRESENT-006): the Nether-portal wash
+//!   (`uq.b(FII)V`), the sleep tint inside `uq.a(FZII)V` and the hotbar
+//!   stack popup (`uq.a(IIIF)V`).
 //!
 //! Geometry is in logical GUI coordinates, the native `Tessellator` input:
 //! corners `(0,h) (w,h) (w,0) (0,0)` with UVs `(0,1) (1,1) (1,0) (0,0)`,
@@ -15,6 +18,11 @@
 //! (`tests/fixtures/hud_overlay/layout.tsv`) is the source of truth for this
 //! corner order. The caller applies the GUI scale and the logical-to-clip
 //! transform; this module never samples or uploads a texture.
+//!
+//! The P4d tables in `tests/fixtures/hud_p4d/` are bytecode-derived from the
+//! pinned JAR, not a native numeric capture: the three private methods need
+//! GL11 and the render engine and have no GL-free entry point. Every f32 step
+//! below keeps the native operation order and the tests compare raw bits.
 
 /// One vertex of the 28-byte HUD-cube layout used by `vs_hud_cube`:
 /// position at offset 0, UV at 8, RGB tint at 16.
@@ -127,6 +135,565 @@ impl Vignette {
     #[must_use]
     pub fn vertices(&self, width: f32, height: f32) -> [OverlayVertex; 6] {
         quad_vertices(width, height, self.tint())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PRESENT-006 P4d overlays: portal wash, sleep tint, hotbar stack popup.
+// ---------------------------------------------------------------------------
+
+/// Native terrain atlas is a 16x16 grid of tiles (`ak.bm` indexes it).
+pub const TERRAIN_TILES_PER_ROW: i32 = 16;
+/// Native portal quad depth `ldc2_w -90.0d`; HUD vertices are 2D and drop it.
+pub const PORTAL_QUAD_Z: f64 = -90.0;
+/// Native portal blend factors: `GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA`.
+pub const PORTAL_BLEND: [u32; 2] = [770, 771];
+/// Native sleep-tint blend factors from `ub.a(IIIII)`: same pair.
+pub const SLEEP_TINT_BLEND: [u32; 2] = [770, 771];
+/// Native sleep-tint RGB base `1052704` (`0x101020`).
+pub const SLEEP_TINT_RGB: u32 = 1_052_704;
+/// Highest reachable sleep timer: capped at 100 while sleeping, reset at 110.
+pub const SLEEP_TIMER_MAX: i32 = 110;
+/// Native popup counter after a hotbar switch (`iz.b = 40`).
+pub const ITEM_POPUP_MAX: i32 = 40;
+/// Native `0.0125f` `timeInPortal` rise per contacting tick.
+pub const PORTAL_TIME_RISE: f32 = f32::from_bits(0x3c4c_cccd);
+/// Native `0.05f` `timeInPortal` decay per non-contacting tick.
+pub const PORTAL_TIME_DECAY: f32 = f32::from_bits(0x3d4c_cccd);
+/// Native `0.8f` multiplier of the portal alpha transform.
+pub const PORTAL_ALPHA_SCALE: f32 = f32::from_bits(0x3f4c_cccd);
+/// Native `0.2f` addend of the portal alpha transform.
+pub const PORTAL_ALPHA_OFFSET: f32 = f32::from_bits(0x3e4c_cccd);
+
+const F32_ONE: f32 = 1.0;
+const F32_TWO: f32 = 2.0;
+const F32_FIVE: f32 = 5.0;
+const F32_TEN: f32 = 10.0;
+const F32_SIXTEEN: f32 = 16.0;
+const F32_HUNDRED: f32 = 100.0;
+const F32_SLEEP_SCALE: f32 = 220.0;
+const F32_CHANNEL_MAX: f32 = 255.0;
+
+/// Rejection reasons for P4d overlay inputs.
+///
+/// Every constructor validates all inputs before producing a value, so a
+/// rejected input never yields a partially updated state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HudOverlayError {
+    /// A floating-point input is NaN or infinite.
+    NonFinite { field: &'static str },
+    /// A counter or timer is negative.
+    Negative { field: &'static str },
+    /// A value is outside the range the pinned bytecode can produce.
+    OutOfRange { field: &'static str },
+    /// A hotbar slot outside the native `0..=8`.
+    SlotOutOfRange { slot: i32 },
+}
+
+impl std::fmt::Display for HudOverlayError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NonFinite { field } => write!(formatter, "{field} is not finite"),
+            Self::Negative { field } => write!(formatter, "{field} is negative"),
+            Self::OutOfRange { field } => write!(formatter, "{field} is out of range"),
+            Self::SlotOutOfRange { slot } => {
+                write!(formatter, "hotbar slot {slot} is outside 0..=8")
+            }
+        }
+    }
+}
+
+impl std::error::Error for HudOverlayError {}
+
+fn validate_unit(field: &'static str, value: f32) -> Result<(), HudOverlayError> {
+    if !value.is_finite() {
+        return Err(HudOverlayError::NonFinite { field });
+    }
+    if !(0.0..=1.0).contains(&value) {
+        return Err(HudOverlayError::OutOfRange { field });
+    }
+    Ok(())
+}
+
+fn validate_viewport(width: f32, height: f32) -> Result<(), HudOverlayError> {
+    for (field, value) in [("overlay width", width), ("overlay height", height)] {
+        if !value.is_finite() {
+            return Err(HudOverlayError::NonFinite { field });
+        }
+        if value < 0.0 {
+            return Err(HudOverlayError::OutOfRange { field });
+        }
+    }
+    Ok(())
+}
+
+/// One native P4d overlay vertex: logical GUI position, atlas UV and the
+/// RGBA vertex color set by `glColor4f`.
+///
+/// 32 bytes with no padding. Unlike [`OverlayVertex`] it carries the alpha
+/// channel; the fixed Gpu pipelines only accept a 3-component tint, so this
+/// is the exact CPU model of the native vertex, not an uploaded layout.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct P4dVertex {
+    pub position: [f32; 2],
+    pub uv: [f32; 2],
+    pub color: [f32; 4],
+}
+
+/// Native quad corners `(0,h) (w,h) (w,0) (0,0)` expanded to the two
+/// triangles `(0,1,2)` and `(0,2,3)`; `uv` is in that corner order.
+fn p4d_quad(width: f32, height: f32, uv: [[f32; 2]; 4], color: [f32; 4]) -> [P4dVertex; 6] {
+    let corners = [
+        P4dVertex {
+            position: [0.0, height],
+            uv: uv[0],
+            color,
+        },
+        P4dVertex {
+            position: [width, height],
+            uv: uv[1],
+            color,
+        },
+        P4dVertex {
+            position: [width, 0.0],
+            uv: uv[2],
+            color,
+        },
+        P4dVertex {
+            position: [0.0, 0.0],
+            uv: uv[3],
+            color,
+        },
+    ];
+    QUAD_TRIANGLES.map(|index| corners[index])
+}
+
+/// Native terrain-tile UV window derived from `uu.bf.bm` (`ak.bm`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TerrainUv {
+    pub u0: f32,
+    pub v0: f32,
+    pub u1: f32,
+    pub v1: f32,
+}
+
+impl TerrainUv {
+    /// `u0=(bm%16)/16.0f; v0=(bm/16)/16.0f; u1=(bm%16+1)/16.0f; v1=(bm/16+1)/16.0f`.
+    ///
+    /// A tile outside the 16x16 atlas is rejected: Java's `%` would produce
+    /// negative UVs for a negative `bm`, which the pinned client never does.
+    pub fn from_tile(tile: i32) -> Result<Self, HudOverlayError> {
+        if !(0..TERRAIN_TILES_PER_ROW * TERRAIN_TILES_PER_ROW).contains(&tile) {
+            return Err(HudOverlayError::OutOfRange {
+                field: "terrain tile",
+            });
+        }
+        let column = (tile % TERRAIN_TILES_PER_ROW) as f32;
+        let row = (tile / TERRAIN_TILES_PER_ROW) as f32;
+        Ok(Self {
+            u0: column / F32_SIXTEEN,
+            v0: row / F32_SIXTEEN,
+            u1: (column + F32_ONE) / F32_SIXTEEN,
+            v1: (row + F32_ONE) / F32_SIXTEEN,
+        })
+    }
+
+    /// Native corner UV order `(u0,v1) (u1,v1) (u1,v0) (u0,v0)`.
+    #[must_use]
+    pub const fn quad(self) -> [[f32; 2]; 4] {
+        [
+            [self.u0, self.v1],
+            [self.u1, self.v1],
+            [self.u1, self.v0],
+            [self.u0, self.v0],
+        ]
+    }
+}
+
+/// `uq.b(FII)V` offsets 0..21: `f<1 ? (f*f)*(f*f)*0.8f+0.2f : f`.
+///
+/// Every operation is rounded to f32 in the native order. `NaN` is not
+/// `< 1` (`fcmpg`), so it skips the transform like Rust's `<`.
+#[must_use]
+pub fn portal_alpha(f: f32) -> f32 {
+    let mut f = f;
+    if f < F32_ONE {
+        f *= f;
+        f *= f;
+        let scaled = f * PORTAL_ALPHA_SCALE;
+        f = scaled + PORTAL_ALPHA_OFFSET;
+    }
+    f
+}
+
+/// Native `dc.B`/`dc.C` `timeInPortal` pair used by the portal wash.
+///
+/// The render call site computes `f = C + (B - C) * partial` in f32 and draws
+/// only when `f > 0` (`fcmpl/ifle`). `dc.o()V` copies `C = B` first, then
+/// rises by `0.0125f` (capped at 1) while in a portal or decays by `0.05f`
+/// (clamped at 0) otherwise.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PortalOverlay {
+    previous: f32,
+    current: f32,
+}
+
+impl PortalOverlay {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            previous: 0.0,
+            current: 0.0,
+        }
+    }
+
+    /// Both native times must be finite and inside `[0, 1]` (the timer is
+    /// clamped by `dc.o()V`).
+    pub fn from_times(previous: f32, current: f32) -> Result<Self, HudOverlayError> {
+        validate_unit("portal previous time", previous)?;
+        validate_unit("portal current time", current)?;
+        Ok(Self { previous, current })
+    }
+
+    /// External-timer constructor: the viewer's `PortalRuntime` keeps only
+    /// the current `dc.B`, so without a stored `dc.C` the interpolation is
+    /// evaluated at `partial = 1` (`f = B`).
+    pub fn from_current(current: f32) -> Result<Self, HudOverlayError> {
+        Self::from_times(current, current)
+    }
+
+    /// Validates both times first, so a rejected pair leaves the state as is.
+    pub fn set_times(&mut self, previous: f32, current: f32) -> Result<(), HudOverlayError> {
+        let next = Self::from_times(previous, current)?;
+        *self = next;
+        Ok(())
+    }
+
+    #[must_use]
+    pub const fn previous(&self) -> f32 {
+        self.previous
+    }
+
+    #[must_use]
+    pub const fn current(&self) -> f32 {
+        self.current
+    }
+
+    /// One `dc.o()V` tick; returns the new `dc.B`.
+    pub fn tick(&mut self, in_portal: bool) -> f32 {
+        self.previous = self.current;
+        if in_portal {
+            self.current += PORTAL_TIME_RISE;
+            if self.current >= F32_ONE {
+                self.current = F32_ONE;
+            }
+        } else {
+            if self.current > 0.0 {
+                self.current -= PORTAL_TIME_DECAY;
+            }
+            if self.current < 0.0 {
+                self.current = 0.0;
+            }
+        }
+        self.current
+    }
+
+    /// `f = C + (B - C) * partial` with the native f32 order.
+    pub fn interpolated_time(&self, partial: f32) -> Result<f32, HudOverlayError> {
+        validate_unit("partial tick", partial)?;
+        let delta = self.current - self.previous;
+        Ok(self.previous + delta * partial)
+    }
+
+    /// The native `f > 0` gate plus the alpha transform; `None` skips the
+    /// draw exactly like `fcmpl/ifle`.
+    pub fn alpha(&self, partial: f32) -> Result<Option<f32>, HudOverlayError> {
+        let f = self.interpolated_time(partial)?;
+        Ok((f > 0.0).then(|| portal_alpha(f)))
+    }
+
+    /// Native quad vertices with the exact RGBA vertex color `(1,1,1,f)`.
+    ///
+    /// `None` when the native gate is closed. The viewport and tile are
+    /// validated before any vertex is produced.
+    pub fn vertices(
+        &self,
+        width: f32,
+        height: f32,
+        tile: i32,
+        partial: f32,
+    ) -> Result<Option<[P4dVertex; 6]>, HudOverlayError> {
+        validate_viewport(width, height)?;
+        let Some(alpha) = self.alpha(partial)? else {
+            return Ok(None);
+        };
+        let uv = TerrainUv::from_tile(tile)?;
+        Ok(Some(p4d_quad(
+            width,
+            height,
+            uv.quad(),
+            [1.0, 1.0, 1.0, alpha],
+        )))
+    }
+}
+
+/// `uq.a(FZII)V` offsets 1069..1109 sleep tint. The pinned bytecode reads
+/// `dc.P()` (`gs.a`, the NBT `SleepTimer`), not health: the card's
+/// "damage tint" label is recorded as a discrepancy by the C01 audit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SleepTint {
+    timer: i32,
+    factor: f32,
+    alpha: i32,
+    color: u32,
+}
+
+impl SleepTint {
+    #[must_use]
+    pub const fn timer(&self) -> i32 {
+        self.timer
+    }
+
+    /// Native draw gate `dc.P() > 0`.
+    #[must_use]
+    pub const fn visible(&self) -> bool {
+        self.timer > 0
+    }
+
+    #[must_use]
+    pub const fn factor(&self) -> f32 {
+        self.factor
+    }
+
+    #[must_use]
+    pub const fn alpha(&self) -> i32 {
+        self.alpha
+    }
+
+    /// Packed ARGB `(alpha<<24)|1052704`.
+    #[must_use]
+    pub const fn color(&self) -> u32 {
+        self.color
+    }
+
+    /// Native `ub.a` channel split, in `glColor4f(r, g, b, a)` order.
+    #[must_use]
+    pub fn color_rgba(&self) -> [f32; 4] {
+        let channel = |shift: u32| ((self.color >> shift) & 255) as f32 / F32_CHANNEL_MAX;
+        [channel(16), channel(8), channel(0), channel(24)]
+    }
+
+    /// Full-screen solid rect (`ub.a(0, 0, width, height, color)`).
+    pub fn vertices(&self, width: f32, height: f32) -> Result<[P4dVertex; 6], HudOverlayError> {
+        validate_viewport(width, height)?;
+        Ok(p4d_quad(width, height, [[0.0; 2]; 4], self.color_rgba()))
+    }
+}
+
+/// Native sleep-tint state for a `SleepTimer` value.
+///
+/// The formula is exact: `f=(float)t/100.0f; if(f>1)f=1.0f-(float)(t-100)/10.0f;
+/// alpha=(int)(220.0f*f); color=(alpha<<24)|1052704`. The timer is limited to
+/// the reachable `0..=110`; anything else is rejected instead of silently
+/// producing the Java overflow behavior the pinned client never reaches.
+pub fn sleep_tint(timer: i32) -> Result<SleepTint, HudOverlayError> {
+    if timer < 0 {
+        return Err(HudOverlayError::Negative {
+            field: "sleep timer",
+        });
+    }
+    if timer > SLEEP_TIMER_MAX {
+        return Err(HudOverlayError::OutOfRange {
+            field: "sleep timer",
+        });
+    }
+    let mut factor = timer as f32 / F32_HUNDRED;
+    // fcmpl/ifle: NaN is not > 1 and would skip the adjustment.
+    if factor > F32_ONE {
+        let wake = (timer - 100) as f32;
+        factor = F32_ONE - wake / F32_TEN;
+    }
+    let scaled = F32_SLEEP_SCALE * factor;
+    // Java f2i truncates toward zero; every value here is in 0..=220.
+    let alpha = scaled as i32;
+    let color = ((alpha as u32) << 24) | SLEEP_TINT_RGB;
+    Ok(SleepTint {
+        timer,
+        factor,
+        alpha,
+        color,
+    })
+}
+
+/// `uq.a(IIIF)V` hotbar stack popup transform.
+///
+/// Native order: `anim=(float)iz.b-partial`; when `anim > 0` push, translate
+/// to `(x+8, y+12)`, scale `(1/factor, (factor+1)/2, 1)` with
+/// `factor=1.0f+anim/5.0f`, translate back, draw the stack, pop, then draw
+/// the unscaled count/durability overlay.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ItemNamePopup {
+    anim: f32,
+    factor: Option<f32>,
+    scale_x: Option<f32>,
+    scale_y: Option<f32>,
+    anchor: [f32; 2],
+}
+
+impl ItemNamePopup {
+    #[must_use]
+    pub const fn anim(&self) -> f32 {
+        self.anim
+    }
+
+    /// Whether the native `anim > 0` branch pushed the matrix.
+    #[must_use]
+    pub const fn pushed(&self) -> bool {
+        self.factor.is_some()
+    }
+
+    #[must_use]
+    pub const fn factor(&self) -> Option<f32> {
+        self.factor
+    }
+
+    #[must_use]
+    pub const fn scale_x(&self) -> Option<f32> {
+        self.scale_x
+    }
+
+    #[must_use]
+    pub const fn scale_y(&self) -> Option<f32> {
+        self.scale_y
+    }
+
+    #[must_use]
+    pub const fn anchor(&self) -> [f32; 2] {
+        self.anchor
+    }
+
+    /// `T(anchor) * S * T(-anchor)` applied to one logical point.
+    ///
+    /// The pinned tables pin only the scale components, so this uses the
+    /// direct `anchor + (p - anchor) * scale` form rather than reproducing
+    /// GL's f32 matrix-composition rounding.
+    #[must_use]
+    pub fn transform(&self, point: [f32; 2]) -> [f32; 2] {
+        match (self.scale_x, self.scale_y) {
+            (Some(scale_x), Some(scale_y)) => [
+                self.anchor[0] + (point[0] - self.anchor[0]) * scale_x,
+                self.anchor[1] + (point[1] - self.anchor[1]) * scale_y,
+            ],
+            _ => point,
+        }
+    }
+
+    /// Transformed icon rectangle `[x, y, width, height]`; unchanged when the
+    /// popup is not pushed.
+    #[must_use]
+    pub fn icon_rect(&self, rect: [f32; 4]) -> [f32; 4] {
+        if !self.pushed() {
+            return rect;
+        }
+        let top_left = self.transform([rect[0], rect[1]]);
+        let bottom_right = self.transform([rect[0] + rect[2], rect[1] + rect[3]]);
+        [
+            top_left[0],
+            top_left[1],
+            bottom_right[0] - top_left[0],
+            bottom_right[1] - top_left[1],
+        ]
+    }
+}
+
+/// Native anchor `(x+8, y+12)` for `x=width/2-90+20*slot+2`, `y=height-19`,
+/// with Java integer division and 32-bit int math.
+pub fn item_name_anchor(width: u32, height: u32, slot: i32) -> Result<[f32; 2], HudOverlayError> {
+    if !(0..=8).contains(&slot) {
+        return Err(HudOverlayError::SlotOutOfRange { slot });
+    }
+    let width = i32::try_from(width).map_err(|_| HudOverlayError::OutOfRange {
+        field: "viewport width",
+    })?;
+    let height = i32::try_from(height).map_err(|_| HudOverlayError::OutOfRange {
+        field: "viewport height",
+    })?;
+    let x = width / 2 - 90 + 20 * slot + 2;
+    let y = height - 16 - 3;
+    Ok([(x + 8) as f32, (y + 12) as f32])
+}
+
+/// Popup state for one hotbar slot at `time = iz.b` and the frame partial tick.
+pub fn item_name_popup(
+    time: i32,
+    partial: f32,
+    width: u32,
+    height: u32,
+    slot: i32,
+) -> Result<ItemNamePopup, HudOverlayError> {
+    if !(0..=ITEM_POPUP_MAX).contains(&time) {
+        return Err(HudOverlayError::OutOfRange {
+            field: "item popup time",
+        });
+    }
+    validate_unit("partial tick", partial)?;
+    let anchor = item_name_anchor(width, height, slot)?;
+    let anim = time as f32 - partial;
+    let (factor, scale_x, scale_y) = if anim > 0.0 {
+        let factor = F32_ONE + anim / F32_FIVE;
+        (
+            Some(factor),
+            Some(F32_ONE / factor),
+            Some((factor + F32_ONE) / F32_TWO),
+        )
+    } else {
+        (None, None, None)
+    };
+    Ok(ItemNamePopup {
+        anim,
+        factor,
+        scale_x,
+        scale_y,
+        anchor,
+    })
+}
+
+/// Native per-stack popup counter model (`iz.b`): a hotbar switch restarts it
+/// at 40 and `iz.a(fd,sn,int,boolean)` decrements it once per tick.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HotbarPopup {
+    slot: u8,
+    time: i32,
+}
+
+impl HotbarPopup {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self { slot: 0, time: 0 }
+    }
+
+    #[must_use]
+    pub const fn slot(&self) -> u8 {
+        self.slot
+    }
+
+    #[must_use]
+    pub const fn time(&self) -> i32 {
+        self.time
+    }
+
+    /// One tick for the selected slot; a switch returns 40, otherwise the
+    /// counter decays by one. Slots above 8 are clamped like the hotbar.
+    pub fn tick(&mut self, selected: u8) -> i32 {
+        let selected = selected.min(8);
+        if selected != self.slot {
+            self.slot = selected;
+            self.time = ITEM_POPUP_MAX;
+        } else if self.time > 0 {
+            self.time -= 1;
+        }
+        self.time
     }
 }
 
@@ -490,5 +1057,444 @@ mod tests {
         // the compared id is the parameter, not a hard-coded 86
         assert!(!pumpkin_blur_visible(false, Some(86), 87));
         assert!(pumpkin_blur_visible(false, Some(87), 87));
+    }
+}
+
+/// PRESENT-006-A01: raw-bit comparison with the bytecode-derived C01 tables.
+#[cfg(test)]
+mod p4d_tests {
+    use std::collections::BTreeSet;
+    use std::mem::{align_of, offset_of, size_of};
+
+    use super::*;
+
+    const PORTAL: &str = include_str!("../../../tests/fixtures/hud_p4d/portal.tsv");
+    const DAMAGE: &str = include_str!("../../../tests/fixtures/hud_p4d/damage.tsv");
+    const ITEM_NAME: &str = include_str!("../../../tests/fixtures/hud_p4d/item_name.tsv");
+
+    /// Strict data rows: the first line must carry `magic`, every other
+    /// comment starts with `#`, no blank rows, tab separated fields.
+    fn rows<'a>(text: &'a str, magic: &str) -> Vec<Vec<&'a str>> {
+        let mut lines = text.lines();
+        let header = lines.next().expect("fixture header");
+        assert!(header.starts_with(magic), "magic {magic:?} in {header:?}");
+        let mut rows = Vec::new();
+        for line in lines {
+            if line.starts_with('#') {
+                continue;
+            }
+            assert!(!line.is_empty(), "no blank rows");
+            rows.push(line.split('\t').collect());
+        }
+        rows
+    }
+
+    fn hex32(field: &str) -> u32 {
+        assert_eq!(field.len(), 8, "8 hex digits in {field:?}");
+        assert!(
+            field
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+            "lowercase hex in {field:?}"
+        );
+        u32::from_str_radix(field, 16).expect("hex bits")
+    }
+
+    fn hex64(field: &str) -> u64 {
+        assert_eq!(field.len(), 16, "16 hex digits in {field:?}");
+        assert!(
+            field
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+            "lowercase hex in {field:?}"
+        );
+        u64::from_str_radix(field, 16).expect("hex bits")
+    }
+
+    fn canonical_i32(field: &str) -> i32 {
+        let value: i32 = field.parse().expect("i32 field");
+        assert_eq!(value.to_string(), field, "canonical integer {field:?}");
+        value
+    }
+
+    #[test]
+    fn portal_table_matches_raw_bits() {
+        let rows = rows(PORTAL, "#HUD_P4D_PORTAL 1 ");
+        assert_eq!(rows.len(), 6);
+        let mut seen = BTreeSet::new();
+        for row in rows {
+            assert_eq!(row.len(), 4, "portal row {row:?}");
+            let f: f32 = row[0].parse().expect("canonical f text");
+            let f_bits = hex32(row[1]);
+            assert_eq!(f.to_bits(), f_bits, "f text and bits differ for {f:?}");
+            assert!(seen.insert(f_bits), "duplicate f row");
+            assert_eq!(
+                portal_alpha(f).to_bits(),
+                hex32(row[2]),
+                "alpha differs for f={f:?}"
+            );
+            assert_eq!(PORTAL_QUAD_Z.to_bits(), hex64(row[3]), "z bits");
+        }
+    }
+
+    #[test]
+    fn damage_table_matches_raw_bits() {
+        let rows = rows(DAMAGE, "#HUD_P4D_DAMAGE 1 ");
+        assert_eq!(rows.len(), (SLEEP_TIMER_MAX + 1) as usize);
+        for (index, row) in rows.iter().enumerate() {
+            assert_eq!(row.len(), 4, "damage row {row:?}");
+            let timer = canonical_i32(row[0]);
+            assert_eq!(timer, index as i32, "timers are consecutive from 0");
+            let tint = sleep_tint(timer).expect("reachable timer");
+            assert_eq!(tint.timer(), timer);
+            assert_eq!(tint.visible(), timer > 0, "native gate dc.P() > 0");
+            assert_eq!(
+                tint.factor().to_bits(),
+                hex32(row[1]),
+                "factor bits at {timer}"
+            );
+            assert_eq!(tint.alpha(), canonical_i32(row[2]), "alpha at {timer}");
+            assert_eq!(tint.color(), hex32(row[3]), "color bits at {timer}");
+        }
+    }
+
+    #[test]
+    fn item_name_table_matches_raw_bits() {
+        let rows = rows(ITEM_NAME, "#HUD_P4D_ITEM_NAME 1 ");
+        assert_eq!(rows.len(), 5);
+        for row in rows {
+            assert_eq!(row.len(), 9, "item-name row {row:?}");
+            let time = canonical_i32(row[0]);
+            assert_eq!(hex32(row[1]), 0.0f32.to_bits(), "partial is pinned 0");
+            let popup = item_name_popup(time, 0.0, 320, 240, 0).expect("pinned geometry");
+            assert_eq!(popup.anim().to_bits(), hex32(row[2]), "anim bits at {time}");
+            assert_eq!(
+                u32::from(popup.pushed()),
+                canonical_i32(row[3]) as u32,
+                "pushed flag at {time}"
+            );
+            let scale = &row[4..7];
+            if popup.pushed() {
+                assert_eq!(popup.factor().unwrap().to_bits(), hex32(scale[0]));
+                assert_eq!(popup.scale_x().unwrap().to_bits(), hex32(scale[1]));
+                assert_eq!(popup.scale_y().unwrap().to_bits(), hex32(scale[2]));
+            } else {
+                assert_eq!(*scale, ["-", "-", "-"], "no scale when not pushed");
+            }
+            let anchor = popup.anchor();
+            assert_eq!(anchor[0].to_bits(), hex32(row[7]), "anchor x");
+            assert_eq!(anchor[1].to_bits(), hex32(row[8]), "anchor y");
+        }
+    }
+
+    #[test]
+    fn every_pinned_alpha_is_load_bearing() {
+        for row in rows(PORTAL, "#HUD_P4D_PORTAL 1 ") {
+            let f: f32 = row[0].parse().unwrap();
+            let pinned = hex32(row[2]);
+            assert_ne!(
+                portal_alpha(f).to_bits() ^ 1,
+                pinned,
+                "bit flip must differ"
+            );
+        }
+        for row in rows(DAMAGE, "#HUD_P4D_DAMAGE 1 ") {
+            let tint = sleep_tint(canonical_i32(row[0])).unwrap();
+            assert_ne!(tint.alpha() ^ 1, canonical_i32(row[2]));
+            assert_ne!(tint.color() ^ 1, hex32(row[3]));
+        }
+        for row in rows(ITEM_NAME, "#HUD_P4D_ITEM_NAME 1 ") {
+            let popup = item_name_popup(canonical_i32(row[0]), 0.0, 320, 240, 0).unwrap();
+            assert_ne!(popup.anim().to_bits() ^ 1, hex32(row[2]));
+            if popup.pushed() {
+                assert_ne!(popup.scale_x().unwrap().to_bits() ^ 1, hex32(row[5]));
+            }
+        }
+    }
+
+    #[test]
+    fn portal_state_rejects_invalid_times_atomically() {
+        let mut overlay = PortalOverlay::from_times(0.25, 0.5).unwrap();
+        let before = overlay;
+        for (previous, current) in [
+            (f32::NAN, 0.5),
+            (0.5, f32::INFINITY),
+            (-0.1, 0.5),
+            (0.5, 1.1),
+        ] {
+            assert!(overlay.set_times(previous, current).is_err());
+            assert_eq!(overlay, before, "rejected input must not change state");
+        }
+        overlay.set_times(0.75, 1.0).unwrap();
+        assert_eq!(overlay.previous().to_bits(), 0.75f32.to_bits());
+        assert_eq!(overlay.current().to_bits(), 1.0f32.to_bits());
+        assert_eq!(
+            PortalOverlay::from_times(f32::NAN, 0.0),
+            Err(HudOverlayError::NonFinite {
+                field: "portal previous time"
+            })
+        );
+    }
+
+    #[test]
+    fn portal_time_tick_matches_the_native_order() {
+        let mut overlay = PortalOverlay::new();
+        for tick in 1..=81 {
+            overlay.tick(true);
+            if tick == 1 {
+                assert_eq!(overlay.current().to_bits(), 0.0125f32.to_bits());
+                assert_eq!(overlay.previous().to_bits(), 0.0f32.to_bits());
+            }
+        }
+        // f32 accumulation reaches the 1.0 cap on the 81st contacting tick,
+        // the same crossing pinned by `portal_runtime`.
+        assert_eq!(overlay.current().to_bits(), 1.0f32.to_bits());
+        overlay.tick(true);
+        assert_eq!(overlay.current().to_bits(), 1.0f32.to_bits());
+        for _ in 0..20 {
+            overlay.tick(false);
+        }
+        assert_eq!(overlay.current().to_bits(), 0.0f32.to_bits());
+        for _ in 0..5 {
+            overlay.tick(false);
+        }
+        assert_eq!(overlay.current().to_bits(), 0.0f32.to_bits());
+    }
+
+    #[test]
+    fn portal_interpolation_uses_the_f32_call_site_order() {
+        let overlay = PortalOverlay::from_times(0.5, 1.0).unwrap();
+        assert_eq!(overlay.interpolated_time(0.0).unwrap(), 0.5);
+        assert_eq!(overlay.interpolated_time(1.0).unwrap(), 1.0);
+        let expected = 0.5f32 + (1.0f32 - 0.5) * 0.25;
+        assert_eq!(
+            overlay.interpolated_time(0.25).unwrap().to_bits(),
+            expected.to_bits()
+        );
+        assert!(overlay.interpolated_time(f32::NAN).is_err());
+        assert!(overlay.interpolated_time(1.5).is_err());
+    }
+
+    #[test]
+    fn portal_alpha_is_a_bounded_monotone_fade() {
+        let mut previous = portal_alpha(0.0);
+        assert_eq!(previous.to_bits(), 0.2f32.to_bits());
+        for step in 1..=1000 {
+            let f = step as f32 / 1000.0;
+            let alpha = portal_alpha(f);
+            assert!((0.0..=1.0).contains(&alpha), "alpha stays a fraction");
+            assert!(alpha >= previous, "the fade never rises above native");
+            previous = alpha;
+        }
+        assert_eq!(portal_alpha(1.0).to_bits(), 1.0f32.to_bits());
+    }
+
+    #[test]
+    fn portal_zero_time_closes_the_gate_but_alpha_stays_pinned() {
+        let overlay = PortalOverlay::new();
+        assert_eq!(overlay.alpha(0.0).unwrap(), None);
+        // f = 0 is below 1, so the transform still runs: 0^4*0.8+0.2 = 0.2.
+        assert_eq!(portal_alpha(0.0).to_bits(), 0.2f32.to_bits());
+        // NaN is not < 1 (fcmpg): the transform is skipped.
+        assert!(portal_alpha(f32::NAN).is_nan());
+    }
+
+    #[test]
+    fn portal_uv_uses_the_terrain_tile_grid() {
+        let uv = TerrainUv::from_tile(14).unwrap();
+        assert_eq!(uv.u0, 14.0f32 / 16.0);
+        assert_eq!(uv.v0, 0.0);
+        assert_eq!(uv.u1, 15.0f32 / 16.0);
+        assert_eq!(uv.v1, 1.0f32 / 16.0);
+        let row = TerrainUv::from_tile(16).unwrap();
+        assert_eq!(
+            (row.u0, row.v0, row.u1, row.v1),
+            (0.0, 1.0f32 / 16.0, 1.0f32 / 16.0, 2.0f32 / 16.0)
+        );
+        let last = TerrainUv::from_tile(255).unwrap();
+        assert_eq!(
+            (last.u0, last.v0, last.u1, last.v1),
+            (15.0 / 16.0, 15.0 / 16.0, 1.0, 1.0)
+        );
+    }
+
+    #[test]
+    fn portal_tile_outside_the_atlas_is_rejected() {
+        for tile in [-1, 256, i32::MIN, i32::MAX] {
+            assert_eq!(
+                TerrainUv::from_tile(tile),
+                Err(HudOverlayError::OutOfRange {
+                    field: "terrain tile"
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn portal_vertices_keep_native_corner_and_uv_order() {
+        let overlay = PortalOverlay::from_times(1.0, 1.0).unwrap();
+        let vertices = overlay
+            .vertices(320.0, 240.0, 14, 0.0)
+            .unwrap()
+            .expect("f > 0");
+        assert_eq!(vertices[0].position, [0.0, 240.0]);
+        assert_eq!(vertices[0].uv, [14.0f32 / 16.0, 1.0f32 / 16.0]);
+        assert_eq!(vertices[1].position, [320.0, 240.0]);
+        assert_eq!(vertices[1].uv, [15.0f32 / 16.0, 1.0f32 / 16.0]);
+        assert_eq!(vertices[2].position, [320.0, 0.0]);
+        assert_eq!(vertices[2].uv, [15.0f32 / 16.0, 0.0]);
+        assert_eq!(vertices[5].position, [0.0, 0.0]);
+        assert_eq!(vertices[5].uv, [14.0f32 / 16.0, 0.0]);
+        assert_eq!(vertices[3], vertices[0], "shared first triangle corner");
+        assert_eq!(vertices[4], vertices[2], "shared last triangle corner");
+        assert_eq!(vertices[0].color, [1.0, 1.0, 1.0, 1.0]);
+        assert!(overlay.vertices(0.0, 0.0, 0, 0.0).unwrap().is_some());
+        assert_eq!(
+            overlay.vertices(f32::NAN, 1.0, 0, 0.0),
+            Err(HudOverlayError::NonFinite {
+                field: "overlay width"
+            })
+        );
+        assert!(overlay.vertices(1.0, 1.0, -1, 0.0).is_err());
+    }
+
+    #[test]
+    fn sleep_tint_rejects_unreachable_timers() {
+        assert_eq!(
+            sleep_tint(-1),
+            Err(HudOverlayError::Negative {
+                field: "sleep timer"
+            })
+        );
+        assert_eq!(
+            sleep_tint(SLEEP_TIMER_MAX + 1),
+            Err(HudOverlayError::OutOfRange {
+                field: "sleep timer"
+            })
+        );
+        assert!(!sleep_tint(0).unwrap().visible());
+        assert!(sleep_tint(1).unwrap().visible());
+        // The gate is the timer; 110 draws a fully transparent rect.
+        assert!(sleep_tint(SLEEP_TIMER_MAX).unwrap().visible());
+        assert_eq!(sleep_tint(SLEEP_TIMER_MAX).unwrap().alpha(), 0);
+    }
+
+    #[test]
+    fn sleep_tint_color_channels_match_the_native_argb_split() {
+        let tint = sleep_tint(100).unwrap();
+        assert_eq!(tint.factor().to_bits(), 1.0f32.to_bits());
+        assert_eq!(tint.alpha(), 220);
+        assert_eq!(tint.color(), 0xdc10_1020);
+        assert_eq!(
+            tint.color_rgba(),
+            [
+                16.0f32 / 255.0,
+                16.0f32 / 255.0,
+                32.0f32 / 255.0,
+                220.0f32 / 255.0
+            ]
+        );
+        let vertices = tint.vertices(320.0, 240.0).unwrap();
+        assert_eq!(vertices[0].position, [0.0, 240.0]);
+        assert_eq!(vertices[0].uv, [0.0, 0.0]);
+        assert_eq!(vertices[0].color, tint.color_rgba());
+        assert_eq!(vertices[3], vertices[0]);
+        assert_eq!(vertices[4], vertices[2]);
+        assert!(tint.vertices(f32::INFINITY, 1.0).is_err());
+    }
+
+    #[test]
+    fn item_anchor_moves_twenty_pixels_per_slot() {
+        for slot in 0..9 {
+            let anchor = item_name_anchor(320, 240, slot).unwrap();
+            assert_eq!(anchor, [(80 + 20 * slot) as f32, 233.0]);
+        }
+        assert_eq!(
+            item_name_anchor(320, 240, -1),
+            Err(HudOverlayError::SlotOutOfRange { slot: -1 })
+        );
+        assert_eq!(
+            item_name_anchor(320, 240, 9),
+            Err(HudOverlayError::SlotOutOfRange { slot: 9 })
+        );
+    }
+
+    #[test]
+    fn item_popup_rejects_invalid_inputs() {
+        for time in [-1, ITEM_POPUP_MAX + 1] {
+            assert_eq!(
+                item_name_popup(time, 0.0, 320, 240, 0),
+                Err(HudOverlayError::OutOfRange {
+                    field: "item popup time"
+                })
+            );
+        }
+        for partial in [f32::NAN, f32::INFINITY, -0.5, 1.5] {
+            assert!(item_name_popup(0, partial, 320, 240, 0).is_err());
+        }
+    }
+
+    #[test]
+    fn item_popup_transform_is_identity_without_animation() {
+        let popup = item_name_popup(0, 0.0, 320, 240, 0).unwrap();
+        assert!(!popup.pushed());
+        assert_eq!(popup.factor(), None);
+        assert_eq!(popup.transform([72.0, 221.0]), [72.0, 221.0]);
+        assert_eq!(
+            popup.icon_rect([72.0, 221.0, 16.0, 16.0]),
+            [72.0, 221.0, 16.0, 16.0]
+        );
+    }
+
+    #[test]
+    fn item_popup_scales_around_the_anchor() {
+        let popup = item_name_popup(ITEM_POPUP_MAX, 0.0, 320, 240, 0).unwrap();
+        assert!(popup.pushed());
+        assert_eq!(popup.transform(popup.anchor()), popup.anchor());
+        let corner = [72.0, 221.0];
+        let expected = [
+            80.0f32 + (corner[0] - 80.0) * popup.scale_x().unwrap(),
+            233.0f32 + (corner[1] - 233.0) * popup.scale_y().unwrap(),
+        ];
+        assert_eq!(popup.transform(corner), expected);
+        let rect = popup.icon_rect([72.0, 221.0, 16.0, 16.0]);
+        assert_eq!(rect[0], expected[0]);
+        assert_eq!(rect[1], expected[1]);
+        assert!(rect[2] < 16.0 && rect[3] > 16.0);
+    }
+
+    #[test]
+    fn hotbar_popup_restarts_on_switch_and_decays_one_per_tick() {
+        let mut popup = HotbarPopup::new();
+        assert_eq!(popup.tick(0), 0, "no switch and no animation");
+        assert_eq!(popup.tick(3), ITEM_POPUP_MAX);
+        assert_eq!(popup.tick(3), ITEM_POPUP_MAX - 1);
+        for _ in 0..(ITEM_POPUP_MAX - 1) {
+            popup.tick(3);
+        }
+        assert_eq!(popup.time(), 0);
+        assert_eq!(popup.tick(3), 0);
+        assert_eq!(popup.tick(4), ITEM_POPUP_MAX);
+        assert_eq!(popup.slot(), 4);
+        // Out-of-range slots clamp like the nine-slot hotbar.
+        assert_eq!(popup.tick(200), ITEM_POPUP_MAX);
+        assert_eq!(popup.slot(), 8);
+    }
+
+    #[test]
+    fn p4d_vertex_is_a_32_byte_rgba_layout() {
+        assert_eq!(size_of::<P4dVertex>(), 32);
+        assert_eq!(align_of::<P4dVertex>(), 4);
+        assert_eq!(offset_of!(P4dVertex, position), 0);
+        assert_eq!(offset_of!(P4dVertex, uv), 8);
+        assert_eq!(offset_of!(P4dVertex, color), 16);
+        let vertex = P4dVertex {
+            position: [1.0, 2.0],
+            uv: [3.0, 4.0],
+            color: [5.0, 6.0, 7.0, 8.0],
+        };
+        let bytes = bytemuck::bytes_of(&vertex);
+        assert_eq!(bytes.len(), size_of::<P4dVertex>());
+        assert_eq!(bytemuck::from_bytes::<P4dVertex>(bytes), &vertex);
     }
 }
