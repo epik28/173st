@@ -1,5 +1,75 @@
 # Отчёт Gemini / agy
 
+## MODULARIZE-001-M2-save (2026-12-16)
+
+- Задача: MODULARIZE-001-M2-save (M2-cleanup волны MODULARIZE-001),
+  исполнитель M2 только для `save_ui.rs`. Worktree
+  `/home/andrew/173st/m2-save`, ветка `agents/m2-save`, база `04b7431`
+  (`codex/verification` после M1/M1b-разреза). Модель Muse Ember 1.1 Free
+  (opencode), без делегирования. Чужие worktree/refs/status не трогались;
+  `config/local.toml` присутствует. Прочитаны полностью
+  `docs/tasks/MODULARIZE-001.md`, `AGENTS.md`, `docs/workflow.md`.
+- **SHA коммита с кодом: `9540df8cc467890d12f31855ccbb7ba280526c1a`**
+  (`MODULARIZE-001-M2-save: explicit imports and minimal visibility in save_ui.rs`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Владение: только `crates/beta-viewer/src/save_ui.rs` плюс эта запись.
+  `main.rs`, другие модули, фикстуры и docs не менялись.
+- Что изменено (move-only, поведение не менялось; diff 6+/6− в одном файле):
+  - `use crate::*;` заменён явными импортами ровно того, что модуль
+    использует: `crate::{App, world_create}`,
+    `beta_core::items::Inventory`, `beta_viewer::loader`,
+    `std::{collections::BTreeMap, fs}`. Остальные пути уже были полными
+    (`beta_viewer::player_inventory_save::…`, `std::path::…`,
+    `std::time::…`, локальные `use` внутри linux-блока). Прямые импорты
+    clippy `-D warnings` не сломали: импорты `main.rs` не осиротели
+    (`Inventory`/`BTreeMap`/`loader`/`world_create` там ещё используются,
+    а `fs` — остальными wildcard-модулями и тестами).
+  - Видимость сужена в 2 местах: `save_level_long` и
+    `App::save_disposable_copy_inner`: `pub(crate)` → private (rustfmt
+    после сужения свёл сигнатуру `save_level_long` в одну строку).
+    Остальные 4 `pub(crate)`-элемента проверены по одному
+    временно-приватной пробой с
+    `cargo check --locked --offline -p beta-viewer --all-targets`,
+    файл после каждой пробы восстанавливался побайтово: `viewer_player_save_state`,
+    `verify_source_pins`, `parse_region_coords` дали exit 101 (E0603,
+    потребитель — test re-export в `main.rs` и `viewer_save_tests`),
+    `save_disposable_copy` — exit 101 (E0624, потребитель — `input.rs`);
+    пробы `save_level_long`/`save_disposable_copy_inner` дали exit 0.
+  - Мёртвых импортов нет (clippy чист); байт-идентичных дубликатов
+    локальных helpers нет (`grep` по именам четырёх функций вне
+    `save_ui.rs` находит только тест в `main.rs`), поэтому удалять нечего.
+  - Тесты остаются в `mod viewer_save_tests` `main.rs` без переименования:
+    `player_state_uses_saved_eye_point_and_clamps_scalars`,
+    `verify_source_pins_accepts_matching_world_and_rejects_changes`
+    (второй также проверяет `parse_region_coords`). Их перенос в
+    собственный `#[cfg(test)]`-блок этого модуля требует удаления из
+    `main.rs`, который вне владения M2-save (тот же приём, что в принятых
+    M2-atlas/M2-render/M2-tickworld); своего тестового блока не добавлялось.
+  - Логика не менялась.
+- Точные команды и результаты (все в `/home/andrew/173st/m2-save`):
+  - `cargo test --locked --offline -p beta-viewer --all-targets` → **PASS**
+    (exit 0): lib `173 passed`, binary `292 passed; 0 failed; 3 ignored`,
+    остальные targets ok, суммарно 0 failed;
+  - `cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings`
+    → **PASS** (exit 0, 0 предупреждений);
+  - `cargo fmt --all -- --check` → **PASS** (exit 0);
+  - `git diff --check` → **PASS** (exit 0);
+  - промежуточно: 6 проб сужения видимости → exit 101 ×4, exit 0 ×2
+    (см. выше); `cargo check --locked --offline -p beta-viewer --all-targets`
+    на baseline и на финальном import-блоке → PASS;
+  - полный `python3 tools/check.py` намеренно не запускался (запрещён
+    назначением).
+- Ограничения: достигнут минимально возможный при текущем расположении
+  тестов уровень видимости. После распределения тестов (шаг A16)
+  кандидатны на сужение до private — `viewer_player_save_state`,
+  `verify_source_pins`, `parse_region_coords` (сейчас нужны
+  `viewer_save_tests` в `main.rs` через test re-export); `save_disposable_copy`
+  останется `pub(crate)` из-за `input.rs`. В этой сессии тесты не двигались
+  по владению, см. выше.
+- Следующий шаг: координатору принять `9540df8cc467890d12f31855ccbb7ba280526c1a`
+  и этот handoff; далее M2-cleanup остальных модулей своими исполнителями,
+  а перенос save-тестов — в последовательном шаге распределения тестов.
+
 ## MODULARIZE-001-M2-render (2026-12-16)
 
 - Задача: MODULARIZE-001-M2-render (M2-cleanup волны MODULARIZE-001),
