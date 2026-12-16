@@ -1,5 +1,163 @@
 # Отчёт Codex
 
+## UI-PIXEL-PARITY-001-C02 — финальный парный прогон GUI1/GUI3 и закрытие (эта сессия)
+
+- Задача: `UI-PIXEL-PARITY-001-C02` только. Worktree
+  `/home/andrew/173st/ui-pixel-c02`, ветка `agents/ui-pixel-c02`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. Предпосылки C01
+  (policy v2, comparator, inventory capture) и A01 (in-game GUI scale из
+  закреплённой настройки) приняты и не переоткрывались; fixtures и policy v2
+  не менялись. Чужие worktree/refs/status не трогались.
+  `docs/tasks/status/codex.json` не менялся: записи UI-PIXEL-PARITY-001 в
+  `docs/tasks/queue.json` этого worktree нет.
+- **SHA коммита с кодом/тестами: `04ee1ca2bfa47fa3f2e317f230b5fd2ef2542d27`**
+  (`UI-PIXEL-PARITY-001-C02: pinned in-game GUI scale in viewer smoke`); этот
+  handoff зафиксирован следующим коммитом, его SHA выводится из HEAD.
+- Прочитаны полностью: `docs/tasks/UI-PIXEL-PARITY-001.md` (секция C02),
+  C01 handoff (`git show d98277f:docs/handoffs/codex.md`: handoff-коммит C01 не
+  входит в историю этого worktree, код C01 присутствует через `5c9360b`),
+  A01 handoff в `docs/handoffs/agy.md`, `AGENTS.md`, `docs/workflow.md`.
+  `config/local.toml` присутствует. JAR SHA до/после:
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`
+  (1465375 байт).
+
+### Файлы
+
+- `tools/viewer_smoke.py` — `ingame_profile(width, height, setting=0)` теперь
+  считает scale нативным `qq` (`gui_scale`) от закреплённой настройки, а не
+  только auto; setting 0 сохраняет прежний auto-путь. `capture_inventory_screen`
+  передаёт `BETA_MENU_GUI_SCALE`, `ingame_gui_scale_source` описывает
+  setting-путь.
+- `tests/python/test_viewer_smoke.py` — новый
+  `test_ingame_profile_uses_pinned_gui_setting`: 854x480/1 → 1,
+  1280x720/3 → 3, 854x480/3 → 2 (setting — верхняя граница), setting 0 → auto 2.
+- этот handoff.
+
+### Команды и результаты
+
+```text
+cargo build --locked --offline -p beta-viewer
+  → Finished dev profile in 1m 20s
+python3 -m unittest tests.python.test_viewer_smoke -v
+  → Ran 11 tests ... OK
+python3 -m unittest tests.python.test_menu_pixel_parity tests.python.test_viewer_smoke tests.python.test_native_ui_capture -v
+  → Ran 49 tests in 4.883s ... OK (48 C01 + 1 новый)
+
+env -u WAYLAND_DISPLAY xvfb-run -a -s '-screen 0 1400x900x24' \
+  python3 tools/oracle/native_world_frame_capture.py --profile 1280x720-gui3 \
+  --save-fixture tests/fixtures/ui_parity/ui_saves.json --screen inventory \
+  --runtime artifacts/ui-pixel-parity/gui3/native-runtime \
+  --output artifacts/ui-pixel-parity/gui3/native \
+  --emit-prism artifacts/ui-pixel-parity/gui3/rust-prism
+  → PASS: native inventory 4ea7330ba65ca4d9c6da02303e354d79ec920c0bbced6109d9099887ade47079 profile=1280x720-gui3
+    attempt 2; attempt 1 отклонён ImageMagick import race (записан в
+    rejected_attempts); actual_viewport_window 1280x720 at (0,0);
+    bad_file_descriptor_in_log=false; chrome 1.0 (4484/4484);
+    HUD hotbar 1.0 (1444/1444); inventory-1/2 идентичны в region union
+    (0 различающихся из 173844); escape_returns_hud=true; guiScale 3;
+    en_US; TZ=UTC в окружении запуска (в манифесте TZ=None, policy это
+    допускает)
+
+cd artifacts/ui-pixel-parity/work/gui3
+env -u WAYLAND_DISPLAY TZ=UTC BETA_MENU_WINDOW_SIZE=1280x720 BETA_MENU_GUI_SCALE=3 \
+  xvfb-run -a -s '-screen 0 1400x900x24' \
+  python3 /home/andrew/173st/ui-pixel-c02/tools/viewer_smoke.py \
+  --binary /home/andrew/173st/ui-pixel-c02/target/debug/beta-viewer \
+  --in-game-screen inventory --output rust
+  → exit 0: game_window_size 1280x720, ingame_gui_scale 3, logical_size
+    [427,240], inventory-1/2 SHA b24d72c1c4b7d3e463fd2fdcccd81f5e8763e97eb8e51673364ecd23ca67997e
+    (идентичны), stability в region union 0 differing, chrome/HUD 1.0,
+    escape_returns_hud true
+
+env -u WAYLAND_DISPLAY xvfb-run -a -s '-screen 0 1400x900x24' \
+  python3 tools/oracle/native_world_frame_capture.py --profile 854x480-gui1 \
+  --save-fixture tests/fixtures/ui_parity/ui_saves.json --screen inventory \
+  --runtime artifacts/ui-pixel-parity/gui1/native-runtime \
+  --output artifacts/ui-pixel-parity/gui1/native \
+  --emit-prism artifacts/ui-pixel-parity/gui1/rust-prism
+  → PASS: native inventory ae6b4cb477bcd6a824f00a664aaa4a3680a4dd08aa262ce944f831586ff5fafa profile=854x480-gui1
+    attempt 1; rejected_attempts пуст; actual_viewport_window 854x480 at
+    (0,0); bad_file_descriptor_in_log=false; chrome 1.0 (4484/4484);
+    HUD hotbar 1.0 (1444/1444); inventory-1/2 идентичны в region union
+    (0 из 19316); escape_returns_hud=true; guiScale 1; en_US
+
+cd artifacts/ui-pixel-parity/work/gui1
+env -u WAYLAND_DISPLAY TZ=UTC BETA_MENU_WINDOW_SIZE=854x480 BETA_MENU_GUI_SCALE=1 \
+  xvfb-run -a -s '-screen 0 1400x900x24' \
+  python3 /home/andrew/173st/ui-pixel-c02/tools/viewer_smoke.py \
+  --binary /home/andrew/173st/ui-pixel-c02/target/debug/beta-viewer \
+  --in-game-screen inventory --output rust
+  → exit 0: game_window_size 854x480, ingame_gui_scale 1, logical_size
+    [854,480], inventory-1/2 SHA a0844011c4d9dbcb1db3dde470288b5c0a7db9ba979e6bcf76221f90a407c619
+    (идентичны), stability в region union 0 differing, chrome/HUD 1.0,
+    escape_returns_hud true
+
+python3 tools/oracle/menu_pixel_parity.py \
+  --native artifacts/ui-pixel-parity/gui3/native/manifest.json \
+  --native artifacts/ui-pixel-parity/gui1/native/manifest.json \
+  --rust artifacts/ui-pixel-parity/work/gui3/rust/report.json \
+  --rust artifacts/ui-pixel-parity/work/gui1/rust/report.json \
+  --policy tests/fixtures/ui_parity/pixel_policy_v2.json \
+  --screen inventory --report artifacts/ui-pixel-parity/pixel-report.json
+  → 1280x720-gui3/inventory: PASS residual=0
+    854x480-gui1/inventory: PASS residual=0
+    VERDICT: PASS ... policy_sha256=3f3ccbe2e6587911abb8bfa95de6beb13380e4687749ab83c5066f5b909730d1
+
+cargo test --locked --offline -p beta-viewer --all-targets
+  → exit 0 (lib 182 passed; binary 310 passed, 3 ignored; все targets ok,
+    0 failed)
+cargo fmt --all -- --check → PASS, exit 0
+git diff --check → PASS, exit 0
+```
+
+Полный `python3 tools/check.py` по карточке намеренно не запускался.
+
+### Парный вердикт
+
+- **1280x720/GUI3: PASS.** exact_fraction 1.0 (173844/173844 physical,
+  19316 logical), MAE 0, p99 0, max channel delta 0, pixels_over_delta_8 0,
+  largest component 0 px; все восемь регионов exact 1.0, centroid shift 0.
+  Исключено 747756 px. Residual pixels: пусто.
+- **854x480/GUI1: PASS.** exact_fraction 1.0 (19316/19316), MAE 0, p99 0,
+  max channel delta 0, pixels_over_delta_8 0, largest component 0 px; все
+  восемь регионов exact 1.0, centroid shift 0. Исключено 390604 px.
+  Residual pixels: пусто.
+- Отчёт: `artifacts/ui-pixel-parity/pixel-report.json`, SHA-256
+  `9f9892f5e85aaebeb371fabd6a0d4228e364f006855836b29625c966f5b7410b`.
+  `policy_sha256=3f3ccbe2…`, `jar_sha256=af1fa04b…`,
+  `save_fixture_sha256=d23bb1a5a829618a422ef692cae701eb46e4d0584f0b848c9379c591acd7069d`,
+  `staged_level_dat_sha256=3f0c3e5bbd8b48c38f3ee6172b5440b3393dab1d0986424092ad268a740108d4`,
+  mask_bboxes пустые (v2 inventory без масок).
+
+### Остаточные различия
+
+- В region union обоих профилей: **0 residual pixels**.
+- Полные кадры различаются (native 4ea7330b… / ae6b4cb4… против Rust
+  b24d72c1… / a0844011…): мир за панелью, модель игрока и анимация вне union
+  исключены политикой; равенство полного кадра не требуется.
+- Declared union 19468 vs exact 19316 logical px (152 px пересечения
+  `chrome.right` и `main_slots`) — арифметика прямоугольников карточки.
+
+### Ограничения
+
+- Сравнивается только экран инвентаря; HUD/hotbar readiness — evidence, не
+  пара. Модель игрока, «Crafting», font text и мир за панелью не входят.
+- Один fixture-мир, только en_US и закреплённые профили 1280x720/GUI3 и
+  854x480/GUI1; GUI1 парный только благодаря принятому A01.
+- Native GUI3 потребовал вторую попытку запуска из-за гонки ImageMagick
+  import (первая отклонена и записана в манифесте); GUI1 снят с первой.
+- Rust Prism-дом после прогона байт-идентичен: level.dat и четыре региона в
+  обоих профилях совпадают с пинами, записанными при `--emit-prism`
+  (level.dat `3f0c3e5b…`; регионы `8a182955…`, `3162f6ea…`, `b9c31c5d…`,
+  `fa2830e2…`).
+- `artifacts/` не коммитится; отчёты и кадры остаются в worktree.
+
+### Следующий шаг
+
+Координатору: принять `04ee1ca2bfa47fa3f2e317f230b5fd2ef2542d27` и этот
+handoff, закрыть UI-PIXEL-PARITY-001. Rust-follow-up не нужен: оба профиля
+PASS с нулевыми residual pixels.
+
 ## NET-002-C02 — strict runner и protocol review для серверного среза (эта сессия)
 
 - Задача: `NET-002-C02` только (C01/A01/A02 не переоткрывались; C03 не
