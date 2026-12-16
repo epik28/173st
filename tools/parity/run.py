@@ -918,7 +918,7 @@ def run_region(root=ROOT, timeout=60):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("group", choices=("list", "rng", "rng-extended", "chunk", "nbt", "region", "world", "view", "math", "java", "geometry", "movement", "color", "light", "fluid", "block", "items", "worldgen", "entities", "entities-render", "water-tick", "water-schedule", "fluids-tick", "crafting", "populate", "furnace", "durability", "save", "save-full", "ticks-queue", "ticks-random", "ticks-fire", "ticks-mushroom", "death-respawn", "dimensions", "nether", "redstone", "network", "network-server", "ticks"))
+    parser.add_argument("group", choices=("list", "rng", "rng-extended", "chunk", "nbt", "region", "world", "view", "math", "java", "geometry", "movement", "color", "light", "fluid", "block", "items", "worldgen", "entities", "entities-render", "entities-v2", "water-tick", "water-schedule", "fluids-tick", "crafting", "populate", "furnace", "durability", "save", "save-full", "ticks-queue", "ticks-random", "ticks-fire", "ticks-mushroom", "death-respawn", "dimensions", "nether", "redstone", "network", "network-server", "ticks"))
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--timeout", type=float, default=60, help="per-process timeout in seconds")
     args = parser.parse_args(argv)
@@ -944,6 +944,7 @@ def main(argv=None):
         print("worldgen: WORLDGEN-001 bounded native terrain; requires configured client JAR and worldgen_probe; not_implemented without it")
         print("entities: ENTITIES-001 native mob/entity decisions on a synthetic world; strict ordered TSV comparison")
         print("entities-render: ENTITIES-002 native mob model geometry at pose P0; requires mob_model_probe for strict parity")
+        print("entities-v2: ENTITIES-004 four extra mob types; requires entities_probe v2")
         print("water-tick: WATER-SIM-001 bounded original water scheduled ticks and full-state comparison")
         print("water-schedule: WATER-SIM-001 bounded original placement/neighbor schedule seeding and full-state comparison")
         print("fluids-tick: FLUIDS-001 bounded original water/lava block ticks, queues and boundaries; requires fluids_tick_probe")
@@ -1007,6 +1008,9 @@ def main(argv=None):
         elif args.group == "entities":
             from entities_run import run_entities
             report, path = run_entities(timeout=args.timeout)
+        elif args.group == "entities-v2":
+            from entities_run import run_entities_v2
+            report, path = run_entities_v2(timeout=args.timeout)
         elif args.group == "entities-render":
             from entities_render_run import run_entities_render
             report, path = run_entities_render(timeout=args.timeout)
