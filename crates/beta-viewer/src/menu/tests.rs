@@ -993,6 +993,48 @@ fn options_page_draws_labels_and_slider_knobs() {
 }
 
 #[test]
+fn video_and_controls_pages_draw_every_native_widget() {
+    let assets = MenuAssets::synthetic();
+    let layout = Layout {
+        width: 427,
+        height: 240,
+        scale: 1,
+        display_width: 427,
+        display_height: 240,
+    };
+    let settings = GameSettings::default();
+    let state = create_world_screen::CreateWorldState::new();
+    let create = CreateWorldView {
+        state: &state,
+        folder: "New World",
+    };
+    // Video: 8 settings + Done. Controls: 10 bindings + Done + Reset Keys.
+    for (page, buttons) in [(Page::VideoSettings, 9), (Page::Controls, 12)] {
+        let vertices = vertices(
+            (427, 240),
+            layout,
+            &assets,
+            &[],
+            None,
+            0.0,
+            page,
+            (0.0, 0.0),
+            &settings,
+            create,
+            "",
+        );
+        assert!(!vertices.is_empty(), "{page:?}");
+        // Two button quads per widget (six vertices each, three sharing the
+        // top texture row) at the non-hover state.
+        let button_vertices = vertices
+            .iter()
+            .filter(|vertex| (vertex.uv[1] - (32.0 + 66.0) / 512.0).abs() < 1e-6)
+            .count();
+        assert_eq!(button_vertices, buttons * 6, "{page:?}");
+    }
+}
+
+#[test]
 fn create_world_page_draws_pinned_widgets_and_field_text() {
     let assets = MenuAssets::synthetic();
     let layout = Layout {

@@ -1,7 +1,11 @@
 //! Menu page drawing: buttons, text, splash and world list.
 
 use crate::create_world_screen;
-use beta_viewer::{options_screen, settings::GameSettings};
+use beta_viewer::{
+    controls_screen, options_screen,
+    settings::{GameSettings, KeyBinding},
+    video_settings_screen,
+};
 
 use super::assets::{BACKGROUND_ORIGIN, FONT_ORIGIN, GUI_ORIGIN, MenuAssets, WHITE_PIXEL};
 use super::format::world_summary;
@@ -74,6 +78,10 @@ pub fn vertices(
             &mut out, size, layout, assets, entries, selected, scroll, cursor,
         ),
         Page::Options(_) => draw_options(&mut out, size, layout, assets, settings, status, cursor),
+        Page::VideoSettings => {
+            draw_video_settings(&mut out, size, layout, assets, settings, status, cursor)
+        }
+        Page::Controls => draw_controls(&mut out, size, layout, assets, settings, status, cursor),
         Page::Pause => draw_pause(&mut out, size, layout, assets, status, cursor),
         Page::CreateWorld => {
             draw_create_world(&mut out, size, layout, assets, create, cursor, status)
@@ -312,6 +320,115 @@ fn draw_options(
             &label,
             if hover { HOVER_TEXT } else { BUTTON_TEXT },
             true,
+        );
+    }
+    draw_status(out, size, layout, assets, status);
+}
+
+fn draw_video_settings(
+    out: &mut Vec<Vertex>,
+    size: (u32, u32),
+    layout: Layout,
+    assets: &MenuAssets,
+    settings: &GameSettings,
+    status: &str,
+    cursor: (f32, f32),
+) {
+    let scale = layout.scale as f32;
+    let (title_x, title_y) = video_settings_screen::title_anchor(layout.width);
+    draw_centered_text(
+        out,
+        size,
+        layout,
+        assets,
+        title_x,
+        title_y,
+        "Video Settings",
+        [1.0; 4],
+        true,
+    );
+    for widget in video_settings_screen::widgets(layout.width, layout.height) {
+        let hover = inside(cursor, widget.x, widget.y, widget.width, widget.height);
+        draw_button(
+            out,
+            size,
+            scale,
+            [widget.x, widget.y, widget.width, widget.height],
+            if hover { 2 } else { 1 },
+        );
+        let label = match widget.setting {
+            Some(setting) => settings.video.label(setting),
+            None => "Done".to_owned(),
+        };
+        draw_centered_text(
+            out,
+            size,
+            layout,
+            assets,
+            widget.x + widget.width / 2.0,
+            widget.y + 6.0,
+            &label,
+            if hover { HOVER_TEXT } else { BUTTON_TEXT },
+            true,
+        );
+    }
+    draw_status(out, size, layout, assets, status);
+}
+
+fn draw_controls(
+    out: &mut Vec<Vertex>,
+    size: (u32, u32),
+    layout: Layout,
+    assets: &MenuAssets,
+    settings: &GameSettings,
+    status: &str,
+    cursor: (f32, f32),
+) {
+    let scale = layout.scale as f32;
+    let (title_x, title_y) = controls_screen::title_anchor(layout.width);
+    draw_centered_text(
+        out, size, layout, assets, title_x, title_y, "Controls", [1.0; 4], true,
+    );
+    for widget in controls_screen::widgets(layout.width, layout.height) {
+        let hover = inside(cursor, widget.x, widget.y, widget.width, widget.height);
+        draw_button(
+            out,
+            size,
+            scale,
+            [widget.x, widget.y, widget.width, widget.height],
+            if hover { 2 } else { 1 },
+        );
+        let label = match widget.binding {
+            Some(binding) => settings.keys.key_name(binding),
+            None if widget.id == controls_screen::RESET_ID => "Reset Keys".to_owned(),
+            None => "Done".to_owned(),
+        };
+        draw_centered_text(
+            out,
+            size,
+            layout,
+            assets,
+            widget.x + widget.width / 2.0,
+            widget.y + 6.0,
+            &label,
+            if hover { HOVER_TEXT } else { BUTTON_TEXT },
+            true,
+        );
+    }
+    // Native `up.a`: the binding description in white at the right of each
+    // 70-wide button.
+    for binding in KeyBinding::ALL {
+        let (x, y) =
+            controls_screen::description_anchor(layout.width, layout.height, binding.index());
+        draw_text(
+            out,
+            size,
+            layout,
+            assets,
+            x,
+            y,
+            binding.description(),
+            [1.0; 4],
         );
     }
     draw_status(out, size, layout, assets, status);

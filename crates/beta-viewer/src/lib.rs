@@ -6,6 +6,7 @@ pub mod chest_runtime;
 pub mod chest_view;
 pub mod colors;
 pub mod controller;
+pub mod controls_screen;
 pub mod farmland_runtime;
 pub mod fire_runtime;
 pub mod fluid_runtime;
@@ -31,6 +32,7 @@ pub mod save_transaction;
 pub mod settings;
 pub mod sound_events;
 pub mod suffocation_runtime;
+pub mod video_settings_screen;
 pub mod water_runtime;
 pub mod world_select;
 

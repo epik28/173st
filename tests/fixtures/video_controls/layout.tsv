@@ -1,0 +1,67 @@
+#VIDEO_CONTROLS_LAYOUT 1 af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+video	320x240	0	button	10	5	40	150	20	GRAPHICS	k	Graphics: Fancy
+video	320x240	1	button	4	165	40	150	20	RENDER_DISTANCE	e	Render Distance: Far
+video	320x240	2	button	11	5	64	150	20	AMBIENT_OCCLUSION	l	Smooth Lighting: ON
+video	320x240	3	button	8	165	64	150	20	FRAMERATE_LIMIT	i	Performance: Balanced
+video	320x240	4	button	6	5	88	150	20	ANAGLYPH	g	3D Anaglyph: OFF
+video	320x240	5	button	5	165	88	150	20	VIEW_BOBBING	f	View Bobbing: ON
+video	320x240	6	button	12	5	112	150	20	GUI_SCALE	m	GUI Scale: Auto
+video	320x240	7	button	7	165	112	150	20	ADVANCED_OPENGL	h	Advanced OpenGL: OFF
+plain	320x240	video	200	60	208	200	20	Done
+controls	320x240	0	button	0	5	40	70	20	key.forward	W	Forward	81	47
+controls	320x240	1	button	1	165	40	70	20	key.left	A	Left	241	47
+controls	320x240	2	button	2	5	64	70	20	key.back	S	Back	81	71
+controls	320x240	3	button	3	165	64	70	20	key.right	D	Right	241	71
+controls	320x240	4	button	4	5	88	70	20	key.jump	SPACE	Jump	81	95
+controls	320x240	5	button	5	165	88	70	20	key.sneak	LSHIFT	Sneak	241	95
+controls	320x240	6	button	6	5	112	70	20	key.drop	Q	Drop	81	119
+controls	320x240	7	button	7	165	112	70	20	key.inventory	E	Inventory	241	119
+controls	320x240	8	button	8	5	136	70	20	key.chat	T	Chat	81	143
+controls	320x240	9	button	9	165	136	70	20	key.fog	F	Toggle Fog	241	143
+plain	320x240	controls	200	60	208	200	20	Done
+title	320x240	video	Video Settings	160	20
+title	320x240	controls	Controls	160	20
+video	854x480	0	button	10	272	80	150	20	GRAPHICS	k	Graphics: Fancy
+video	854x480	1	button	4	432	80	150	20	RENDER_DISTANCE	e	Render Distance: Far
+video	854x480	2	button	11	272	104	150	20	AMBIENT_OCCLUSION	l	Smooth Lighting: ON
+video	854x480	3	button	8	432	104	150	20	FRAMERATE_LIMIT	i	Performance: Balanced
+video	854x480	4	button	6	272	128	150	20	ANAGLYPH	g	3D Anaglyph: OFF
+video	854x480	5	button	5	432	128	150	20	VIEW_BOBBING	f	View Bobbing: ON
+video	854x480	6	button	12	272	152	150	20	GUI_SCALE	m	GUI Scale: Auto
+video	854x480	7	button	7	432	152	150	20	ADVANCED_OPENGL	h	Advanced OpenGL: OFF
+plain	854x480	video	200	327	248	200	20	Done
+controls	854x480	0	button	0	272	80	70	20	key.forward	W	Forward	348	87
+controls	854x480	1	button	1	432	80	70	20	key.left	A	Left	508	87
+controls	854x480	2	button	2	272	104	70	20	key.back	S	Back	348	111
+controls	854x480	3	button	3	432	104	70	20	key.right	D	Right	508	111
+controls	854x480	4	button	4	272	128	70	20	key.jump	SPACE	Jump	348	135
+controls	854x480	5	button	5	432	128	70	20	key.sneak	LSHIFT	Sneak	508	135
+controls	854x480	6	button	6	272	152	70	20	key.drop	Q	Drop	348	159
+controls	854x480	7	button	7	432	152	70	20	key.inventory	E	Inventory	508	159
+controls	854x480	8	button	8	272	176	70	20	key.chat	T	Chat	348	183
+controls	854x480	9	button	9	432	176	70	20	key.fog	F	Toggle Fog	508	183
+plain	854x480	controls	200	327	248	200	20	Done
+title	854x480	video	Video Settings	427	20
+title	854x480	controls	Controls	427	20
+video	1024x768	0	button	10	357	128	150	20	GRAPHICS	k	Graphics: Fancy
+video	1024x768	1	button	4	517	128	150	20	RENDER_DISTANCE	e	Render Distance: Far
+video	1024x768	2	button	11	357	152	150	20	AMBIENT_OCCLUSION	l	Smooth Lighting: ON
+video	1024x768	3	button	8	517	152	150	20	FRAMERATE_LIMIT	i	Performance: Balanced
+video	1024x768	4	button	6	357	176	150	20	ANAGLYPH	g	3D Anaglyph: OFF
+video	1024x768	5	button	5	517	176	150	20	VIEW_BOBBING	f	View Bobbing: ON
+video	1024x768	6	button	12	357	200	150	20	GUI_SCALE	m	GUI Scale: Auto
+video	1024x768	7	button	7	517	200	150	20	ADVANCED_OPENGL	h	Advanced OpenGL: OFF
+plain	1024x768	video	200	412	296	200	20	Done
+controls	1024x768	0	button	0	357	128	70	20	key.forward	W	Forward	433	135
+controls	1024x768	1	button	1	517	128	70	20	key.left	A	Left	593	135
+controls	1024x768	2	button	2	357	152	70	20	key.back	S	Back	433	159
+controls	1024x768	3	button	3	517	152	70	20	key.right	D	Right	593	159
+controls	1024x768	4	button	4	357	176	70	20	key.jump	SPACE	Jump	433	183
+controls	1024x768	5	button	5	517	176	70	20	key.sneak	LSHIFT	Sneak	593	183
+controls	1024x768	6	button	6	357	200	70	20	key.drop	Q	Drop	433	207
+controls	1024x768	7	button	7	517	200	70	20	key.inventory	E	Inventory	593	207
+controls	1024x768	8	button	8	357	224	70	20	key.chat	T	Chat	433	231
+controls	1024x768	9	button	9	517	224	70	20	key.fog	F	Toggle Fog	593	231
+plain	1024x768	controls	200	412	296	200	20	Done
+title	1024x768	video	Video Settings	512	20
+title	1024x768	controls	Controls	512	20

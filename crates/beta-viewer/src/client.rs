@@ -7,6 +7,7 @@ use crate::{
     App, ApplicationHandler, Controls, WindowId, create_world_screen, depth, loader, log_info,
     menu, options_screen, settings, world_create,
 };
+use beta_viewer::{controls_screen, video_settings_screen};
 use std::{sync::Arc, time::Instant};
 use wgpu::util::DeviceExt;
 use winit::{
@@ -29,6 +30,8 @@ pub(crate) enum Screen {
     WorldList,
     CreateWorld,
     Options(OptionsReturn),
+    VideoSettings(OptionsReturn),
+    Controls(OptionsReturn),
     Pause,
     InGame,
 }
@@ -191,6 +194,8 @@ impl Client {
             Screen::Options(OptionsReturn::Pause) => {
                 ChooserPage::Options(menu::OptionsParent::Pause)
             }
+            Screen::VideoSettings(_) => ChooserPage::VideoSettings,
+            Screen::Controls(_) => ChooserPage::Controls,
             Screen::Pause => ChooserPage::Pause,
             Screen::InGame => ChooserPage::MainMenu,
         }
@@ -394,11 +399,23 @@ impl Client {
                         self.request_redraw();
                     }
                     options_screen::Action::Video => {
-                        self.status = "Video Settings is not implemented".to_owned();
+                        // Native `co.a(ke)` saves before opening `nj`.
+                        self.save_options();
+                        self.status.clear();
+                        self.screen = Screen::VideoSettings(match self.screen {
+                            Screen::Options(parent) => parent,
+                            _ => OptionsReturn::MainMenu,
+                        });
                         self.request_redraw();
                     }
                     options_screen::Action::Controls => {
-                        self.status = "Controls is not implemented".to_owned();
+                        // Native `co.a(ke)` saves before opening `up`.
+                        self.save_options();
+                        self.status.clear();
+                        self.screen = Screen::Controls(match self.screen {
+                            Screen::Options(parent) => parent,
+                            _ => OptionsReturn::MainMenu,
+                        });
                         self.request_redraw();
                     }
                     options_screen::Action::Done => {
@@ -411,6 +428,55 @@ impl Client {
                         self.request_redraw();
                     }
                     options_screen::Action::None => {}
+                }
+            }
+            Screen::VideoSettings(_) => {
+                let width = self.layout.width;
+                let height = self.layout.height;
+                match video_settings_screen::click(&mut self.options.settings, width, height, x, y)
+                {
+                    video_settings_screen::Action::Changed(setting) => {
+                        self.options_dirty = true;
+                        self.apply_video_setting(setting);
+                        // Native `kv.a(ht, 1)` ends with `kv.b()`: each click saves.
+                        self.save_options();
+                        self.status.clear();
+                        self.request_redraw();
+                    }
+                    video_settings_screen::Action::Done => {
+                        // Native `nj.a(ke)` saves and reopens the parent `co`.
+                        self.save_options();
+                        self.screen = Screen::Options(match self.screen {
+                            Screen::VideoSettings(parent) => parent,
+                            _ => OptionsReturn::MainMenu,
+                        });
+                        self.status.clear();
+                        self.request_redraw();
+                    }
+                    video_settings_screen::Action::None => {}
+                }
+            }
+            Screen::Controls(_) => {
+                let width = self.layout.width;
+                let height = self.layout.height;
+                match controls_screen::click(&mut self.options.settings, width, height, x, y) {
+                    controls_screen::Action::Reset => {
+                        // Viewer extension (native has no Reset widget).
+                        self.options_dirty = true;
+                        self.save_options();
+                        self.status.clear();
+                        self.request_redraw();
+                    }
+                    controls_screen::Action::Done => {
+                        // Native `up.a(ke)` returns to the parent without saving.
+                        self.screen = Screen::Options(match self.screen {
+                            Screen::Controls(parent) => parent,
+                            _ => OptionsReturn::MainMenu,
+                        });
+                        self.status.clear();
+                        self.request_redraw();
+                    }
+                    controls_screen::Action::None => {}
                 }
             }
             Screen::Pause => {
@@ -488,6 +554,16 @@ impl Client {
                 self.status.clear();
                 self.request_redraw();
             }
+            Screen::VideoSettings(_) | Screen::Controls(_) => {
+                // Viewer extension: Escape behaves like Done (back to Options).
+                self.save_options();
+                self.screen = Screen::Options(match self.screen {
+                    Screen::VideoSettings(parent) | Screen::Controls(parent) => parent,
+                    _ => OptionsReturn::MainMenu,
+                });
+                self.status.clear();
+                self.request_redraw();
+            }
             Screen::Pause => self.resume_game(),
             _ => {}
         }
@@ -502,6 +578,23 @@ impl Client {
                 settings::Setting::InvertMouse => app.invert_mouse = current.invert_mouse,
                 settings::Setting::Music | settings::Setting::Sound => {}
             }
+        }
+    }
+
+    /// Only GUI scale has an existing runtime field among the video settings;
+    /// every other value is stored in options.txt only (see the handoff).
+    fn apply_video_setting(&mut self, setting: settings::VideoSetting) {
+        if setting != settings::VideoSetting::GuiScale {
+            return;
+        }
+        self.gui_scale_setting = u32::from(self.options.settings.video.gui_scale);
+        if let Some(window) = &self.window {
+            let size = window.inner_size();
+            self.layout =
+                ChooserLayout::with_gui_scale(size.width, size.height, self.gui_scale_setting);
+        }
+        if let Some(app) = &mut self.app {
+            app.gui_scale_setting = self.gui_scale_setting;
         }
     }
 

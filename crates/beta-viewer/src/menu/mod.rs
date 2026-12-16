@@ -40,6 +40,8 @@ pub enum Page {
     MainMenu,
     WorldList,
     Options(OptionsParent),
+    VideoSettings,
+    Controls,
     Pause,
     CreateWorld,
 }

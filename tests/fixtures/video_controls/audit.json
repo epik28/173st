@@ -1,0 +1,782 @@
+{
+  "behavior": {
+    "controls_screen": {
+      "bindings": [
+        "key.forward",
+        "key.left",
+        "key.back",
+        "key.right",
+        "key.jump",
+        "key.sneak",
+        "key.drop",
+        "key.inventory",
+        "key.chat",
+        "key.fog"
+      ],
+      "click_binding": "l=id; label='>'+kv.b(id)+' <'",
+      "click_done": "200: Minecraft.a(parent), no save",
+      "description_anchor": "x=w/2-155+(i%2)*160+70+6, y=h/6+24*(i>>1)+7, colour -1",
+      "done": {
+        "geometry": "200x20 at (w/2-100, h/6+168)",
+        "id": 200
+      },
+      "geometry": "x=w/2-155+(i%2)*160, y=h/6+24*(i>>1), 70x20",
+      "key_assign": "if l>=0: kv.a(l, keyCode) sets qb.b and saves; label=kv.b(l); l=-1",
+      "reset": "none",
+      "title": "Controls",
+      "title_anchor": "(w/2, 20)"
+    },
+    "options_screen": {
+      "controls_button": "id 100: kv.b() save then open up(parent=co, settings=kv)",
+      "done": "id 200: kv.b() save then reopen parent",
+      "video_button": "id 101: kv.b() save then open nj(parent=co, settings=kv)"
+    },
+    "options_txt": {
+      "key_line": "key_<qb.a>:<qb.b>",
+      "key_prefix": "key_",
+      "save_order": [
+        "music",
+        "sound",
+        "invertYMouse",
+        "mouseSensitivity",
+        "viewDistance",
+        "guiScale",
+        "bobView",
+        "anaglyph3d",
+        "advancedOpengl",
+        "fpsLimit",
+        "difficulty",
+        "fancyGraphics",
+        "ao",
+        "skin",
+        "lastServer"
+      ]
+    },
+    "video_screen": {
+      "click_done": "200: kv.b() save then Minecraft.a(parent)",
+      "click_setting": "id<100 and ab: kv.a(ht.a(), 1); kv.a ends with kv.b() save",
+      "done": {
+        "geometry": "200x20 at (w/2-100, h/6+168)",
+        "id": 200
+      },
+      "escape": "da.a(CI): key code 1 -> Minecraft.a(null); no parent return",
+      "geometry": "x=w/2-155+(k%2)*160, y=h/6+24*(k>>1), 150x20",
+      "reinit": "after every action qq(mc.z,mc.d,mc.e) then da.a(mc, qq.a(), qq.b())",
+      "reset": "none",
+      "title": "Video Settings",
+      "title_anchor": "(w/2, 20)",
+      "widget_kinds": {
+        "ADVANCED_OPENGL": "button",
+        "AMBIENT_OCCLUSION": "button",
+        "ANAGLYPH": "button",
+        "FRAMERATE_LIMIT": "button",
+        "GRAPHICS": "button",
+        "GUI_SCALE": "button",
+        "RENDER_DISTANCE": "button",
+        "VIEW_BOBBING": "button"
+      },
+      "widget_order": [
+        "GRAPHICS",
+        "RENDER_DISTANCE",
+        "AMBIENT_OCCLUSION",
+        "FRAMERATE_LIMIT",
+        "ANAGLYPH",
+        "VIEW_BOBBING",
+        "GUI_SCALE",
+        "ADVANCED_OPENGL"
+      ]
+    }
+  },
+  "bytecode_evidence": {
+    "da_key_escape": {
+      "class": "da",
+      "snippet": "iload_2 iconst_1 if_icmpne 20 aload_0 getfield #27 // Field b:Lnet/minecraft/client/Minecraft; aconst_null invokevirtual #61 // Method net/minecraft/client/Minecraft.a:(Lda;)V aload_0 getfield #27 // Field b:Lnet/minecraft/client/Minecraft; invokevirtual #62 // Method net/minecraft/client/Minecraft.g:()V"
+    },
+    "da_set_world": {
+      "class": "da",
+      "snippet": "public void a(net.minecraft.client.Minecraft, int, int); descriptor: (Lnet/minecraft/client/Minecraft;II)V Code: aload_0 new #8 // class du dup aload_1 invokespecial #52 // Method du.\"<init>\":(Lnet/minecraft/client/Minecraft;)V putfield #33 // Field h:Ldu; aload_0 aload_1 putfield #27 // Field b:Lnet/minecraft/client/Minecraft; aload_0 aload_1 getfield #40 // Field net/minecraft/client/Minecraft.q:Lsj; putfield #32 // Field g:Lsj; aload_0 iload_2 putfield #28 // Field c:I aload_0 iload_3 putfield #29 // Field d:I aload_0 getfield #30 // Field e:Ljava/util/List; invokeinterface #84, 1 // InterfaceMethod java/util/List.clear:()V aload_0 invokevirtual #47 // Method b:()V"
+    },
+    "do_lookup": {
+      "class": "do",
+      "snippet": "public static java.lang.String a(java.lang.String); descriptor: (Ljava/lang/String;)Ljava/lang/String; Code: getstatic #4 // Field a:Lnh; aload_0 invokevirtual #7 // Method nh.a:(Ljava/lang/String;)Ljava/lang/String; areturn"
+    },
+    "kv_activate_save": {
+      "class": "kv",
+      "snippet": "aload_0 invokevirtual #193 // Method b:()V return"
+    },
+    "kv_bindings_array": {
+      "class": "kv",
+      "snippet": "bipush 10 anewarray #99 // class qb dup iconst_0 aload_0 getfield #142 // Field m:Lqb; aastore dup iconst_1 aload_0 getfield #143 // Field n:Lqb; aastore"
+    },
+    "kv_ctor_forward": {
+      "class": "kv",
+      "snippet": "new #99 // class qb dup ldc #35 // String key.forward bipush 17 invokespecial #199 // Method qb.\"<init>\":(Ljava/lang/String;I)V putfield #142 // Field m:Lqb;"
+    },
+    "kv_cycle_distance": {
+      "class": "kv",
+      "snippet": "getfield #134 // Field e:I iload_2 iadd iconst_3 iand putfield #134 // Field e:I"
+    },
+    "kv_cycle_fps": {
+      "class": "kv",
+      "snippet": "getfield #138 // Field i:I iload_2 iadd iconst_3 iadd iconst_3 irem putfield #138 // Field i:I"
+    },
+    "kv_cycle_gui": {
+      "class": "kv",
+      "snippet": "getfield #124 // Field I:I iload_2 iadd iconst_3 iand putfield #124 // Field I:I"
+    },
+    "kv_key_desc": {
+      "class": "kv",
+      "snippet": "public java.lang.String a(int); descriptor: (I)Ljava/lang/String; Code: invokestatic #196 // Method nh.a:()Lnh; astore_2 aload_2 aload_0 getfield #152 // Field w:[Lqb; iload_1 aaload getfield #159 // Field qb.a:Ljava/lang/String; invokevirtual #197 // Method nh.a:(Ljava/lang/String;)Ljava/lang/String; areturn"
+    },
+    "kv_key_name": {
+      "class": "kv",
+      "snippet": "public java.lang.String b(int); descriptor: (I)Ljava/lang/String; Code: aload_0 getfield #152 // Field w:[Lqb; iload_1 aaload getfield #160 // Field qb.b:I invokestatic #198 // Method org/lwjgl/input/Keyboard.getKeyName:(I)Ljava/lang/String; areturn"
+    },
+    "kv_save_key": {
+      "class": "kv",
+      "snippet": "ldc #41 // String key_ invokevirtual #186 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; aload_0 getfield #152 // Field w:[Lqb; iload_2 aaload getfield #159 // Field qb.a:Ljava/lang/String;"
+    },
+    "kv_save_key_code": {
+      "class": "kv",
+      "snippet": "aload_0 getfield #152 // Field w:[Lqb; iload_2 aaload getfield #160 // Field qb.b:I invokevirtual #185 // Method java/lang/StringBuilder.append:(I)Ljava/lang/StringBuilder;"
+    },
+    "kv_set_key": {
+      "class": "kv",
+      "snippet": "public void a(int, int); descriptor: (II)V Code: aload_0 getfield #152 // Field w:[Lqb; iload_1 aaload iload_2 putfield #160 // Field qb.b:I aload_0 invokevirtual #193 // Method b:()V"
+    },
+    "kv_toggle": {
+      "class": "kv",
+      "snippet": "getfield #133 // Field d:Z ifne 19 iconst_1 goto 20 iconst_0 putfield #133 // Field d:Z"
+    },
+    "nh_lookup": {
+      "class": "nh",
+      "snippet": "public java.lang.String a(java.lang.String); descriptor: (Ljava/lang/String;)Ljava/lang/String;"
+    },
+    "nj_button": {
+      "class": "nj",
+      "snippet": "ab.\"<init>\":(IIILht;Ljava/lang/String;)V"
+    },
+    "nj_button_label": {
+      "class": "nj",
+      "snippet": "aload 6 invokevirtual #50 // Method kv.c:(Lht;)Ljava/lang/String; invokespecial #39 // Method ab.\"<init>\":(IIILht;Ljava/lang/String;)V"
+    },
+    "nj_click_button": {
+      "class": "nj",
+      "snippet": "bipush 100 if_icmpge 57 aload_1 instanceof #5 // class ab ifeq 57 aload_0 getfield #37 // Field j:Lkv; aload_1 checkcast #5 // class ab invokevirtual #40 // Method ab.a:()Lht; iconst_1 invokevirtual #48 // Method kv.a:(Lht;I)V aload_1 aload_0 getfield #37 // Field j:Lkv; aload_1 getfield #25 // Field ke.f:I invokestatic #44 // Method ht.a:(I)Lht; invokevirtual #50 // Method kv.c:(Lht;)Ljava/lang/String; putfield #24 // Field ke.e:Ljava/lang/String;"
+    },
+    "nj_ctor": {
+      "class": "nj",
+      "snippet": "public nj(da, kv); descriptor: (Lda;Lkv;)V Code: aload_0 invokespecial #41 // Method da.\"<init>\":()V aload_0 ldc #2 // String Video Settings putfield #30 // Field a:Ljava/lang/String; aload_0 aload_1 putfield #36 // Field i:Lda; aload_0 aload_2 putfield #37 // Field j:Lkv;"
+    },
+    "nj_done": {
+      "class": "nj",
+      "snippet": "aload_1 getfield #25 // Field ke.f:I sipush 200 if_icmpne 88 aload_0 getfield #31 // Field b:Lnet/minecraft/client/Minecraft; getfield #29 // Field net/minecraft/client/Minecraft.z:Lkv; invokevirtual #49 // Method kv.b:()V aload_0 getfield #31 // Field b:Lnet/minecraft/client/Minecraft; aload_0 getfield #36 // Field i:Lda; invokevirtual #51 // Method net/minecraft/client/Minecraft.a:(Lda;)V"
+    },
+    "nj_draw_title": {
+      "class": "nj",
+      "snippet": "aload_0 getfield #35 // Field g:Lsj; aload_0 getfield #30 // Field a:Ljava/lang/String; aload_0 getfield #32 // Field c:I iconst_2 idiv bipush 20 ldc #1 // int 16777215"
+    },
+    "nj_grid": {
+      "class": "nj",
+      "snippet": "iconst_2 idiv sipush 155 isub iload_2 iconst_2 irem sipush 160 imul iadd aload_0 getfield #33 // Field d:I bipush 6 idiv bipush 24 iload_2 iconst_1 ishr imul iadd"
+    },
+    "nj_reinit": {
+      "class": "nj",
+      "snippet": "new #14 // class qq dup aload_0 getfield #31 // Field b:Lnet/minecraft/client/Minecraft; getfield #29 // Field net/minecraft/client/Minecraft.z:Lkv; aload_0 getfield #31 // Field b:Lnet/minecraft/client/Minecraft; getfield #27 // Field net/minecraft/client/Minecraft.d:I aload_0 getfield #31 // Field b:Lnet/minecraft/client/Minecraft; getfield #28 // Field net/minecraft/client/Minecraft.e:I invokespecial #57 // Method qq.\"<init>\":(Lkv;II)V"
+    },
+    "nj_settings": {
+      "class": "nj",
+      "snippet": "bipush 8 anewarray #7 // class ht dup iconst_0 getstatic #21 // Field ht.k:Lht; aastore dup iconst_1 getstatic #16 // Field ht.e:Lht; aastore dup iconst_2 getstatic #22 // Field ht.l:Lht; aastore dup iconst_3 getstatic #20 // Field ht.i:Lht; aastore"
+    },
+    "nj_settings_tail": {
+      "class": "nj",
+      "snippet": "dup iconst_4 getstatic #18 // Field ht.g:Lht; aastore dup iconst_5 getstatic #17 // Field ht.f:Lht; aastore dup bipush 6 getstatic #23 // Field ht.m:Lht; aastore dup bipush 7 getstatic #19 // Field ht.h:Lht; aastore putstatic #38 // Field l:[Lht;"
+    },
+    "nj_slider_branch": {
+      "class": "nj",
+      "snippet": "invokevirtual #43 // Method ht.a:()Z ifne 116"
+    },
+    "nj_slider_ctor": {
+      "class": "nj",
+      "snippet": "vz.\"<init>\":(IIILht;Ljava/lang/String;F)V"
+    },
+    "qb_fields": {
+      "class": "qb",
+      "snippet": "public java.lang.String a; descriptor: Ljava/lang/String; public int b; descriptor: I"
+    },
+    "qq_gui_scale": {
+      "class": "qq",
+      "snippet": "aload_1 getfield #5 // Field kv.I:I istore 4 iload 4 ifne 35 sipush 1000 istore 4"
+    },
+    "up_buttons": {
+      "class": "up",
+      "snippet": "iload_3 iload_2 iload_3 iconst_2 irem sipush 160 imul iadd aload_0 getfield #22 // Field d:I bipush 6 idiv bipush 24 iload_3 iconst_1 ishr imul iadd bipush 70 bipush 20 aload_0 getfield #26 // Field j:Lkv; iload_3 invokevirtual #38 // Method kv.b:(I)Ljava/lang/String;"
+    },
+    "up_click_done": {
+      "class": "up",
+      "snippet": "sipush 200 if_icmpne 68 aload_0 getfield #20 // Field b:Lnet/minecraft/client/Minecraft; aload_0 getfield #25 // Field i:Lda; invokevirtual #39 // Method net/minecraft/client/Minecraft.a:(Lda;)V"
+    },
+    "up_click_refresh": {
+      "class": "up",
+      "snippet": "iconst_0 istore_2 iload_2 aload_0 getfield #26 // Field j:Lkv; getfield #18 // Field kv.w:[Lqb; arraylength if_icmpge 44 aload_0 getfield #23 // Field e:Ljava/util/List; iload_2 invokeinterface #47, 2 // InterfaceMethod java/util/List.get:(I)Ljava/lang/Object; checkcast #11 // class ke aload_0 getfield #26 // Field j:Lkv; iload_2 invokevirtual #38 // Method kv.b:(I)Ljava/lang/String; putfield #16 // Field ke.e:Ljava/lang/String;"
+    },
+    "up_click_select": {
+      "class": "up",
+      "snippet": "aload_0 aload_1 getfield #17 // Field ke.f:I putfield #27 // Field l:I aload_1 new #9 // class java/lang/StringBuilder dup invokespecial #32 // Method java/lang/StringBuilder.\"<init>\":()V ldc #3 // String >"
+    },
+    "up_ctor": {
+      "class": "up",
+      "snippet": "aload_0 ldc #4 // String Controls putfield #19 // Field a:Ljava/lang/String; aload_0 iconst_m1 putfield #27 // Field l:I aload_0 aload_1 putfield #25 // Field i:Lda; aload_0 aload_2 putfield #26 // Field j:Lkv;"
+    },
+    "up_done": {
+      "class": "up",
+      "snippet": "sipush 200 aload_0 getfield #21 // Field c:I iconst_2 idiv bipush 100 isub aload_0 getfield #22 // Field d:I bipush 6 idiv sipush 168 iadd aload_1 ldc #6 // String gui.done"
+    },
+    "up_draw": {
+      "class": "up",
+      "snippet": "aload_0 getfield #24 // Field g:Lsj; aload_0 getfield #26 // Field j:Lkv; iload 5 invokevirtual #36 // Method kv.a:(I)Ljava/lang/String; iload 4 iload 5 iconst_2 irem sipush 160 imul iadd bipush 70 iadd bipush 6 iadd aload_0 getfield #22 // Field d:I bipush 6 idiv bipush 24 iload 5 iconst_1 ishr imul iadd bipush 7 iadd iconst_m1"
+    },
+    "up_grid": {
+      "class": "up",
+      "snippet": "private int k(); descriptor: ()I Code: aload_0 getfield #21 // Field c:I iconst_2 idiv sipush 155 isub ireturn"
+    },
+    "up_key_assign": {
+      "class": "up",
+      "snippet": "aload_0 getfield #27 // Field l:I iflt 57 aload_0 getfield #26 // Field j:Lkv; aload_0 getfield #27 // Field l:I iload_2 invokevirtual #37 // Method kv.a:(II)V"
+    },
+    "up_key_clear": {
+      "class": "up",
+      "snippet": "aload_0 iconst_m1 putfield #27 // Field l:I"
+    },
+    "up_title": {
+      "class": "up",
+      "snippet": "aload_0 aload_1 ldc #5 // String controls.title invokevirtual #41 // Method nh.a:(Ljava/lang/String;)Ljava/lang/String; putfield #19 // Field a:Ljava/lang/String;"
+    }
+  },
+  "capture_command": "python3 tools/oracle/video_controls_audit.py --jar ../.local/minecraft/client-b1.7.3.jar --write",
+  "class_roles": {
+    "Minecraft": "window/display entry points",
+    "ab": "GuiSmallButton/option button",
+    "da": "GuiScreen",
+    "do": "translation helper",
+    "ht": "settings enum",
+    "ke": "GuiButton base",
+    "kv": "GameSettings/options.txt",
+    "nh": "I18n",
+    "nj": "GuiVideoSettings",
+    "qb": "KeyBinding",
+    "qq": "ScaledResolution",
+    "up": "GuiControls",
+    "vz": "GuiSlider"
+  },
+  "class_sha256": {
+    "Minecraft": "db99df969e5f30d01ad4424a4d63d3b1f4a11832055dd291e65d476cfa4c38b3",
+    "ab": "b4b91aad80872be436a356cd57d7254bea9250349e53bb16fd14a3623eab7ced",
+    "da": "55349b76fb6119d1ea841fb3488b19b387a32abae0b2ce94b5e11706cc4b6890",
+    "do": "c361dd8c809f5986c6d70a45c8e47a823d559316e5cc44228d4b9ee16f81bb41",
+    "ht": "9ec64f7211d02d1add19a93f12dcd8a0d7927a4c0e67918acaf345ddd8a6ee9d",
+    "ke": "579a6c6f21a32752f3debc8d17f66abba9a7581f288f0e06603930ff7efef8d9",
+    "kv": "fd62ebcc36e2f2a1428cb41b2f1f8ebd86fee9855ec1b7f7055ba307d6577102",
+    "nh": "31a2a0650ae239f216faf7c26b45c94b3db07964b453a40baea6ee408ed3e9a4",
+    "nj": "5ce441179afad9c700c9be8d86028434137c4412abc66f4492874b9a9fb76bf1",
+    "qb": "4c1524aeb93b82f91517c5ed5a3dcce02c1b110a9d65b3db7089cfc8a37cd7aa",
+    "qq": "10c63e03905247af1fdc0fd6522e0069948a7735e87a2f8a5d0db65d3cbf03f1",
+    "up": "481e40e519915877fc4c085579b0aa82a0201ce795faefb475f1b72ff3293b2d",
+    "vz": "52eb7589330ff6cd492f16df54054201971e866e1033ccba63e3f634e1c72f6b"
+  },
+  "derived": {
+    "bindings": [
+      {
+        "code": 17,
+        "field": "m",
+        "index": 0,
+        "name": "key.forward"
+      },
+      {
+        "code": 30,
+        "field": "n",
+        "index": 1,
+        "name": "key.left"
+      },
+      {
+        "code": 31,
+        "field": "o",
+        "index": 2,
+        "name": "key.back"
+      },
+      {
+        "code": 32,
+        "field": "p",
+        "index": 3,
+        "name": "key.right"
+      },
+      {
+        "code": 57,
+        "field": "q",
+        "index": 4,
+        "name": "key.jump"
+      },
+      {
+        "code": 42,
+        "field": "v",
+        "index": 5,
+        "name": "key.sneak"
+      },
+      {
+        "code": 16,
+        "field": "s",
+        "index": 6,
+        "name": "key.drop"
+      },
+      {
+        "code": 18,
+        "field": "r",
+        "index": 7,
+        "name": "key.inventory"
+      },
+      {
+        "code": 20,
+        "field": "t",
+        "index": 8,
+        "name": "key.chat"
+      },
+      {
+        "code": 33,
+        "field": "u",
+        "index": 9,
+        "name": "key.fog"
+      }
+    ],
+    "geometry": {
+      "binding_widget": [
+        70,
+        20
+      ],
+      "column": 160,
+      "done": [
+        200,
+        100,
+        168,
+        200,
+        20
+      ],
+      "grid_left": 155,
+      "row": 24,
+      "sixth": 6,
+      "title_y": 20,
+      "up_column": 160,
+      "up_grid_left": 155,
+      "up_row": 24,
+      "up_sixth": 6,
+      "video_widget": [
+        150,
+        20
+      ]
+    },
+    "ht_table": [
+      {
+        "field": "a",
+        "key": "options.music",
+        "name": "MUSIC",
+        "ordinal": 0,
+        "slider": true,
+        "toggle": false
+      },
+      {
+        "field": "b",
+        "key": "options.sound",
+        "name": "SOUND",
+        "ordinal": 1,
+        "slider": true,
+        "toggle": false
+      },
+      {
+        "field": "c",
+        "key": "options.invertMouse",
+        "name": "INVERT_MOUSE",
+        "ordinal": 2,
+        "slider": false,
+        "toggle": true
+      },
+      {
+        "field": "d",
+        "key": "options.sensitivity",
+        "name": "SENSITIVITY",
+        "ordinal": 3,
+        "slider": true,
+        "toggle": false
+      },
+      {
+        "field": "e",
+        "key": "options.renderDistance",
+        "name": "RENDER_DISTANCE",
+        "ordinal": 4,
+        "slider": false,
+        "toggle": false
+      },
+      {
+        "field": "f",
+        "key": "options.viewBobbing",
+        "name": "VIEW_BOBBING",
+        "ordinal": 5,
+        "slider": false,
+        "toggle": true
+      },
+      {
+        "field": "g",
+        "key": "options.anaglyph",
+        "name": "ANAGLYPH",
+        "ordinal": 6,
+        "slider": false,
+        "toggle": true
+      },
+      {
+        "field": "h",
+        "key": "options.advancedOpengl",
+        "name": "ADVANCED_OPENGL",
+        "ordinal": 7,
+        "slider": false,
+        "toggle": true
+      },
+      {
+        "field": "i",
+        "key": "options.framerateLimit",
+        "name": "FRAMERATE_LIMIT",
+        "ordinal": 8,
+        "slider": false,
+        "toggle": false
+      },
+      {
+        "field": "j",
+        "key": "options.difficulty",
+        "name": "DIFFICULTY",
+        "ordinal": 9,
+        "slider": false,
+        "toggle": false
+      },
+      {
+        "field": "k",
+        "key": "options.graphics",
+        "name": "GRAPHICS",
+        "ordinal": 10,
+        "slider": false,
+        "toggle": false
+      },
+      {
+        "field": "l",
+        "key": "options.ao",
+        "name": "AMBIENT_OCCLUSION",
+        "ordinal": 11,
+        "slider": false,
+        "toggle": true
+      },
+      {
+        "field": "m",
+        "key": "options.guiScale",
+        "name": "GUI_SCALE",
+        "ordinal": 12,
+        "slider": false,
+        "toggle": false
+      }
+    ],
+    "save_order": [
+      "music",
+      "sound",
+      "invertYMouse",
+      "mouseSensitivity",
+      "viewDistance",
+      "guiScale",
+      "bobView",
+      "anaglyph3d",
+      "advancedOpengl",
+      "fpsLimit",
+      "difficulty",
+      "fancyGraphics",
+      "ao",
+      "skin",
+      "lastServer"
+    ],
+    "scale_arrays": {
+      "J": [
+        "options.renderDistance.far",
+        "options.renderDistance.normal",
+        "options.renderDistance.short",
+        "options.renderDistance.tiny"
+      ],
+      "L": [
+        "options.guiScale.auto",
+        "options.guiScale.small",
+        "options.guiScale.normal",
+        "options.guiScale.large"
+      ],
+      "M": [
+        "performance.max",
+        "performance.balanced",
+        "performance.powersaver"
+      ]
+    },
+    "video_defaults": {
+      "ADVANCED_OPENGL": 0,
+      "AMBIENT_OCCLUSION": 1,
+      "ANAGLYPH": 0,
+      "FRAMERATE_LIMIT": 1,
+      "GRAPHICS": 1,
+      "GUI_SCALE": 0,
+      "RENDER_DISTANCE": 0,
+      "VIEW_BOBBING": 1
+    },
+    "video_fields": {
+      "ADVANCED_OPENGL": "h",
+      "AMBIENT_OCCLUSION": "k",
+      "ANAGLYPH": "g",
+      "DIFFICULTY": "y",
+      "FRAMERATE_LIMIT": "i",
+      "GRAPHICS": "j",
+      "GUI_SCALE": "I",
+      "INVERT_MOUSE": "d",
+      "RENDER_DISTANCE": "e",
+      "VIEW_BOBBING": "f"
+    },
+    "video_order": [
+      "GRAPHICS",
+      "RENDER_DISTANCE",
+      "AMBIENT_OCCLUSION",
+      "FRAMERATE_LIMIT",
+      "ANAGLYPH",
+      "VIEW_BOBBING",
+      "GUI_SCALE",
+      "ADVANCED_OPENGL"
+    ]
+  },
+  "documents": {
+    "layout": {
+      "rows": 66,
+      "sha256": "2e4c7f4a740505e6b8e8e69c6eb99358b8f876f0984e95858f6f72256ea54523"
+    },
+    "settings": {
+      "rows": 59,
+      "sha256": "61bba7c6e1514b005832943cb74262fc653104a79611db53c81c9c18a7771c5b"
+    }
+  },
+  "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+  "jar_size": 1465375,
+  "jar_source": "../.local/minecraft/client-b1.7.3.jar",
+  "layout": {
+    "binding_order": [
+      "key.forward",
+      "key.left",
+      "key.back",
+      "key.right",
+      "key.jump",
+      "key.sneak",
+      "key.drop",
+      "key.inventory",
+      "key.chat",
+      "key.fog"
+    ],
+    "rows": 66,
+    "video_order": [
+      "GRAPHICS",
+      "RENDER_DISTANCE",
+      "AMBIENT_OCCLUSION",
+      "FRAMERATE_LIMIT",
+      "ANAGLYPH",
+      "VIEW_BOBBING",
+      "GUI_SCALE",
+      "ADVANCED_OPENGL"
+    ]
+  },
+  "method_descriptors": {
+    "da_key": {
+      "class": "da",
+      "descriptor": "(CI)V",
+      "name": "a"
+    },
+    "da_set_world": {
+      "class": "da",
+      "descriptor": "(Lnet/minecraft/client/Minecraft;II)V",
+      "name": "a"
+    },
+    "do_lookup": {
+      "class": "do",
+      "descriptor": "(Ljava/lang/String;)Ljava/lang/String;",
+      "name": "a"
+    },
+    "ht_lookup": {
+      "class": "ht",
+      "descriptor": "(I)Lht;",
+      "name": "a"
+    },
+    "kv_activate": {
+      "class": "kv",
+      "descriptor": "(Lht;I)V",
+      "name": "a"
+    },
+    "kv_key_desc": {
+      "class": "kv",
+      "descriptor": "(I)Ljava/lang/String;",
+      "name": "a"
+    },
+    "kv_key_name": {
+      "class": "kv",
+      "descriptor": "(I)Ljava/lang/String;",
+      "name": "b"
+    },
+    "kv_label": {
+      "class": "kv",
+      "descriptor": "(Lht;)Ljava/lang/String;",
+      "name": "c"
+    },
+    "kv_save": {
+      "class": "kv",
+      "descriptor": "()V",
+      "name": "b"
+    },
+    "kv_set_key": {
+      "class": "kv",
+      "descriptor": "(II)V",
+      "name": "a"
+    },
+    "nh_lookup": {
+      "class": "nh",
+      "descriptor": "(Ljava/lang/String;)Ljava/lang/String;",
+      "name": "a"
+    },
+    "nj_action": {
+      "class": "nj",
+      "descriptor": "(Lke;)V",
+      "name": "a"
+    },
+    "nj_draw": {
+      "class": "nj",
+      "descriptor": "(IIF)V",
+      "name": "a"
+    },
+    "nj_init": {
+      "class": "nj",
+      "descriptor": "(Lda;Lkv;)V",
+      "name": "<init>"
+    },
+    "nj_init_gui": {
+      "class": "nj",
+      "descriptor": "()V",
+      "name": "b"
+    },
+    "qb_init": {
+      "class": "qb",
+      "descriptor": "(Ljava/lang/String;I)V",
+      "name": "<init>"
+    },
+    "qq_height": {
+      "class": "qq",
+      "descriptor": "()I",
+      "name": "b"
+    },
+    "qq_init": {
+      "class": "qq",
+      "descriptor": "(Lkv;II)V",
+      "name": "<init>"
+    },
+    "qq_width": {
+      "class": "qq",
+      "descriptor": "()I",
+      "name": "a"
+    },
+    "up_action": {
+      "class": "up",
+      "descriptor": "(Lke;)V",
+      "name": "a"
+    },
+    "up_draw": {
+      "class": "up",
+      "descriptor": "(IIF)V",
+      "name": "a"
+    },
+    "up_grid": {
+      "class": "up",
+      "descriptor": "()I",
+      "name": "k"
+    },
+    "up_init": {
+      "class": "up",
+      "descriptor": "(Lda;Lkv;)V",
+      "name": "<init>"
+    },
+    "up_init_gui": {
+      "class": "up",
+      "descriptor": "()V",
+      "name": "b"
+    },
+    "up_key": {
+      "class": "up",
+      "descriptor": "(CI)V",
+      "name": "a"
+    }
+  },
+  "resource_sha256": {
+    "gui/gui.png": "e223bea0b5004a3b5497607c6d529daf840396526a46eff75c299364cf9dc795",
+    "lang/en_US.lang": "15309f7acb72e9d08b81cf8ef0bfda31e127112cd506eea2e268a4348efeb68a"
+  },
+  "schema_version": 1,
+  "settings": {
+    "bindings": 10,
+    "options_lines": 25,
+    "rows": 59,
+    "video_defaults": 8
+  },
+  "suite": "video_controls",
+  "task": "PRESENT-012-C01",
+  "translation_keys": {
+    "controls.title": "Controls",
+    "gui.done": "Done",
+    "key.back": "Back",
+    "key.chat": "Chat",
+    "key.drop": "Drop",
+    "key.fog": "Toggle Fog",
+    "key.forward": "Forward",
+    "key.inventory": "Inventory",
+    "key.jump": "Jump",
+    "key.left": "Left",
+    "key.right": "Right",
+    "key.sneak": "Sneak",
+    "options.advancedOpengl": "Advanced OpenGL",
+    "options.anaglyph": "3D Anaglyph",
+    "options.ao": "Smooth Lighting",
+    "options.framerateLimit": "Performance",
+    "options.graphics": "Graphics",
+    "options.graphics.fancy": "Fancy",
+    "options.graphics.fast": "Fast",
+    "options.guiScale": "GUI Scale",
+    "options.guiScale.auto": "Auto",
+    "options.guiScale.large": "Large",
+    "options.guiScale.normal": "Normal",
+    "options.guiScale.small": "Small",
+    "options.off": "OFF",
+    "options.on": "ON",
+    "options.renderDistance": "Render Distance",
+    "options.renderDistance.far": "Far",
+    "options.renderDistance.normal": "Normal",
+    "options.renderDistance.short": "Short",
+    "options.renderDistance.tiny": "Tiny",
+    "options.videoTitle": "Video Settings",
+    "options.viewBobbing": "View Bobbing",
+    "performance.balanced": "Balanced",
+    "performance.max": "Max FPS",
+    "performance.powersaver": "Power saver"
+  },
+  "verifier_command": "python3 tools/oracle/video_controls_audit.py --jar ../.local/minecraft/client-b1.7.3.jar",
+  "viewports": [
+    [
+      320,
+      240
+    ],
+    [
+      854,
+      480
+    ],
+    [
+      1024,
+      768
+    ]
+  ]
+}

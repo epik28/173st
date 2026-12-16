@@ -1,0 +1,60 @@
+#VIDEO_CONTROLS_SETTINGS 1 af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+ht	10	GRAPHICS	0	0	options.graphics
+ht	4	RENDER_DISTANCE	0	0	options.renderDistance
+ht	11	AMBIENT_OCCLUSION	0	1	options.ao
+ht	8	FRAMERATE_LIMIT	0	0	options.framerateLimit
+ht	6	ANAGLYPH	0	1	options.anaglyph
+ht	5	VIEW_BOBBING	0	1	options.viewBobbing
+ht	12	GUI_SCALE	0	0	options.guiScale
+ht	7	ADVANCED_OPENGL	0	1	options.advancedOpengl
+video_default	GRAPHICS	j	1	Graphics: Fancy
+video_default	RENDER_DISTANCE	e	0	Render Distance: Far
+video_default	AMBIENT_OCCLUSION	k	1	Smooth Lighting: ON
+video_default	FRAMERATE_LIMIT	i	1	Performance: Balanced
+video_default	ANAGLYPH	g	0	3D Anaglyph: OFF
+video_default	VIEW_BOBBING	f	1	View Bobbing: ON
+video_default	GUI_SCALE	I	0	GUI Scale: Auto
+video_default	ADVANCED_OPENGL	h	0	Advanced OpenGL: OFF
+video_cycle	GRAPHICS	1	0	Graphics: Fancy	Graphics: Fast
+video_cycle	RENDER_DISTANCE	0	1	Render Distance: Far	Render Distance: Normal
+video_cycle	AMBIENT_OCCLUSION	1	0	Smooth Lighting: ON	Smooth Lighting: OFF
+video_cycle	FRAMERATE_LIMIT	1	2	Performance: Balanced	Performance: Power saver
+video_cycle	ANAGLYPH	0	1	3D Anaglyph: OFF	3D Anaglyph: ON
+video_cycle	VIEW_BOBBING	1	0	View Bobbing: ON	View Bobbing: OFF
+video_cycle	GUI_SCALE	0	1	GUI Scale: Auto	GUI Scale: Small
+video_cycle	ADVANCED_OPENGL	0	1	Advanced OpenGL: OFF	Advanced OpenGL: ON
+key_binding	0	m	key.forward	17	W	Forward
+key_binding	1	n	key.left	30	A	Left
+key_binding	2	o	key.back	31	S	Back
+key_binding	3	p	key.right	32	D	Right
+key_binding	4	q	key.jump	57	SPACE	Jump
+key_binding	5	v	key.sneak	42	LSHIFT	Sneak
+key_binding	6	s	key.drop	16	Q	Drop
+key_binding	7	r	key.inventory	18	E	Inventory
+key_binding	8	t	key.chat	20	T	Chat
+key_binding	9	u	key.fog	33	F	Toggle Fog
+options_default	0	music:1.0
+options_default	1	sound:1.0
+options_default	2	invertYMouse:false
+options_default	3	mouseSensitivity:0.5
+options_default	4	viewDistance:0
+options_default	5	guiScale:0
+options_default	6	bobView:true
+options_default	7	anaglyph3d:false
+options_default	8	advancedOpengl:false
+options_default	9	fpsLimit:1
+options_default	10	difficulty:2
+options_default	11	fancyGraphics:true
+options_default	12	ao:true
+options_default	13	skin:Default
+options_default	14	lastServer:
+options_default	15	key_key.forward:17
+options_default	16	key_key.left:30
+options_default	17	key_key.back:31
+options_default	18	key_key.right:32
+options_default	19	key_key.jump:57
+options_default	20	key_key.sneak:42
+options_default	21	key_key.drop:16
+options_default	22	key_key.inventory:18
+options_default	23	key_key.chat:20
+options_default	24	key_key.fog:33
