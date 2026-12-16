@@ -231,6 +231,14 @@ impl App {
                     glam::Vec3::new(p[0] as f32, p[1] as f32 + 1.62, p[2] as f32);
                 self.camera.yaw = -self.controller.state.yaw_degrees.to_radians();
             }
+            // WORLD-STREAMING-001-A01: one call per frame; the window itself
+            // short-circuits unless the player crossed a chunk boundary.
+            if let Err(error) = self.stream_chunk_window() {
+                log_warn!(
+                    "viewer.streaming",
+                    "chunk window recenter rejected: {error}"
+                );
+            }
         }
         let crack_vertices = if self.mining_held
             && !self.inventory_screen.is_open()

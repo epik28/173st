@@ -1,4 +1,8 @@
 use crate::atlas::{NativeAtlasMips, PaddedAtlas};
+// Submodule of this file: `#[path]` keeps the file at `src/chunk_window.rs`
+// instead of `src/scene_loader/chunk_window.rs`.
+#[path = "chunk_window.rs"]
+pub(crate) mod chunk_window;
 use crate::mesh_cache::{
     ChunkFluidMeshCache, SectionMeshCache, SectionMeshReplacements, build_portal_mesh_cache,
     join_fluid_cache, join_portal_cache, section_mesh_stats, section_mesh_vertex_count,
@@ -130,6 +134,21 @@ pub(crate) fn load_world_app(
         },
     )
     .unwrap_or(safe_spawn);
+    // WORLD-STREAMING-001-A01: the window follows the player's chunk. It is
+    // installed once per App; the source reads the disposable snapshot
+    // read-only and falls back to Overworld worldgen only for absent regions.
+    let window_edge = chunk_window::window_edge_from_env()?;
+    let streaming_source = chunk_window::SnapshotChunkSource::new(
+        input.to_path_buf(),
+        source_pins.to_vec(),
+        metadata.seed,
+        metadata.dimension,
+    );
+    chunk_window::install(chunk_window::ChunkWindow::new(
+        window_edge,
+        Box::new(streaming_source),
+        chunk_window::DEFAULT_EDIT_CACHE_CHUNKS,
+    )?);
     // Exactly one synthetic mob of each in-scope type around the start; the
     // loaded-chunk floor search skips a mob instead of panicking.
     let mut mobs = mob_runtime::MobEntities::new(metadata.seed);
@@ -368,6 +387,15 @@ pub(crate) fn load_world_app(
         app.camera.pitch.to_degrees(),
         app.camera.forward().to_array()
     );
+    // Align the streaming window with the saved player chunk (it may differ
+    // from the spawn-centered window the snapshot loader opened). At this
+    // point there is no GPU yet, so only CPU meshes are rebuilt.
+    if let Err(error) = app.stream_chunk_window() {
+        log_warn!(
+            "viewer.streaming",
+            "initial chunk window recenter rejected; keeping the loaded spawn window: {error}"
+        );
+    }
     Ok(app)
 }
 fn terrain_path() -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
@@ -440,10 +468,16 @@ pub(crate) fn client_jar_path() -> Result<std::path::PathBuf, Box<dyn std::error
 }
 /// Climate is a pure function of seed and coordinates. Keep it across chunk
 /// rebuilds so repeated edits do not recompute the same biome noise.
+///
+/// Streaming follows the player indefinitely, so the cache is capped: once it
+/// is full it is cleared (values are pure and cheap to recompute) instead of
+/// growing without bound.
 pub(crate) struct ClimateTintCache {
     sampler: ClimateSampler,
     pub(crate) cells: HashMap<(i32, i32), Climate>,
 }
+
+pub(crate) const MAX_CLIMATE_CELLS: usize = 65_536;
 
 impl ClimateTintCache {
     pub(crate) fn new(seed: i64) -> Self {
@@ -464,15 +498,24 @@ impl ClimateTintCache {
         if !matches!(id, 2 | 18 | 31) {
             return 0x00ff_ffff;
         }
-        let climate = *self
-            .cells
-            .entry((x, z))
-            .or_insert_with(|| self.sampler.sample(x, z));
+        let climate = self.climate(x, z);
         match id {
             2 | 31 => grass_color(&maps.grass, climate).expect("valid climate"),
             18 => foliage_color(&maps.foliage, climate, metadata).expect("valid climate"),
             _ => unreachable!(),
         }
+    }
+
+    /// Cached climate sample; clears the whole map at the cap because values
+    /// are pure and cheap to recompute.
+    fn climate(&mut self, x: i32, z: i32) -> Climate {
+        if self.cells.len() >= MAX_CLIMATE_CELLS && !self.cells.contains_key(&(x, z)) {
+            self.cells.clear();
+        }
+        *self
+            .cells
+            .entry((x, z))
+            .or_insert_with(|| self.sampler.sample(x, z))
     }
 }
 pub(crate) fn build_section_mesh_cache(
@@ -589,6 +632,31 @@ pub(crate) fn local_world_manifest_path(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn climate_cache_clears_at_the_bound() {
+        let mut cache = super::ClimateTintCache::new(42);
+        cache.cells = (0..MAX_CLIMATE_CELLS as i32)
+            .map(|index| {
+                (
+                    (index, -index),
+                    Climate {
+                        temperature: 0.5,
+                        rainfall: 0.5,
+                    },
+                )
+            })
+            .collect();
+        assert_eq!(cache.cells.len(), MAX_CLIMATE_CELLS);
+        let fresh_key = (MAX_CLIMATE_CELLS as i32 + 7, 3);
+        let fresh = cache.sampler.sample(fresh_key.0, fresh_key.1);
+        assert_eq!(cache.climate(fresh_key.0, fresh_key.1), fresh);
+        assert_eq!(cache.cells.len(), 1);
+        // An existing coordinate is served without clearing or growing.
+        let existing = cache.climate(fresh_key.0, fresh_key.1);
+        assert_eq!(existing, fresh);
+        assert_eq!(cache.cells.len(), 1);
+    }
 
     #[test]
     fn cached_climate_tints_match_fresh_sampling_and_reuse_coordinates() {
