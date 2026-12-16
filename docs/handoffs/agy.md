@@ -1,5 +1,157 @@
 # Отчёт Gemini / agy
 
+## LIGHT-BATCH-001 (2026-12-16)
+
+- Задача: LIGHT-BATCH-001 (аддитивный пакетный relight без полного клона
+  на каждую правку), исполнитель A01. Worktree
+  `/home/andrew/173st/light-batch-a01`, ветка `agents/light-batch-a01`, база
+  `538f305412ee4fa8492cf8c6b130b81aa1431a22`. Модель Muse Ember 1.1 Free
+  (opencode), без делегирования. Чужие worktree/refs/status не трогались;
+  `config/local.toml` присутствует.
+- **SHA коммита с кодом: `a9a8e7f84bb4fa8e192981ce86c7d91829cec6ac`**
+  (`LIGHT-BATCH-001: additive batched relight API in beta-core`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Владение: только `crates/beta-core/src/block/relight.rs` (аддитивно) и
+  новый `crates/beta-core/tests/light_batch.rs`, плюс эта запись. В текущем
+  дереве `src/block.rs` не существует (модуль разбит на
+  `block/{mod,scene,types,edit,raycast,relight}.rs`), поэтому метод добавлен
+  в разрешённый `block/relight.rs` как второй `impl BlockScene`;
+  `block/{mod,scene,types}.rs`, существующие `relight`,
+  `apply_block_states` и `RelightResult` не изменялись, принятые фикстуры
+  не трогались.
+
+### Что сделано
+
+- Новый аддитивный API:
+  `apply_edits_and_relight(&mut self, edits: &[((i32,i32,i32),u8,u8)],
+  max_visited_cells: usize, material: F)
+  -> Result<RelightResult, RelightError>` где `F: Fn(u8,u8)->(u8,u8)`.
+  Каждая правка — `(pos, id, metadata)`; сохранённые в клетке light-нибблы
+  сохраняются (как значение, выведенное из текущей клетки для
+  `apply_block_states`). Все правки валидируются по pre-packet сцене
+  (дубликат координаты отклоняется с `DuplicateBlockUpdate`, как в
+  `apply_block_states`; незагруженная клетка — `TargetUnloaded`; пустой
+  пакет — `InvalidCoordinate`), применяются к единственному клону-кандидату
+  через существующий `set_block`, очередь света сидируется от каждой клетки
+  в порядке входа и дренируется **один раз**, кандидат публикуется только
+  при успехе. `self` служит pre-packet снапшотом для net-диффа, второго
+  клона не делается. Любая ошибка (InvalidQueueLimit при лимите вне
+  `1..=MAX_RELIGHT_CELLS`, QueueLimitExceeded по бюджету/очереди,
+  InvalidMaterial, Scene(BlockError)) оставляет сцену и revision без
+  изменений.
+- Движок обобщён минимально: `changed` заменено на
+  `changed_cells: BTreeSet` (для одного `relight` — синглтон, поведение не
+  меняется), `submit_edit` разбит на `submit_base` + `submit_edit_rest`.
+  В batch широкий base-sweep 3×N×3N подаётся только для ещё не покрытых
+  колонок footprint (fresh-колонки группируются в построчные runs;
+  run со средней колонкой в незагруженном чанке откатывается к полному
+  per-edit base, чья середина — загруженная клетка правки). Union
+  sweep-колонок не меняется; per-edit height/point/3×3×3 не дедуплицируются.
+  Height-кэш движка общий на весь пакет.
+- Семантика результата: `changed` — первая правка пакета (для одного
+  элемента пакет побайтово равен `apply+relight`); `light_updates` —
+  net-изменения света против pre-packet сцены (сортировка по клетке);
+  `dirty_chunks` — edited-чанки ∪ чанки, сэмплирующие net-изменённые клетки
+  (обобщение формулы одиночного `relight`). Revision: +1 за пакет с хотя бы
+  одной эффективной правкой; пакет уже-актуальных состояний только
+  переосвещает без движения revision (как `apply_block_states`+`relight`).
+  У sequential-пути revision растёт на +1 за эффективную правку — это
+  осознанное и задокументированное различие, не свет.
+
+### Доказательство эквивалентности (`tests/light_batch.rs`, 8 тестов)
+
+Общий helper сравнивает batch с последовательным
+`apply_block_states`+`relight` по каждой правке: финальные клетки
+(id/metadata/block_light/sky_light всех загруженных клеток), net
+`light_updates` (финал против исходной сцены), объединение `dirty_chunks`
+и `unloaded_neighbors` последовательных шагов, а также `changed`.
+Сценарии: (1) каждое принятое дело фикстуры `light_update` по отдельности
+(remove/place/roof@127/edge/edge-x31, включая unloaded-соседей x=32);
+(2) комбинированный пакет из 5 правок на той же фикстуре (центр, край,
+крыша y=127, x=31, угол чанка); (3) synthetic roof: закрытие западной
+шахты, открытие двух клеток и no-op правка на полости над полом y<60;
+(4) sparse: один чанк с нулевым сохранённым светом (принятый sparse-
+профиль колонок); (5) шов чанков с glowstone и факелом на registry-
+материале (`opacity_level`/`emission_level`); (6) 25 разнесённых правок
+settled-air (камень + один glowstone в центре).
+Отдельно: revision +1 на эффективный пакет и без движения на no-op пакете;
+атомарность при QueueLimitExceeded{limit:1}, InvalidQueueLimit (0 и
+MAX+1), пустом пакете, дубликате, незагруженной координате, metadata>15
+(Scene(Chunk)) и InvalidMaterial (emission=16) — клетки и revision
+неизменны.
+
+### Бенчмарк (ignored-тест, release)
+
+`cargo test --locked --offline --release -p beta-core --test light_batch
+-- --ignored --nocapture batch_benchmark_100_edits_median_vs_sequential`:
+пакет из 100 правок (локальная плита 10×10, y=64, в области одного чанка
+сцены 5×5 settled-air), 9 сэмплов, медианы batch против суммы 100
+одиночных `apply_block_states`+`relight`, подготовка клона вне тайминга.
+Три прогона подряд: **batch 50422/50396/49034 µs против sequential
+69917/71078/66558 µs (1.39x/1.41x/1.36x)**. Раз exploratory-прогоны на
+разнесённой сетке с шагом 5 (непокрывающиеся footprint) дали ~0.88x до
+дедупликации: выигрыш даёт перекрытие footprint/общий height-кэш/один
+клон, а не сама смена API.
+
+### Команды и результаты (все в `/home/andrew/173st/light-batch-a01`)
+
+```text
+cargo test --locked --offline -p beta-core --all-targets
+  → PASS, exit 0 (lib 295 passed; light_batch 8 passed, 1 ignored
+    (benchmark); все targets ok, 0 failed)
+cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings
+  → PASS, exit 0 (один ptr_arg lint в helper'е теста исправлен:
+    &mut Vec<u128> → &mut [u128])
+cargo fmt --all -- --check
+  → PASS, exit 0
+git diff --check
+  → PASS, exit 0
+python3 tools/oracle/light_roof_hole_check.py
+  → PASS, exit 0 (два native-захвата совпадают с фикстурой; Rust совпал
+    с native по обеим правкам, 294912 клеток, 0 mismatches)
+python3 tools/oracle/light_sparse_check.py
+  → PASS, exit 0 (native/rust sky_sha256 и счётчики равны)
+python3 tools/oracle/light_replay_check.py
+  → FAIL (exit 1) в этом worktree ДО запуска Rust/native:
+    FileNotFoundError на resolve(strict=True) для artifacts/... —
+    в свежем worktree нет artifacts/ с копией мира
+    (artifacts/viewer/world-select-…); требуется прогон там, где artifacts
+    существуют (приёмка C02). К коду отношения не имеет.
+```
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён
+назначением; приёмка C02 за координатором).
+
+### Ограничения
+
+- `max_visited_cells` — бюджет **всего пакета** в диапазоне
+  `1..=MAX_RELIGHT_CELLS`, как у одиночного `relight`; тяжёлые большие
+  пакеты могут превысить бюджет и получить атомарный
+  `QueueLimitExceeded` — вызывающий делит пакет на подпакеты.
+- `dirty_chunks` считается по net-изменениям: чанк, которого коснулось
+  только транзиентное промежуточное изменение sequential-пути с откатом
+  в ноль (наблюдалось в exploratory synthetic-roof пакете «закрыть обе
+  шахты»: финал и net-updates равны, dirty отличался одним чанком
+  (-1,0)), в batch не появляется. Для финального меша это не требуется:
+  сэмплируемые net-клетки покрыты формулой.
+- Дубликаты координат и пустой пакет отклоняются; `changed` — только
+  первая клетка пакета (`RelightResult` не расширялся).
+- Скорость зависит от локальности пакета (см. бенчмарк выше); нативная
+  точность очереди не заявляется — только эквивалентность принятым
+  сценариям и скорость.
+
+### Следующий шаг
+
+Координатору (C02): принять коммит кода
+`a9a8e7f84bb4fa8e192981ce86c7d91829cec6ac` и этот handoff, прогнать
+`cargo test -p beta-core --all-targets`, clippy `-D warnings`,
+`cargo fmt --check`, полный `python3 tools/check.py` и light-регрессии
+(roof/sparse/replay — последний там, где есть artifacts с копией мира).
+После приёмки **POPULATE возобновляется** отдельным исполнителем:
+использовать `apply_edits_and_relight` пакетами на чанк (с делением по
+бюджету `MAX_RELIGHT_CELLS`) вместо сотен одиночных
+`apply_block_states`+`relight`.
+
 ## MODULARIZE-001-A16 (2026-12-16)
 
 - Задача: MODULARIZE-001-A16 (финальное распределение остатка тестов
