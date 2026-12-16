@@ -349,17 +349,22 @@ def run_entities_v2(root=ROOT, timeout=60):
                                               ["git", "rev-parse", "HEAD"], timeout, root).decode().strip()
             dirty = _record(directory, report, "git-dirty", ["git", "status", "--porcelain"], timeout, root)
             report["rust_dirty"] = bool(dirty.strip())
-            build = _record(directory, report, "rust-build",
-                            ["cargo", "build", "--locked", "--offline", "-p", "beta-core",
-                             "--example", "entities_probe", "--message-format=json-render-diagnostics"],
-                            timeout, root)
-            binaries = [Path(obj["executable"]) for line in build.splitlines()
-                        if (obj := json.loads(line)).get("reason") == "compiler-artifact"
-                        and obj.get("target", {}).get("name") == "entities_probe" and obj.get("executable")]
-            if len(binaries) != 1:
-                raise parity.RunError("cargo did not identify exactly one entities_probe executable")
-            binary = directory / "entities_probe"
-            shutil.copy2(binaries[0], binary)
+            override = os.environ.get("BETA_ENTITIES_PROBE_OVERRIDE")
+            if override:
+                # Test hook: exercise the not-implemented path with a stub probe.
+                binary = Path(override)
+            else:
+                build = _record(directory, report, "rust-build",
+                                ["cargo", "build", "--locked", "--offline", "-p", "beta-core",
+                                 "--example", "entities_probe", "--message-format=json-render-diagnostics"],
+                                timeout, root)
+                binaries = [Path(obj["executable"]) for line in build.splitlines()
+                            if (obj := json.loads(line)).get("reason") == "compiler-artifact"
+                            and obj.get("target", {}).get("name") == "entities_probe" and obj.get("executable")]
+                if len(binaries) != 1:
+                    raise parity.RunError("cargo did not identify exactly one entities_probe executable")
+                binary = directory / "entities_probe"
+                shutil.copy2(binaries[0], binary)
             report["rust_binary_sha256"] = sha256(binary.read_bytes())
             report["log_paths"]["rust_binary"] = str(binary)
             rust = _record(directory, report, "rust-run", [str(binary), "--v2"], timeout, root, input_data)

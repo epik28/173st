@@ -326,9 +326,16 @@ class EntitiesV2CorpusTests(unittest.TestCase):
                         corpus.run_v2(corpus.JAR, True, False)
 
     def test_v2_runner_never_passes_without_v2_probe_document(self):
-        result = subprocess.run(
-            [sys.executable, "tools/parity/entities_run.py", "--v2", "--timeout", "300"],
-            cwd=ROOT, capture_output=True, timeout=900)
+        # A probe that ignores --v2 and emits no v2 document stands for the
+        # pre-ENTITIES-004 Rust side; the runner must report not_implemented.
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "entities_probe"
+            stub.write_text("#!/bin/sh\nexit 0\n")
+            stub.chmod(0o755)
+            result = subprocess.run(
+                [sys.executable, "tools/parity/entities_run.py", "--v2", "--timeout", "300"],
+                cwd=ROOT, capture_output=True, timeout=900,
+                env=dict(os.environ, BETA_ENTITIES_PROBE_OVERRIDE=str(stub)))
         text = (result.stdout + result.stderr).decode("utf-8", "replace")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("not_implemented", text)
