@@ -17,6 +17,17 @@
   C01 handoff (`git show d98277f:docs/handoffs/codex.md`: handoff-коммит C01 не
   входит в историю этого worktree, код C01 присутствует через `5c9360b`),
   A01 handoff в `docs/handoffs/agy.md`, `AGENTS.md`, `docs/workflow.md`.
+## ENTITIES-004-C01 — native v2 oracle мобов, pinned corpus и parity runner (эта сессия)
+
+- Задача: `ENTITIES-004-C01` только (Rust A01/A02 и C02 не выполнялись). Ветка
+  `agents/entities-004-c01`, worktree `/home/andrew/173st/entities-004-c01`;
+  модель SubQ Savant 1.4 Free (opencode), без делегирования. Чужие worktree/refs/
+  статусы не трогались; `docs/tasks/status/codex.json` не менялся.
+- **SHA коммита с кодом/фикстурами/тестами: `6098f61169bfd432baa5ebd092682acfcc1423f4`**
+  (`ENTITIES-004-C01: native v2 mob oracle, pinned corpus and parity runner`);
+  этот handoff зафиксирован следующим коммитом, его SHA выводится из HEAD.
+- Прочитаны полностью `docs/tasks/ENTITIES-004.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/parity-testing.md`, `docs/handoffs/codex.md`.
   `config/local.toml` присутствует. JAR SHA до/после:
   `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`
   (1465375 байт).
@@ -108,6 +119,75 @@ cargo test --locked --offline -p beta-viewer --all-targets
     0 failed)
 cargo fmt --all -- --check → PASS, exit 0
 git diff --check → PASS, exit 0
+- `tools/oracle/src/EntityMobOracle.java` — аддитивный v2-режим
+  (`EntityMobOracle <jar> v2`); v1-режим и его вывод не изменены.
+- `tests/fixtures/entities/native_v2.tsv` (новый) — v2-документ.
+- `tools/oracle/entities_corpus.py` — аддитивный `--v2` (строгий парсер,
+  audit-проверки, live/write/offline).
+- `tools/parity/entities_run.py` — аддитивный `--v2` runner (группа
+  `entities-v2` в отчёте).
+- `tests/python/test_entities_corpus.py` — 7 новых v2-тестов.
+- `tests/fixtures/entities/{audit.json,provenance.md}` — **только source-pin**
+  (см. ниже), `native.tsv` не изменён.
+- этот handoff.
+
+### Что сделано
+
+- v2 исполняет только настоящий код закреплённого JAR на
+  `Unsafe.allocateInstance`-экземплярах подклассов `bx/ww/cn/fr` (конструкторы не
+  вызываются), с синтетическим `fd`-миром и RNG через reflection
+  (`sn.bs = new Random(seed + offset)`, `fd.r = new Random(seed)`). Проверяются
+  JAR SHA и CodeSource + SHA-256 **25** классов
+  (`sn ls gs ii bg gz jc fw dh d hl ju cy fd eq iz nu bx ww cn fr sl gm uu ix`).
+  `uu` инициализируется до `fr` (static bow `fr` тянет реестр предметов); никакой
+  формулы в Java не переписано.
+- Сценарии (по 4 seed × 2 tick × 2 input на моба, лексикографический порядок
+  `Chicken, Cow, Skeleton, Spider`):
+  - Cow/Chicken: `wander` (настоящий `ii.E()`), `panic` (настоящий
+    `ls.a(sn,int)` → knockback `a(sn,int,double,double)`; в Beta 1.7.3 у
+    EntityAnimal нет отдельного panic-AI, поэтому panic = нативная hurt-реакция:
+    velocity `aP/aQ/aR`, `ac`, health, `by/au/aa/ab`, события).
+  - Skeleton: `target` (настоящий `ii.g_()` → `gz.g_()`), `arrow` (настоящий
+    `fr.a(sn,float)`: решение о выстреле, cooldown `ae`, yaw, pitch звука,
+    arrow-y; полёт стрелы не исполняется и скорость стрелы не захватывается,
+    потому что её `Random` в `sl` не засеян).
+  - Spider: `target` (`cn.g_()` с brightness-gate), `melee` (`cn.a(sn,float)`
+    на близкой дистанции → `gz.a`), `leap` (`cn.a` на дистанции 4.0: ветка
+    `nextInt(10)==0 && aX` даёт `aP/aQ/aR`), `climb` (3 шага настоящего
+    `ls.a_(float,float)` при синтетической стене: `aY`, `p()`, `aQ`).
+- v2-документ: header `#ENTITIES_NATIVE_V2 2 <JAR SHA>`, 25 class-pin строк,
+  8 row-заголовков и **184 строки данных**: registry 24, wander 32, panic 32,
+  target 32, melee 16, leap 16, climb 16, arrow 16; **64 кейса**, файл 218 строк.
+  Registry in_scope обновлён только в v2: 8 типов
+  (`Chicken, Cow, Creeper, Pig, Sheep, Skeleton, Spider, Zombie`); в v1 осталось 4.
+- `entities_run.py --v2` дважды исполняет native oracle, требует побайтово
+  одинаковые stdout/audit, сверяет с `native_v2.tsv` и JAR/class-pin'ами; Rust
+  `entities_probe` в этом worktree существует, но не выдаёт v2-документ, поэтому
+  честный статус `not_implemented` (strict exit 1), никогда `pass`.
+- Строгий парсер v2 отклоняет: неверный header/JAR, переставленные class-pin,
+  missing/extra/reordered rows, неизвестный row type, неверные field counts,
+  неканонические целые, uppercase/короткие hex, неизвестные event tokens,
+  неверные flags. Отдельно `verify_v2_header` пересчитывает class pins из JAR.
+
+### Команды и результаты
+
+```text
+python3 tools/oracle/entities_corpus.py --v2 --live --write   # один раз
+  → PASS: ENTITIES-004 v2 native entity corpus, 64 native v2 cases, 184 rows
+    (24 registry); native_v2.tsv SHA-256 5e68ee3a883f30cfa9480f38b93db0a1955131accc51956af3c0fe2300a48ae5
+python3 tools/oracle/entities_corpus.py --v2
+  → PASS (offline: strict parse + JAR/class pins)
+python3 tools/oracle/entities_corpus.py
+  → PASS: 64 native entity cases, 472 rows; native SHA-256 7ef554a8...afa47a
+python3 tools/parity/run.py entities --strict
+  → pass: all ordered native entity rows match; exit=0
+    report: artifacts/parity/entities/run-a_bcm9n6/report.json
+python3 tools/parity/entities_run.py --v2 --timeout 300
+  → not_implemented: Rust entities_probe does not emit the ENTITIES-004 v2 document;
+    exit=1; report: artifacts/parity/entities-v2/run-vkmswt9x/report.json
+python3 -m unittest tests.python.test_entities_corpus -v
+  → 14 tests, OK (1 skip: v1 not_implemented guard при наличии entities_probe)
+git diff --check → PASS
 ```
 
 Полный `python3 tools/check.py` по карточке намеренно не запускался.
@@ -157,6 +237,69 @@ git diff --check → PASS, exit 0
 Координатору: принять `04ee1ca2bfa47fa3f2e317f230b5fd2ef2542d27` и этот
 handoff, закрыть UI-PIXEL-PARITY-001. Rust-follow-up не нужен: оба профиля
 PASS с нулевыми residual pixels.
+### Хеши (SHA-256)
+
+```text
+native.tsv (v1, не изменён)  7ef554a840e1a014b9ad82ac94f9c8fdb6c350a075a94f7de427554616afa47a
+native_v2.tsv               5e68ee3a883f30cfa9480f38b93db0a1955131accc51956af3c0fe2300a48ae5
+audit.json (v1)             0b8cbc958eb98b602d0fd9aeff103d89bf27c4640de7bfb6a9805045b1a3f1f4
+provenance.md (v1)          98e6aecb3e5658811ddac858b71d946165f23df8a88302dc8876698827d665d8
+EntityMobOracle.java        28f55bfc8bc76dd36794d9c96faf1b7351db62cf8ef50e0e5099e3f73af4ff5f
+entities_corpus.py          e23d7bf1d58d8964ad7c32795c6beab2623c22d39807a897ca9711d2e1adbc7e
+entities_run.py             09e2b3c97be767bc6dbb8cb70a9b14d4276fb41eb2f6aedd0a6d3b1438b26973
+test source                 5c3ca52074c4ca32cff13698435b671897290fc50bd0ac7edee915a2b8199a8e
+client JAR                  af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+```
+
+### Что доказано (native execution)
+
+- `ii.E()`, `ls.a(sn,int)`, `ii.g_()`/`cn.g_()`/`gz.g_()`, `cn.a(sn,float)`,
+  `cn.p()`, `fr.a(sn,float)`, `ls.a_(float,float)` исполнены из закреплённого JAR;
+  наблюдения получены из настоящих объектов, а не из переписанных формул.
+- Wander animals даёт реальный путь через `fd.a(sn,int,int,int,float)`; panic
+  даёт реальный knockback и hurt-события, а на cooldown-тике (`by=300, au=5`)
+  урон не применяется.
+- Spider leap: при seed 0/42 и `aX=true` `cn.a` реально выставляет
+  `aP=aQ=0.4`; при `aX=false` или других seed'ах — нет. Climb: при стене
+  `aY=p()=1` и `aQ` равен нативному climb-значению `0x3fbe1b08a3d70a3e`
+  (0.1176), без стены `aY=p()=0` и `aQ=0xbfcd81ebbb2834ac`.
+- Skeleton arrow: на `ae=0` и дистанции 4.0 реально создаётся `sl`,
+  вызываются `fd.b(sn)` и звук `random.bow`, `ae` становится 30; на `ae=30`
+  и на дистанции 12.0 выстрела нет (`far_fired=0`, `far_ae_after=0`).
+- Два независимых JVM-прогона v2 побайтово равны; v1-вывод после изменений
+  побайтово равен принятому `native.tsv`.
+
+### Ограничения
+
+- Rust v2-реализации нет: strict `entities-v2` = `not_implemented` (exit 1),
+  паритет с Rust не доказан. v1 probe существует, но v2-документ не выдаёт.
+- Brightness в синтетическом мире всегда 0.0, поэтому проверена только ветка
+  `cn.g_()` для тёмного мира; светлая ветка не покрыта.
+- Стрела: полёт, столкновения и урон не проверяются; начальная скорость стрелы
+  исключена (unseeded `Random` в `sl`), захвачено только решение и его поля.
+- «Panic» у животных означает нативную hurt/knockback-реакцию, а не отдельный
+  panic-AI (в Beta 1.7.3 EntityAnimal его нет).
+- Climb использует синтетическую стену и повторные `ls.a_` вызовы; это не полный
+  мир и не проверка всех веток движения.
+- **Отклонение от ownership:** `EntityMobOracle.java` пиннится по SHA в v1
+  `audit.json`/`provenance.md`, поэтому аддитивное расширение источника сломало
+  бы принятую группу `entities`. После финального изменения oracle выполнен
+  v1 `--live --write`: `native.tsv` остался байтово тем же (`7ef554a8...`),
+  в `audit.json`/`provenance.md` изменились только `source_sha256` и
+  производный `provenance_sha256`. Registry in_scope и v1-строки не менялись.
+- Группа `entities-v2` не зарегистрирована в `tools/parity/run.py`, потому что
+  этот файл не входит в ownership C01. Runner доступен как
+  `python3 tools/parity/entities_run.py --v2`; координатору достаточно
+  аддитивного патча: choice `entities-v2`, строка в `list` и dispatch
+  `from entities_run import run_entities_v2; report, path = run_entities_v2(timeout=args.timeout)`.
+- Только закреплённый client JAR; платформа Linux/amd64, JDK 17.
+
+### Следующий шаг
+
+A01: добавить новые `MobKind`/решения в `crates/beta-core/src/entities.rs` и
+v2-режим `entities_probe.rs` по контракту `entities_run.py --v2` (вход
+5 колонок, выход байтово равен `native_v2.tsv`), затем A02/C02. Координатору:
+принять `6098f61169bfd432baa5ebd092682acfcc1423f4` и этот handoff.
 
 ## NET-002-C02 — strict runner и protocol review для серверного среза (эта сессия)
 
