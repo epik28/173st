@@ -1,0 +1,1 @@
+LAVA-RENDER-001-C01	ids=10,11	metadata=0..15	neighbors=east-source,west-flow,north-source,south-flow,diagonal-lava,four-sources,lava-above,flow-column,solid-east,solid-west,solid-north,solid-south	dimensions=0,-1

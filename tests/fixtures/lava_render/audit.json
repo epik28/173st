@@ -1,0 +1,85 @@
+{
+  "cases": 44,
+  "vertices": 1242,
+  "per_case_vertices": {
+    "level-10-0": 30,
+    "level-10-1": 30,
+    "level-10-2": 30,
+    "level-10-3": 30,
+    "level-10-4": 30,
+    "level-10-5": 30,
+    "level-10-6": 30,
+    "level-10-7": 30,
+    "level-10-8": 30,
+    "level-10-9": 30,
+    "level-10-10": 30,
+    "level-10-11": 30,
+    "level-10-12": 30,
+    "level-10-13": 30,
+    "level-10-14": 30,
+    "level-10-15": 30,
+    "level-11-0": 30,
+    "level-11-1": 30,
+    "level-11-2": 30,
+    "level-11-3": 30,
+    "level-11-4": 30,
+    "level-11-5": 30,
+    "level-11-6": 30,
+    "level-11-7": 30,
+    "level-11-8": 30,
+    "level-11-9": 30,
+    "level-11-10": 30,
+    "level-11-11": 30,
+    "level-11-12": 30,
+    "level-11-13": 30,
+    "level-11-14": 30,
+    "level-11-15": 30,
+    "east-source": 24,
+    "west-flow": 24,
+    "north-source": 24,
+    "south-flow": 24,
+    "diagonal-lava": 30,
+    "four-sources": 6,
+    "lava-above": 24,
+    "flow-column": 30,
+    "solid-east": 24,
+    "solid-west": 24,
+    "solid-north": 24,
+    "solid-south": 24
+  },
+  "nether_cases": 4,
+  "nether_vertices": 54,
+  "per_nether_vertices": {
+    "nether-lava-sea": 6,
+    "nether-lava-fall": 12,
+    "nether-lava-ceiling": 12,
+    "nether-lava-bottom": 24
+  },
+  "native_calls": [
+    [
+      "#world_call",
+      "c/3",
+      "432"
+    ],
+    [
+      "#world_call",
+      "e/3",
+      "355"
+    ],
+    [
+      "#world_call",
+      "f/3",
+      "2603"
+    ],
+    [
+      "#world_call",
+      "g/3",
+      "227"
+    ]
+  ],
+  "native_sha256": "cf8fe02bc872ce8848456d63877e2527561a7b52d887f5470032c0656ee1f3d2",
+  "repeatable": true,
+  "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+  "suite_sha256": "eab91d26ec9b6bc62116de89be2fbb3eba95bf5ab70d86ea5067ac2ab038ae29",
+  "oracle_source_sha256": "b53c6b984ffe789954983c668e8e2b000c175bf3fc48ffc0bfcdd59fd6a66c17"
+}
