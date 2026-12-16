@@ -541,6 +541,178 @@ pub fn diff_block_edits(
     Ok(edits)
 }
 
+/// One ordered block-ID/metadata journal entry for the full SAVE-002 save.
+/// Unlike [`BlockIdEdit`], a metadata-only transition (`old_id == new_id`,
+/// different metadata) is meaningful and accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FullBlockEdit {
+    pub x: u8,
+    pub y: u8,
+    pub z: u8,
+    pub old_id: u8,
+    pub new_id: u8,
+    pub old_meta: u8,
+    pub new_meta: u8,
+}
+
+/// Request for the full native chunk composition used by SAVE-002.
+pub struct FullChunkSaveRequest<'a> {
+    pub chunk_coords: (i32, i32),
+    /// Loaded source chunk; its `Entities`/`TileEntities` are preserved
+    /// opaquely and its `TerrainPopulated`/`HeightMap` seed the fresh tree.
+    pub source: &'a LoadedChunk,
+    /// Live chunk data after all edits. Light arrays must still equal the
+    /// source arrays: light-changing edits are rejected (the SAVE-002
+    /// contract only classifies brightness-preserving and metadata edits).
+    pub live: &'a ChunkData,
+    /// Ordered journal replayed from the source chunk to the live chunk.
+    pub edits: &'a [FullBlockEdit],
+    /// Native `fd.t()` value written as `LastUpdate` (the level `Time`).
+    pub last_update: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FullComposedChunkSave {
+    pub chunk_nbt: Vec<u8>,
+    pub height_map: [u8; 256],
+    pub data: ChunkData,
+}
+
+/// Compose one full-save chunk as a fresh native `to.a` tree: the eleven
+/// native fields only (unknown source Level tags are dropped, like native),
+/// live block IDs/metadata, source entities/tile entities preserved
+/// opaquely, and the HeightMap advanced edit-by-edit with the native
+/// incremental rule (`lm.a`), starting from the source map. Any mismatch
+/// between the journal, the live chunk and the source is an error with no
+/// partial output.
+pub fn compose_full_chunk_save(
+    request: FullChunkSaveRequest<'_>,
+) -> Result<FullComposedChunkSave, SaveComposeError> {
+    let (chunk_x, chunk_z) = request.chunk_coords;
+    if (request.source.x, request.source.z) != request.chunk_coords {
+        return Err(SaveComposeError::Invalid(
+            "source chunk coordinates do not match the request",
+        ));
+    }
+    let mut data = request.source.data.clone();
+    let mut height_map = request.source.height_map;
+    let opacity = std::array::from_fn(|id| opacity_level(id as u8));
+    let mut edited_cells = HashSet::with_capacity(request.edits.len());
+    for edit in request.edits {
+        if edit.old_id == edit.new_id && edit.old_meta == edit.new_meta {
+            return Err(SaveComposeError::Invalid("edit does not change the block"));
+        }
+        if edit.old_id != edit.new_id
+            && (opacity_level(edit.old_id) != opacity_level(edit.new_id)
+                || emission_level(edit.old_id) != emission_level(edit.new_id))
+        {
+            return Err(SaveComposeError::Invalid(
+                "edit changes native opacity or emission and needs light reconciliation",
+            ));
+        }
+        if !edited_cells.insert((edit.x, edit.y, edit.z)) {
+            return Err(SaveComposeError::Invalid(
+                "edit journal contains a duplicate coordinate",
+            ));
+        }
+        let block = data
+            .get(edit.x, edit.y, edit.z)
+            .map_err(|_| SaveComposeError::Invalid("edit coordinate is outside the chunk"))?;
+        if block.id != edit.old_id || block.metadata != edit.old_meta {
+            return Err(SaveComposeError::Invalid(
+                "edit journal old state does not match the loaded chunk",
+            ));
+        }
+        data.set(
+            edit.x,
+            edit.y,
+            edit.z,
+            beta_core::chunk::BlockData {
+                id: edit.new_id,
+                metadata: edit.new_meta,
+                ..block
+            },
+        )
+        .map_err(|_| SaveComposeError::Invalid("edit coordinate is outside the chunk"))?;
+        apply_height_after_block_edit(
+            &mut height_map,
+            data.raw_arrays().0,
+            usize::from(edit.x),
+            usize::from(edit.y),
+            usize::from(edit.z),
+            edit.new_id,
+            &opacity,
+        )?;
+    }
+    if data.raw_arrays() != request.live.raw_arrays() {
+        return Err(SaveComposeError::Invalid(
+            "edit journal does not reproduce the live chunk (metadata or light differs)",
+        ));
+    }
+    let state = NativeChunkState {
+        x: chunk_x,
+        z: chunk_z,
+        last_update: request.last_update,
+        terrain_populated: request.source.terrain_populated,
+        data: &data,
+        height_map: &height_map,
+        entities: &request.source.entities,
+        tile_entities: &request.source.tile_entities,
+    };
+    let chunk_nbt = beta_core::save::native_chunk_nbt(&state)?;
+    let (_round_trip, encoded_len) = nbt::read_named(&chunk_nbt, nbt::Limits::default())?;
+    if encoded_len != chunk_nbt.len() {
+        return Err(SaveComposeError::Invalid(
+            "updated chunk NBT failed round trip",
+        ));
+    }
+    Ok(FullComposedChunkSave {
+        chunk_nbt,
+        height_map,
+        data,
+    })
+}
+
+/// Diff two chunk states into a full journal, in deterministic `(x, z, y)`
+/// order. Metadata changes are recorded; any light difference is rejected
+/// because this save path carries the source light arrays over unchanged.
+pub fn diff_full_edits(
+    old: &ChunkData,
+    new: &ChunkData,
+) -> Result<Vec<FullBlockEdit>, SaveComposeError> {
+    let mut edits = Vec::new();
+    for x in 0..16_u8 {
+        for z in 0..16_u8 {
+            for y in 0..128_u8 {
+                let before = old
+                    .get(x, y, z)
+                    .map_err(|_| SaveComposeError::Invalid("chunk coordinate out of range"))?;
+                let after = new
+                    .get(x, y, z)
+                    .map_err(|_| SaveComposeError::Invalid("chunk coordinate out of range"))?;
+                if before == after {
+                    continue;
+                }
+                if before.block_light != after.block_light || before.sky_light != after.sky_light {
+                    return Err(SaveComposeError::Invalid(
+                        "chunk diff changes light, which this save path does not support",
+                    ));
+                }
+                edits.push(FullBlockEdit {
+                    x,
+                    y,
+                    z,
+                    old_id: before.id,
+                    new_id: after.id,
+                    old_meta: before.metadata,
+                    new_meta: after.metadata,
+                });
+            }
+        }
+    }
+    Ok(edits)
+}
+
 fn optional_long(fields: &[(String, Tag)], name: &'static str) -> Result<i64, SaveComposeError> {
     match unique_field(fields, name)? {
         Some(index) => match &fields[index].1 {
@@ -1202,5 +1374,196 @@ mod tests {
         )
         .unwrap();
         assert!(diff_block_edits(&old, &lit).is_err());
+    }
+
+    fn loaded_with(
+        coords: (i32, i32),
+        chunk: &ChunkData,
+        height: &[u8; 256],
+        entities: Vec<Tag>,
+        tiles: Vec<Tag>,
+    ) -> LoadedChunk {
+        let state = NativeChunkState {
+            x: coords.0,
+            z: coords.1,
+            last_update: 99,
+            terrain_populated: true,
+            data: chunk,
+            height_map: height,
+            entities: &entities,
+            tile_entities: &tiles,
+        };
+        let nbt = beta_core::save::native_chunk_nbt(&state).unwrap();
+        beta_core::world::load_chunk_nbt(nbt, coords, nbt::Limits::default()).unwrap()
+    }
+
+    #[test]
+    fn full_compose_preserves_entities_tiles_and_replays_height() {
+        let mut old = ChunkData::new();
+        old.set(
+            3,
+            10,
+            4,
+            BlockData {
+                id: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        old.set(
+            3,
+            9,
+            4,
+            BlockData {
+                id: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut height = [0_u8; 256];
+        height[(4 << 4) | 3] = 11;
+        let entity = Tag::Compound(vec![("id".into(), Tag::String("Sheep".into()))]);
+        let tile = Tag::Compound(vec![("id".into(), Tag::String("Chest".into()))]);
+        let loaded = loaded_with(
+            (0, -3),
+            &old,
+            &height,
+            vec![entity.clone()],
+            vec![tile.clone()],
+        );
+        let mut live = old.clone();
+        // Break the top stone: height falls back to the block below.
+        live.set(
+            3,
+            10,
+            4,
+            BlockData {
+                id: 3,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let edits = diff_full_edits(&old, &live).unwrap();
+        let result = compose_full_chunk_save(FullChunkSaveRequest {
+            chunk_coords: (0, -3),
+            source: &loaded,
+            live: &live,
+            edits: &edits,
+            last_update: 1437,
+        })
+        .unwrap();
+        assert_eq!(result.height_map[(4 << 4) | 3], 11);
+        let reloaded = beta_core::world::load_chunk_nbt(
+            result.chunk_nbt.clone(),
+            (0, -3),
+            nbt::Limits::default(),
+        )
+        .unwrap();
+        assert_eq!(reloaded.data.get(3, 10, 4).unwrap().id, 3);
+        assert_eq!(reloaded.entities, vec![entity]);
+        assert_eq!(reloaded.tile_entities, vec![tile]);
+        assert_eq!(reloaded.last_update, 1437);
+        // Fresh native tree: exactly the eleven to.a Level fields.
+        let Tag::Compound(root) = &reloaded.root.value else {
+            panic!("root");
+        };
+        assert_eq!(root.len(), 1);
+        let Tag::Compound(level) = &root[0].1 else {
+            panic!("Level");
+        };
+        assert_eq!(level.len(), 11);
+    }
+
+    #[test]
+    fn full_compose_accepts_metadata_only_and_rejects_light_and_opacity_edits() {
+        let mut old = ChunkData::new();
+        old.set(
+            10,
+            68,
+            2,
+            BlockData {
+                id: 17,
+                metadata: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut height = [0_u8; 256];
+        height[(2 << 4) | 10] = 69;
+        let loaded = loaded_with((-2, -3), &old, &height, vec![], vec![]);
+        let mut live = old.clone();
+        live.set(
+            10,
+            68,
+            2,
+            BlockData {
+                id: 17,
+                metadata: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let edits = diff_full_edits(&old, &live).unwrap();
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].old_meta, 0);
+        assert_eq!(edits[0].new_meta, 1);
+        let result = compose_full_chunk_save(FullChunkSaveRequest {
+            chunk_coords: (-2, -3),
+            source: &loaded,
+            live: &live,
+            edits: &edits,
+            last_update: 20000,
+        })
+        .unwrap();
+        assert_eq!(result.data.get(10, 68, 2).unwrap().metadata, 1);
+        assert_eq!(result.height_map[(2 << 4) | 10], 69);
+
+        // Light-changing live state is rejected by the diff.
+        let mut lit = live.clone();
+        lit.set(
+            10,
+            68,
+            2,
+            BlockData {
+                id: 17,
+                metadata: 1,
+                sky_light: 3,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(diff_full_edits(&old, &lit).is_err());
+
+        // Opacity-changing journal entries are rejected by the composer.
+        let bad = [FullBlockEdit {
+            x: 10,
+            y: 68,
+            z: 2,
+            old_id: 17,
+            new_id: 0,
+            old_meta: 0,
+            new_meta: 0,
+        }];
+        let mut air = old.clone();
+        air.set(
+            10,
+            68,
+            2,
+            BlockData {
+                id: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            compose_full_chunk_save(FullChunkSaveRequest {
+                chunk_coords: (-2, -3),
+                source: &loaded,
+                live: &air,
+                edits: &bad,
+                last_update: 1,
+            })
+            .is_err()
+        );
     }
 }

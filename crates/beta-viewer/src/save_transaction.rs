@@ -2,21 +2,27 @@
 //!
 //! This is not a disk transaction or a complete game save. Callers must ensure
 //! runtime entities, pending block ticks, and all other unmodelled world state
-//! have not changed. Source chunks with any persisted entities are rejected.
+//! have not changed. The bounded paths reject source chunks with persisted
+//! entities; the full SAVE-002 path ([`prepare_full`]) preserves source
+//! entities/tile entities opaquely and implements the native quit loop.
 
 use crate::{
     player_inventory_save::{self, InventorySaveError, PlayerSaveState},
     save_compositor::{
-        self, BlockIdEdit, NativeSingleChunkSaveRequest, SaveComposeError, SingleChunkSaveRequest,
+        self, BlockIdEdit, FullBlockEdit, FullChunkSaveRequest, NativeSingleChunkSaveRequest,
+        SaveComposeError, SingleChunkSaveRequest, compose_full_chunk_save,
         compose_native_chunk_save,
     },
 };
 use beta_core::{
     chunk::ChunkData,
     nbt::{self, NamedTag, Tag, TagType},
+    region::RegionLimits,
+    region_edit::{NativeRegionState, NativeRegionTransaction},
     save::{
-        LevelMetadataUpdate, SaveError as CoreSaveError, compound_field, level_data_fields,
-        size_on_disk_with_allocation, with_level_metadata,
+        LevelMetadataUpdate, NativeChunkSaveState, NativeLevelState, NativePlayerState,
+        SaveError as CoreSaveError, compound_field, level_data_fields, native_player_tag,
+        native_quit_plan, size_on_disk_with_allocation, with_level_metadata,
     },
     world::LoadedChunk,
 };
@@ -247,6 +253,167 @@ pub fn prepare_native(
             regions: output,
         },
         allocation_delta_bytes,
+    })
+}
+
+/// One region source of a full save: existing region bytes, or `None` when
+/// the region file is absent and must be created by this save.
+pub type FullRegionSource<'a> = ((i32, i32), Option<&'a [u8]>);
+
+/// One loaded chunk of a full SAVE-002 save: its source-loaded state, the
+/// live chunk data, the ordered edit journal between them, and the native
+/// `lm.a(Z)` save flags the caller observed (`dirty` from the journal,
+/// `entity_dirty` from non-empty source entities, `last_save` the level
+/// time at load).
+pub struct FullChunkWork<'a> {
+    pub coords: (i32, i32),
+    pub source: &'a LoadedChunk,
+    pub live: &'a ChunkData,
+    pub edits: &'a [FullBlockEdit],
+    pub save_state: NativeChunkSaveState,
+}
+
+pub struct PreparedFullSave {
+    pub candidate: SaveCandidate,
+    /// Total native allocation delta accumulated by this save's chunk
+    /// writes, including 8192-byte headers of regions created by this save.
+    pub allocation_delta_bytes: u64,
+    /// Chunk coordinates actually written, in native local-slot order.
+    pub saved_chunks: Vec<(i32, i32)>,
+    /// Number of `fd.a(int)` calls the quit loop needed.
+    pub quit_calls: usize,
+}
+
+/// Prepare a full SAVE-002 native save candidate in memory.
+///
+/// This replays the real quit path `while (!fd.a(i++)) {}` over the given
+/// chunks: `D()` writes `level.dat` first — so the candidate level carries
+/// `level.size_on_disk` exactly as supplied (the source value on a first
+/// save, source + first delta on a second save without an `ei` reload),
+/// stamped with `now_ms` as `LastPlayed` and version 19132 — then
+/// `kx.a(false, null)` saves at most two dirty chunks per call in native
+/// local-slot order through one multi-region transaction. Chunks whose
+/// region source is `None` create that region file (8192-byte header
+/// charged to the delta); regions never written keep their source bytes in
+/// the candidate. The level is a fresh typed `Data` compound (unknown
+/// source fields dropped, `Player` present only when `player` is `Some`),
+/// matching native `ei.a(List)`.
+pub fn prepare_full(
+    level: &NativeLevelState,
+    player: Option<&NativePlayerState>,
+    chunks: &[FullChunkWork<'_>],
+    region_sources: &[FullRegionSource<'_>],
+    now_ms: i64,
+    timestamp: u32,
+) -> Result<PreparedFullSave, TransactionError> {
+    let limits = RegionLimits::default();
+    let mut sources: BTreeMap<(i32, i32), Option<&[u8]>> = BTreeMap::new();
+    for (coords, bytes) in region_sources {
+        if sources.insert(*coords, *bytes).is_some() {
+            return Err(TransactionError::Invalid("duplicate region source"));
+        }
+    }
+    let mut slots: Vec<Option<NativeChunkSaveState>> = vec![None; 1024];
+    let mut by_slot: Vec<Option<&FullChunkWork<'_>>> = vec![None; 1024];
+    let mut seen_coords = BTreeSet::new();
+    for work in chunks {
+        if !seen_coords.insert(work.coords) {
+            return Err(TransactionError::Invalid("duplicate chunk"));
+        }
+        let (cx, cz) = work.coords;
+        if (work.source.x, work.source.z) != work.coords {
+            return Err(TransactionError::Invalid(
+                "source chunk coordinates do not match the work entry",
+            ));
+        }
+        let region = (cx.div_euclid(32), cz.div_euclid(32));
+        if !sources.contains_key(&region) {
+            return Err(TransactionError::Invalid(
+                "chunk region has no declared source",
+            ));
+        }
+        let slot = usize::try_from((cx & 31) + 32 * (cz & 31))
+            .map_err(|_| TransactionError::Invalid("chunk slot outside the native table"))?;
+        if slots[slot].is_some() {
+            return Err(TransactionError::Invalid("chunk slot collision"));
+        }
+        slots[slot] = Some(work.save_state);
+        by_slot[slot] = Some(work);
+    }
+
+    let mut transaction = NativeRegionTransaction::new();
+    for (coords, bytes) in &sources {
+        if let Some(bytes) = bytes {
+            let state = NativeRegionState::from_existing(bytes.to_vec(), limits)
+                .map_err(SaveComposeError::Region)
+                .map_err(TransactionError::Chunk)?;
+            transaction.insert(coords.0, coords.1, state);
+        }
+    }
+
+    let plan = native_quit_plan(&slots, level.time);
+    let mut allocation_delta_bytes: u64 = 0;
+    let mut saved_chunks = Vec::new();
+    for call in &plan {
+        for slot in &call.saved {
+            let work = by_slot[*slot].expect("planned slot has a work entry");
+            let composed = compose_full_chunk_save(FullChunkSaveRequest {
+                chunk_coords: work.coords,
+                source: work.source,
+                live: work.live,
+                edits: work.edits,
+                last_update: level.time,
+            })
+            .map_err(TransactionError::Chunk)?;
+            let written = transaction
+                .save_chunk(
+                    work.coords.0,
+                    work.coords.1,
+                    &composed.chunk_nbt,
+                    timestamp,
+                    limits,
+                )
+                .map_err(SaveComposeError::Region)
+                .map_err(TransactionError::Chunk)?;
+            allocation_delta_bytes = allocation_delta_bytes
+                .checked_add(written.allocation_delta_bytes)
+                .ok_or(TransactionError::Invalid("allocation delta overflow"))?;
+            saved_chunks.push(work.coords);
+        }
+    }
+
+    let mut regions: BTreeMap<(i32, i32), Vec<u8>> = BTreeMap::new();
+    for (coords, source_bytes) in &sources {
+        match source_bytes {
+            Some(_) => {
+                let state = transaction
+                    .get(coords.0, coords.1)
+                    .ok_or(TransactionError::Invalid("region source lost"))?;
+                regions.insert(*coords, state.bytes().to_vec());
+            }
+            None => {
+                if let Some(state) = transaction.get(coords.0, coords.1) {
+                    regions.insert(*coords, state.bytes().to_vec());
+                }
+            }
+        }
+    }
+
+    let mut written_level = level.clone();
+    written_level.version = beta_core::save::NATIVE_LEVEL_VERSION;
+    written_level.last_played = now_ms;
+    let player_tag = match player {
+        Some(player) => Some(native_player_tag(player).map_err(TransactionError::CoreSave)?),
+        None => None,
+    };
+    Ok(PreparedFullSave {
+        candidate: SaveCandidate {
+            level: written_level.root(player_tag.as_ref()),
+            regions,
+        },
+        allocation_delta_bytes,
+        saved_chunks,
+        quit_calls: plan.len(),
     })
 }
 
@@ -698,5 +865,236 @@ mod tests {
             ),
             Err(TransactionError::Invalid(_))
         ));
+    }
+
+    fn full_loaded(
+        coords: (i32, i32),
+        chunk: &ChunkData,
+        height: &[u8; 256],
+        entities: Vec<Tag>,
+    ) -> beta_core::world::LoadedChunk {
+        let state = beta_core::save::NativeChunkState {
+            x: coords.0,
+            z: coords.1,
+            last_update: 99,
+            terrain_populated: true,
+            data: chunk,
+            height_map: height,
+            entities: &entities,
+            tile_entities: &[],
+        };
+        let nbt = beta_core::save::native_chunk_nbt(&state).unwrap();
+        beta_core::world::load_chunk_nbt(nbt, coords, nbt::Limits::default()).unwrap()
+    }
+
+    fn stone_chunk() -> (ChunkData, [u8; 256]) {
+        let mut chunk = ChunkData::new();
+        chunk
+            .set(
+                3,
+                10,
+                4,
+                BlockData {
+                    id: 1,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut height = [0_u8; 256];
+        height[(4 << 4) | 3] = 11;
+        (chunk, height)
+    }
+
+    fn full_level_state() -> NativeLevelState {
+        NativeLevelState {
+            random_seed: 42,
+            spawn: [0, 64, 0],
+            time: 1437,
+            size_on_disk: 3407872,
+            last_played: 111,
+            level_name: "Synthetic".into(),
+            version: 19132,
+            rain_time: 0,
+            raining: false,
+            thunder_time: 0,
+            thundering: false,
+        }
+    }
+
+    fn full_work<'a>(
+        coords: (i32, i32),
+        source: &'a LoadedChunk,
+        live: &'a ChunkData,
+        edits: &'a [FullBlockEdit],
+        dirty: bool,
+    ) -> FullChunkWork<'a> {
+        FullChunkWork {
+            coords,
+            source,
+            live,
+            edits,
+            save_state: NativeChunkSaveState {
+                dirty,
+                entity_dirty: !source.entities.is_empty(),
+                last_save: 1437,
+                save_disabled: false,
+            },
+        }
+    }
+
+    #[test]
+    fn prepare_full_quit_loop_slot_order_new_region_and_first_save_size() {
+        let (chunk_a, height_a) = stone_chunk();
+        let (chunk_b, height_b) = stone_chunk();
+        let (chunk_c, height_c) = stone_chunk();
+        let entity = Tag::Compound(vec![("id".into(), Tag::String("Sheep".into()))]);
+        let loaded_a = full_loaded((0, 0), &chunk_a, &height_a, vec![entity.clone()]);
+        let loaded_b = full_loaded((1, 0), &chunk_b, &height_b, vec![]);
+        let loaded_c = full_loaded((32, 1), &chunk_c, &height_c, vec![]);
+        let region_limits = RegionLimits::default();
+        let region00 = region_edit::replace_native(
+            &vec![0_u8; 8192],
+            0,
+            0,
+            &loaded_a.raw_nbt,
+            5,
+            region_limits,
+        )
+        .unwrap()
+        .bytes;
+        let region00 =
+            region_edit::replace_native(&region00, 1, 0, &loaded_b.raw_nbt, 6, region_limits)
+                .unwrap()
+                .bytes;
+        let edit = [FullBlockEdit {
+            x: 3,
+            y: 10,
+            z: 4,
+            old_id: 1,
+            new_id: 3,
+            old_meta: 0,
+            new_meta: 0,
+        }];
+        let mut live_a = chunk_a.clone();
+        live_a
+            .set(
+                3,
+                10,
+                4,
+                BlockData {
+                    id: 3,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut live_b = chunk_b.clone();
+        live_b
+            .set(
+                3,
+                10,
+                4,
+                BlockData {
+                    id: 3,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut live_c = chunk_c.clone();
+        live_c
+            .set(
+                3,
+                10,
+                4,
+                BlockData {
+                    id: 3,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let works = [
+            full_work((0, 0), &loaded_a, &live_a, &edit, true),
+            full_work((1, 0), &loaded_b, &live_b, &edit, true),
+            full_work((32, 1), &loaded_c, &live_c, &edit, true),
+        ];
+        let sources: [FullRegionSource<'_>; 2] = [((0, 0), Some(&region00[..])), ((1, 0), None)];
+        let prepared = prepare_full(&full_level_state(), None, &works, &sources, 222, 42).unwrap();
+        // Slot order: (0,0)=0, (1,0)=1, (32,1)=32; two chunks per call.
+        assert_eq!(prepared.saved_chunks, vec![(0, 0), (1, 0), (32, 1)]);
+        assert_eq!(prepared.quit_calls, 2);
+        // First save writes the source SizeOnDisk (D() before chunks) and no
+        // Player field when the player list is empty.
+        assert_eq!(
+            data_field(&prepared.candidate.level, "SizeOnDisk"),
+            &Tag::Long(3407872)
+        );
+        assert_eq!(
+            data_field(&prepared.candidate.level, "LastPlayed"),
+            &Tag::Long(222)
+        );
+        let data_fields = level_data_fields(&prepared.candidate.level).unwrap();
+        assert!(!data_fields.iter().any(|(name, _)| name == "Player"));
+        // New region (1,0) was created: header 8192 + one sector charged.
+        assert!(prepared.allocation_delta_bytes >= 8192 + 4096);
+        let new_region = &prepared.candidate.regions[&(1, 0)];
+        assert!(new_region.len() >= 8192 + 4096);
+        let record = RegionFile::open(new_region, region_limits)
+            .unwrap()
+            .read_local(0, 1)
+            .unwrap()
+            .unwrap();
+        let reloaded =
+            beta_core::world::load_chunk_nbt(record.nbt, (32, 1), nbt::Limits::default()).unwrap();
+        assert_eq!(reloaded.data.get(3, 10, 4).unwrap().id, 3);
+        // Entity preservation in region (0,0).
+        let record_a = RegionFile::open(&prepared.candidate.regions[&(0, 0)], region_limits)
+            .unwrap()
+            .read_local(0, 0)
+            .unwrap()
+            .unwrap();
+        let reloaded_a =
+            beta_core::world::load_chunk_nbt(record_a.nbt, (0, 0), nbt::Limits::default()).unwrap();
+        assert_eq!(reloaded_a.entities, vec![entity]);
+        assert_eq!(reloaded_a.last_update, 1437);
+
+        // Second-save policy: a level state preset to source + first delta
+        // is written verbatim, without re-reading any ei.
+        let mut second_level = full_level_state();
+        second_level.size_on_disk =
+            3407872 + i64::try_from(prepared.allocation_delta_bytes).unwrap();
+        let prepared2 = prepare_full(&second_level, None, &works[..1], &sources, 333, 43).unwrap();
+        assert_eq!(
+            data_field(&prepared2.candidate.level, "SizeOnDisk"),
+            &Tag::Long(second_level.size_on_disk)
+        );
+    }
+
+    #[test]
+    fn prepare_full_no_dirty_chunks_saves_nothing_and_rejects_bad_sources() {
+        let (chunk_a, height_a) = stone_chunk();
+        let loaded_a = full_loaded((0, 0), &chunk_a, &height_a, vec![]);
+        let works = [full_work((0, 0), &loaded_a, &chunk_a, &[], false)];
+        let region00 = region_edit::replace_native(
+            &vec![0_u8; 8192],
+            0,
+            0,
+            &loaded_a.raw_nbt,
+            5,
+            RegionLimits::default(),
+        )
+        .unwrap()
+        .bytes;
+        let sources: [FullRegionSource<'_>; 1] = [((0, 0), Some(&region00[..]))];
+        let prepared = prepare_full(&full_level_state(), None, &works, &sources, 222, 42).unwrap();
+        assert!(prepared.saved_chunks.is_empty());
+        assert_eq!(prepared.allocation_delta_bytes, 0);
+        assert_eq!(prepared.quit_calls, 1);
+        assert_eq!(prepared.candidate.regions[&(0, 0)], region00);
+
+        // Missing region source declaration is rejected.
+        assert!(prepare_full(&full_level_state(), None, &works, &[], 222, 42).is_err());
+        // Duplicate region source is rejected.
+        let dup: [FullRegionSource<'_>; 2] =
+            [((0, 0), Some(&region00[..])), ((0, 0), Some(&region00[..]))];
+        assert!(prepare_full(&full_level_state(), None, &works, &dup, 222, 42).is_err());
     }
 }

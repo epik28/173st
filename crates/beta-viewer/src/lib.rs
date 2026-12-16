@@ -18,6 +18,7 @@ pub mod loader;
 pub mod options_screen;
 pub mod particle_render;
 pub mod player_air;
+pub mod player_full_save;
 pub mod player_health_nbt;
 pub mod player_inventory_save;
 pub mod sapling_placement;

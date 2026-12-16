@@ -1,10 +1,14 @@
 use crate::{App, world_create};
+#[cfg(test)]
 use beta_core::items::Inventory;
 use beta_viewer::loader;
 use std::{collections::BTreeMap, fs};
 /// Build the bounded player save state from live viewer state. The
 /// controller position is the feet point; the saved `Pos` is the eye point
-/// (`feet.y + (double) 1.62f`, exactly as native `sn.d` writes it).
+/// (`feet.y + (double) 1.62f`, exactly as native `sn.d` writes it). Retained
+/// for the bounded writer's tests; the full F6 path builds the complete
+/// native player through `player_full_save::ViewerLivePlayer`.
+#[cfg(test)]
 pub(crate) fn viewer_player_save_state(
     feet: [f64; 3],
     health: i16,
@@ -59,24 +63,22 @@ pub(crate) fn parse_region_coords(name: &str) -> Option<(i32, i32)> {
     let (x, z) = body.split_once('.')?;
     Some((x.parse().ok()?, z.parse().ok()?))
 }
-fn save_level_long(root: &beta_core::nbt::NamedTag, name: &'static str) -> Result<i64, String> {
-    let fields = beta_core::save::level_data_fields(root).map_err(|error| error.to_string())?;
-    match beta_core::save::compound_field(fields, name).map_err(|error| error.to_string())? {
-        beta_core::nbt::Tag::Long(value) => Ok(*value),
-        _ => Err(format!("Data.{name} is not a Long")),
-    }
-}
-
 impl App {
-    /// Bounded viewer save (F6): publish the current player state and any
-    /// block-ID edits diffed against the loaded snapshot into a NEW sibling
-    /// directory under `artifacts/viewer/` via the staged NOREPLACE
-    /// publisher. The source world (Prism save or viewer-created world) is
+    /// Full viewer save (F6): publish the complete live session — full
+    /// native player compound (all 18 `gs.d` fields plus armor), full typed
+    /// level `Data` (live time/weather), and every loaded scene chunk with
+    /// its source entities/tile entities preserved opaquely — into a NEW
+    /// sibling directory under `artifacts/viewer/` via the staged
+    /// NOREPLACE publisher with native `level.dat_old` rotation. A
+    /// loader-compatible reopen snapshot (`world-select-<stamp>` /
+    /// `world-create-<stamp>`, matching this world's origin) is prepared
+    /// next to it so the saved world can be reopened and continued after
+    /// quitting. The source world (Prism save or viewer-created world) is
     /// only re-hashed against its pins (read-only) and the loaded snapshot
-    /// copy is never written, so repeated saves publish `world-save-0`,
-    /// `world-save-1`, ... from the same immutable snapshot. Entities, dropped
-    /// items, mobs, furnace tile state and metadata/light changes are not
-    /// persisted; edits that would need them fail the whole save atomically.
+    /// copy is never written. Runtime mobs/dropped items and furnace tile
+    /// state are not persisted (source entity/tile lists carry over
+    /// opaquely); light-changing and opacity/emission-changing edits fail
+    /// the whole save atomically.
     pub(crate) fn save_disposable_copy(&mut self) {
         match self.save_disposable_copy_inner() {
             Ok(dest) => {
@@ -107,15 +109,18 @@ impl App {
                 nbt::Limits,
                 region::{RegionFile, RegionLimits},
                 region_edit::native_timestamp,
-                save::read_level_root,
+                save::{NativeLevelState, read_level_root},
                 world::load_chunk_nbt,
             };
             use beta_viewer::{
-                save_compositor::{BlockIdEdit, diff_block_edits},
-                save_publish::{SaveBaseline, publish_copy},
-                save_transaction::{
-                    NativeChunkChange, NativeRegionChanges, NativeSaveMetadata, prepare_native,
+                player_full_save::{
+                    ViewerLivePlayer, armor_stacks_from_pieces, preserved_armor_stacks,
+                    preserved_unmodeled,
                 },
+                player_inventory_save::saved_eye_position,
+                save_compositor::{FullBlockEdit, diff_full_edits},
+                save_publish::{SaveBaseline, prepare_reopen_snapshot, publish_full_copy},
+                save_transaction::{FullChunkWork, FullRegionSource, prepare_full},
             };
             use std::ffi::OsStr;
 
@@ -190,16 +195,23 @@ impl App {
             }
 
             let root = read_level_root(&level_bytes).map_err(|error| error.to_string())?;
-            // Native `gs.d` writes a fresh Player compound; the accepted
-            // bounded writer edits an existing one. A created world's
-            // level.dat has no player NBT, so the Created origin supplies the
-            // empty compound the writer fills in.
+            // A created world's level.dat has no Player compound; supply
+            // the empty compound so preserved-field parsing sees the same
+            // shape as a selected world (all other fields default).
             let root = if self.save_origin == world_create::WorldOrigin::Created {
                 world_create::ensure_player_compound(&root).map_err(|error| error.to_string())?
             } else {
                 root
             };
-            let source_size_on_disk = save_level_long(&root, "SizeOnDisk")?;
+            let source_fields = beta_core::save::level_data_fields(&root)
+                .map_err(|error| error.to_string())?
+                .to_vec();
+            let source_level = NativeLevelState::from_data_fields(&source_fields)
+                .map_err(|error| error.to_string())?;
+            let source_player_tag = source_fields
+                .iter()
+                .find(|(name, _)| name == "Player")
+                .map(|(_, tag)| tag.clone());
             let now_ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_err(|_| "clock error".to_owned())?
@@ -208,32 +220,75 @@ impl App {
                 .map_err(|_| "clock error".to_owned())?;
             let timestamp = native_timestamp(now_ms);
 
-            // Diff live scene chunks against the snapshot chunks, grouped
-            // by region. Any unsupported change fails the whole save here,
-            // before publishing anything.
-            type RegionWork = (
-                Vec<u8>,
-                Vec<(beta_core::world::LoadedChunk, Vec<BlockIdEdit>)>,
-            );
-            let mut work: BTreeMap<(i32, i32), RegionWork> = BTreeMap::new();
+            // Full typed level from live viewer state: the world clock and
+            // weather replace the snapshot values; seed/spawn/name carry
+            // over from the typed source fields. SizeOnDisk stays at the
+            // source value for this first-save write (the native D()-first
+            // policy in prepare_full).
+            let weather = self.weather_runtime.state();
+            let mut live_level = source_level.clone();
+            live_level.time = self.weather_runtime.world_time();
+            live_level.rain_time = weather.rain_time;
+            live_level.raining = weather.raining;
+            live_level.thunder_time = weather.thunder_time;
+            live_level.thundering = weather.thundering;
+
+            // Full live player: modeled fields come from the controller,
+            // health, air/fire and inventory; unmodeled fields (sleep
+            // state, death/attack timers, spawn, dimension) carry over
+            // from the source Player compound. Armor comes from the live
+            // armor runtime when modeled, else opaquely from the source.
+            let preserved = preserved_unmodeled(source_player_tag.as_ref())
+                .map_err(|error| error.to_string())?;
+            let armor_stacks = match &self.fall_health {
+                Some(runtime) => armor_stacks_from_pieces(&runtime.slots),
+                None => preserved_armor_stacks(source_player_tag.as_ref())
+                    .map_err(|error| error.to_string())?,
+            };
+            let hurt_time = self
+                .fall_health
+                .as_ref()
+                .map_or(preserved.hurt_time, |runtime| runtime.health.hurt_animation);
+            let live_player = ViewerLivePlayer {
+                saved_pos: saved_eye_position(self.controller.state.position),
+                motion: self.controller.state.velocity,
+                rotation: [self.controller.state.yaw_degrees, self.native_pitch_degrees],
+                fall_distance: self.controller.state.fall_distance,
+                fire: self.fire,
+                air: self.air,
+                on_ground: self.controller.state.on_ground,
+                health: i32::from(self.saved_health),
+                hurt_time,
+                death_time: preserved.death_time,
+                attack_time: preserved.attack_time,
+                inventory: self.inventory.clone(),
+                armor_stacks,
+                dimension: preserved.dimension,
+                sleeping: preserved.sleeping,
+                sleep_timer: preserved.sleep_timer,
+                spawn: preserved.spawn,
+            };
+            let player_native = live_player
+                .native_state()
+                .map_err(|error| error.to_string())?;
+
+            // Diff every loaded scene chunk against its snapshot chunk.
+            // Metadata edits are journaled; light changes fail the whole
+            // save here, before anything is published.
+            struct ChunkWorkData {
+                loaded: beta_core::world::LoadedChunk,
+                edits: Vec<FullBlockEdit>,
+            }
+            let mut work_data: Vec<ChunkWorkData> = Vec::new();
             for chunk in &self.scene_chunks {
                 let region_coords = (chunk.x.div_euclid(32), chunk.z.div_euclid(32));
-                let entry = work.entry(region_coords).or_insert_with(|| {
-                    (
-                        region_bytes_by_coords
-                            .get(&region_coords)
-                            .cloned()
-                            .unwrap_or_default(),
-                        Vec::new(),
-                    )
-                });
-                if entry.0.is_empty() {
+                let Some(region_bytes) = region_bytes_by_coords.get(&region_coords) else {
                     return Err(format!(
                         "snapshot has no region file for chunk ({}, {})",
                         chunk.x, chunk.z
                     ));
-                }
-                let region = RegionFile::open(&entry.0, RegionLimits::default())
+                };
+                let region = RegionFile::open(region_bytes, RegionLimits::default())
                     .map_err(|error| error.to_string())?;
                 let local = (chunk.x.rem_euclid(32) as u8, chunk.z.rem_euclid(32) as u8);
                 let record = region
@@ -244,76 +299,49 @@ impl App {
                     })?;
                 let loaded = load_chunk_nbt(record.nbt, (chunk.x, chunk.z), Limits::default())
                     .map_err(|error| error.to_string())?;
-                let edits = diff_block_edits(&loaded.data, &chunk.data)
+                let edits = diff_full_edits(&loaded.data, &chunk.data)
                     .map_err(|error| error.to_string())?;
-                if !edits.is_empty() {
-                    entry.1.push((loaded, edits));
-                }
+                work_data.push(ChunkWorkData { loaded, edits });
             }
-
-            // Per-region change vectors are built in BTreeMap key order;
-            // the batches below (borrowing from `work` and these vectors,
-            // which outlive the prepare call) zip in the same order.
-            let mut chunk_changes: Vec<Vec<NativeChunkChange<'_>>> = Vec::new();
-            for (_region_bytes, changes) in work.values() {
-                if changes.is_empty() {
-                    continue;
-                }
-                chunk_changes.push(
-                    changes
-                        .iter()
-                        .map(|(loaded, edits)| NativeChunkChange {
-                            coords: (loaded.x, loaded.z),
-                            source_nbt: &loaded.raw_nbt,
-                            loaded,
-                            edits,
-                            timestamp,
-                        })
-                        .collect(),
-                );
-            }
-            let batches: Vec<NativeRegionChanges<'_>> = work
+            let works: Vec<FullChunkWork<'_>> = self
+                .scene_chunks
                 .iter()
-                .filter(|(_coords, (_bytes, changes))| !changes.is_empty())
-                .zip(chunk_changes.iter())
-                .map(
-                    |(((rx, rz), (region_bytes, _changes)), natives)| NativeRegionChanges {
-                        region_coords: (*rx, *rz),
-                        source: region_bytes,
-                        chunks: natives,
+                .zip(work_data.iter())
+                .map(|(chunk, data)| FullChunkWork {
+                    coords: (chunk.x, chunk.z),
+                    source: &data.loaded,
+                    live: &chunk.data,
+                    edits: &data.edits,
+                    save_state: beta_core::save::NativeChunkSaveState {
+                        dirty: !data.edits.is_empty(),
+                        entity_dirty: !data.loaded.entities.is_empty(),
+                        last_save: source_level.time,
+                        save_disabled: false,
                     },
-                )
+                })
+                .collect();
+            let sources: Vec<FullRegionSource<'_>> = region_bytes_by_coords
+                .iter()
+                .map(|(coords, bytes)| (*coords, Some(bytes.as_slice())))
                 .collect();
 
-            let player_state = viewer_player_save_state(
-                self.controller.state.position,
-                self.saved_health,
-                self.air,
-                self.fire,
-                &self.inventory,
-            );
-            let prepared = prepare_native(
-                &root,
-                Some(&player_state),
-                &batches,
-                Some(NativeSaveMetadata {
-                    now_ms,
-                    source_size_on_disk,
-                }),
+            let prepared = prepare_full(
+                &live_level,
+                Some(&player_native),
+                &works,
+                &sources,
+                now_ms,
+                timestamp,
             )
             .map_err(|error| error.to_string())?;
 
-            let mut baseline_regions: BTreeMap<(i32, i32), &[u8]> = BTreeMap::new();
-            for coords in prepared.candidate.regions.keys() {
-                let bytes = work
-                    .get(coords)
-                    .map(|(bytes, _)| bytes.as_slice())
-                    .ok_or("candidate region missing from normalized source")?;
-                baseline_regions.insert(*coords, bytes);
-            }
+            let baseline_regions: BTreeMap<(i32, i32), &[u8]> = region_bytes_by_coords
+                .iter()
+                .map(|(coords, bytes)| (*coords, bytes.as_slice()))
+                .collect();
             let stage_name = format!(".save-stage-{counter}");
             let dest_name = format!("world-save-{counter}");
-            publish_copy(
+            let published = publish_full_copy(
                 &normalized,
                 &parent_dir,
                 OsStr::new(&stage_name),
@@ -324,11 +352,32 @@ impl App {
                 },
                 &prepared.candidate,
             )
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+
+            // Reopen/continue: prepare the loader-compatible snapshot of
+            // the published world under this origin's prefix, so the saved
+            // session can be loaded again after quitting (the snapshot
+            // carries fresh pins and passes accepts_snapshot).
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0);
+            prepare_reopen_snapshot(
+                &published,
+                &parent_dir,
+                self.save_origin.snapshot_prefix(),
+                stamp,
+            )
+            .map_err(|error| {
+                format!(
+                    "published {} but reopen snapshot failed: {error}",
+                    published.display()
+                )
+            })?;
+            Ok(published)
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
