@@ -75,6 +75,116 @@ python3 tools/parity/worldgen_run.py --ext --strict --timeout 300
     (report artifacts/parity/worldgen-ext/run-musjs7i8/report.json,
      case_count=30, mismatch_count=0,
      reference/rust output SHA-256 = 2653265e...39df32)
+## PRESENT-009-A01 — per-vertex alpha HUD pipeline и проводка P4d состояния (эта сессия)
+
+- Задача: `PRESENT-009-A01` только (C02 не выполнялся; Xvfb/GPU smoke не запускался).
+  Worktree `/home/andrew/173st/present009-a01`, ветка `agents/present009-a01`,
+  база `51fe78d`. Модель SubQ Savant 1.4 Free (opencode), без делегирования.
+  Чужие worktree/refs/status не трогались; `docs/tasks/status/agy.json` не менялся.
+  `config/local.toml` присутствует; JAR только читался.
+- Предпосылки `PRESENT-006-C01` и `PRESENT-006-A01` приняты и не переоткрывались.
+  Фикстуры не изменялись, SHA-256 до и после работы:
+  `portal.tsv 60c41aa4d7016fd529999b147e33dffb0a3f71a7331b8e59c9c796db103ce5e8`,
+  `damage.tsv 3929e67f5f63d10e566338da476ffe90d25652e43ee46d9bd25e42d5e0069bb7`,
+  `item_name.tsv 8a7aa1ebf37d7a6d22cbb99ab477b8184891c03132a21fda49f27a7aed956b0a`,
+  `audit.json 1b1850cc2966865c43a4e6e3d7b3118461942b4dc0807ed7ad8c1060e257de7c`,
+  `provenance.md b35a12d8bf9a7ebe995eb37547f98174eaa7e7c1191bfd997132fe2c6eb019a2`.
+- **SHA коммита с кодом/тестами: `79e63a2c95fa3ccba1825a19af5c58acb1592d11`**
+  (`PRESENT-009-A01: per-vertex alpha HUD pipeline and P4d state wiring`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится из HEAD.
+- Прочитаны полностью: `docs/tasks/PRESENT-009.md`, `docs/tasks/PRESENT-006.md`,
+  `AGENTS.md`, `docs/workflow.md`, `docs/parity-testing.md`,
+  `docs/handoffs/agy.md` (запись PRESENT-006-A01), handoff PRESENT-006-C01 в
+  `docs/handoffs/codex.md`, `tools/oracle/hud_p4d_audit.py`,
+  `crates/beta-viewer/src/{hud_overlay,frame,main,init,gpu,scene_loader,portal_runtime,
+  inventory_screen,saved_player}.rs`, `shader.wgsl`; байткод `uq` сверялся
+  `javap -p -s -c` из закреплённого JAR.
+
+### Файлы
+
+- `crates/beta-viewer/src/hud_overlay.rs` (аддитивно) — `P4D_SHADER` (`vs_p4d`,
+  `fs_p4d`, `fs_p4d_solid`), `P4dFrame` с диапазонами draw в нативном порядке,
+  `P4D_VERTEX_BYTES`/`P4D_VERTEX_CAPACITY`, `PortalOverlay::observe` (`dc.C`),
+  `ItemNamePopup::{clip_anchor,transform_clip}`, `saved_sleep_timer` (`gs.a`),
+  прайминг `HotbarPopup`, `HudOverlayError::CapacityExceeded`, новые raw-bits тесты.
+- `crates/beta-viewer/src/init.rs` — `p4d_pipeline` (RGBA-вершина 32 байта,
+  нативный blend (770,771), texture*color с alpha), `p4d_solid_pipeline`
+  (без текстуры, для `ub.a(IIIII)`), `p4d_vertex`.
+- `crates/beta-viewer/src/gpu.rs` — поля `p4d_pipeline`, `p4d_solid_pipeline`,
+  `p4d_vertex`.
+- `crates/beta-viewer/src/frame.rs` (минимально) — наблюдение `dc.C` после
+  каждого тика портала, тик `HotbarPopup`, сборка `P4dFrame` с `partial`,
+  draw портала/попапа/оттенка сна на нативных местах, `popup_icon_vertices`,
+  обновлённые тесты.
+- `crates/beta-viewer/src/main.rs` — только поля `App`: `portal_overlay`,
+  `sleep_timer`, `hotbar_popup` рядом с родственными.
+- `crates/beta-viewer/src/scene_loader.rs` — три строки инициализации этих полей.
+- этот handoff.
+
+### Отступление о владении
+
+`App` объявлен в `main.rs`, но единственный литерал `App { ... }` живёт в
+`scene_loader.rs` (`load_world_app`). Карточка разрешает поля `App` «и их
+инициализацию», поэтому добавлены ровно три строки в литерал рядом с
+родственными (`portal_runtime`, `fire`, `hud_tick`); других изменений в
+`scene_loader.rs` нет. `SleepTimer` читается из реального сохранённого NBT
+игрока (`metadata.player`), а не из выдуманного значения.
+
+### Что сделано
+
+- Новый аддитивный P4d-пайплайн загружает на GPU точный 32-байтный
+  `P4dVertex` (position vec2, uv vec2, RGBA color vec4). `fs_p4d` повторяет
+  фиксированный modulate `texture * color` вместе с alpha; `fs_p4d_solid` —
+  вариант без текстуры для сплошного `ub.a(IIIII)` прямоугольника.
+  Существующие HUD-пайплайны не изменялись.
+- `P4dFrame` копит вершины в порядке нативного вызова (портал `<` popup `<`
+  оттенок сна), хранит диапазоны для отдельных draw и отдаёт точные байты для
+  `write_buffer`. Логические GUI-координаты переводятся в clip тем же
+  порядком операций, что `hud::quad_vertices` (деление с floor 1).
+- Портальная проводка: `App::portal_overlay` хранит пару `dc.C`/`dc.B`.
+  После каждого `tick_portal_contact()` значение `dc.B` наблюдается
+  (`observe`: при изменении `previous = current`), поэтому при нескольких
+  тиках за кадр каждый промежуточный `B` учтён. В кадре
+  `f = C + (B - C) * partial` (`partial = controller.interpolation()`), гейт
+  `f > 0`, alpha-формула `uq.b(FII)V`; рисуется плавное появление/затухание,
+  а не только `alpha == 1.0`.
+- `App::sleep_timer` = `gs.a` из сохранённого игрока (`saved_sleep_timer`
+  принимает только достижимые `0..=110`). Оттенок сна рисуется
+  `p4d_solid_pipeline` после hotbar и popup, как в `uq.a(FZII)V` 1032..1132.
+- `App::hotbar_popup` моделирует `iz.b`: первый тик только запоминает текущий
+  слот (загрузка мира не проигрывает анимацию), смена слота даёт 40, затем −1
+  за тик. В кадре `uq.a(IIIF)V` рисуется масштабированная иконка выбранного
+  стека (`transform_clip` вокруг `clip_anchor`) до count/durability overlay.
+
+### Сравнение с C01-таблицами (raw bits, без допусков)
+
+- `portal.tsv`: 6/6 строк, `f`/`alpha_bits`/`z_bits`; дополнительно каждая
+  вершина загружаемого quad несёт ровно `alpha_bits` из таблицы (для `f` в
+  достижимом `(0,1]`).
+- `damage.tsv`: 111/111 строк `0..=110`, `factor_bits`/`alpha`/`color_bits`;
+  дополнительно канал-разбиение `ub.a` каждой вершины сверено с `color_bits`.
+- `item_name.tsv`: 5/5 строк, `partial_bits`/`anim_bits`/`pushed`/scale bits/
+  anchor bits; дополнительно `clip_anchor` сверен с закреплёнными anchor bits.
+- `P4dFrame`: диапазоны draw идут в нативном порядке, байты загрузки равны
+  32-байтным вершинам; переполнение фиксированного буфера отклоняется
+  атомарно (состояние не меняется). Фикстуры не ослаблялись.
+
+### Команды и результаты (все в `/home/andrew/173st/present009-a01`)
+
+```text
+python3 tools/oracle/hud_p4d_audit.py --jar ../.local/minecraft/client-b1.7.3.jar
+  → PASS, exit 0 (pinned client JAR, 8 P4d + 3 supporting class hashes,
+    uq/ub/uu/ak/ix/iz/gs/dc/Minecraft/bb/sj bytecode evidence and instruction
+    order, 6 portal rows, 111 sleep-tint rows and 5 item-name rows)
+python3 -m unittest tests.python.test_hud_p4d_audit -v
+  → PASS: Ran 36 tests in 28.136s ... OK
+cargo test --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0 (lib 210 passed / 0 failed; bin 350 passed / 0 failed /
+    3 ignored; все integration/example targets ok, 0 failed)
+cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
 git diff --check
   → PASS, exit 0
 ```
@@ -123,6 +233,34 @@ C02: принять `4c81424b2533e22b0ebc7d58b767413a73d23df9` и этот hando
 `python3 tools/parity/worldgen_run.py --ext --strict` и `git diff --check`;
 при желании зарегистрировать группу `worldgen-ext` в `tools/parity/run.py`
 (владение координатора).
+Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением).
+
+### Ограничения
+
+- GPU-кадр не снимался: Xvfb smoke с порталом/popup/сном не запускался.
+  Пайплайны проверены компиляцией и созданием wgpu-объектов при старте, но не
+  пиксельно; таблицы bytecode-derived, не native-замер.
+- Popup рисуется аддитивно поверх обычной hotbar-иконки: нативный цикл
+  `uq.a(IIIF)V` для анимированного стека не рисует базовую иконку отдельно.
+  Подавление потребовало бы менять общий hotbar-путь `inventory_screen.rs` вне
+  владения A01.
+- Моделируется `iz.b` только выбранного слота (`HotbarPopup`), а не отдельный
+  счётчик каждого из девяти стеков; шрифт/имя предмета не рисуются (вне границ,
+  и сам `uq.a(IIIF)V` текста не содержит — только `bb.a` + `bb.b`).
+- `SleepTimer` читается один раз из сохранённого NBT при загрузке: живой
+  симуляции сна в viewer нет. `dc.C` хранится как последняя наблюдённая пара
+  `B`; при `partial` используется интерполяция controller.
+- Нет pixel parity: текстуры, blend-результат и glyph'ы не сравнивались.
+  Только закреплённый client JAR, Linux/amd64, JDK 17.
+
+### Следующий шаг
+
+C02: принять `79e63a2c95fa3ccba1825a19af5c58acb1592d11` и этот handoff, прогнать
+audit verifier, `python3 -m unittest tests.python.test_hud_p4d_audit -v`,
+`cargo test --locked --offline -p beta-viewer --all-targets`, clippy
+`-D warnings`, `cargo fmt --all -- --check`, `git diff --check` и, при
+возможности, Xvfb smoke с порталом, сменой hotbar-слота и сохранённым
+`SleepTimer`.
 
 ## WORLD-STREAMING-001-A01 — динамическое окно чанков вокруг игрока (эта сессия)
 
