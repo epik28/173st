@@ -116,7 +116,7 @@ SAVE-C01 (`save-c01/`), TICKS-C01 (`ticks-c01/`). Все работают в ф�
 
 | Пакет | Ветка | Последний SHA | Состояние |
 | --- | --- | --- | --- |
-| POPULATE-001-A01 | `agents/populate-a01` | `8ed4b98` | PARTIAL после 9 раундов (cells 5/35, neighbors 0/35). Рефактор на принятый light откатан: `relight`/`apply_block_states` клонируют сцену на каждый вызов и не укладываются в timeout. Возобновлять только с дешёвым батч-API света или после приоритизации fluid update. Не блокирует UI-направление |
+| POPULATE-001-A01 | `agents/populate-a01` | `bab756c` | PARTIAL после 10 раундов: features/rng/callers/base/markers 35/35, cells 5/35, neighbors 0/35. Батчевый relight дал лишь ~1.4x, а population нужен более чем 5x-выигрыш; fluid update-пути, остаточный `ih`-сдвиг, `ws`/`pw`, access accounting не закрыты. Окончательно запаркован до появления дешёвого инкрементального light API |
 | NET-001-C01 | `agents/net-c01` | WIP | частичный `NetworkCodecOracle.java` (547 строк), прерван, не проверен |
 | LIGHT-UPDATE-002 | `agents/light-update-002` | `7aafbe9` | сохранён handoff прерванной сессии |
 
