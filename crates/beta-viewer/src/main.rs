@@ -15,6 +15,7 @@ mod create_world_screen;
 mod crop_runtime;
 mod crop_support;
 mod debug_inventory;
+mod dimension_runtime;
 mod door_runtime;
 mod drop_runtime;
 #[allow(dead_code)]
@@ -239,9 +240,13 @@ struct App {
     /// 20 Hz world clock and Overworld weather, driven by the same game-tick
     /// loop as the controller.
     weather_runtime: weather_runtime::WeatherRuntime,
-    /// Native `dc.timeInPortal` contact timer; logs portal sounds, never
-    /// switches dimension.
+    /// Native `dc.timeInPortal` contact timer; logs portal sounds and,
+    /// via `dimension_runtime`, switches dimension on crossing.
     portal_runtime: portal_runtime::PortalRuntime,
+    /// DIMENSIONS-003-A02 dimension slots: the active Overworld slot and
+    /// the generated Nether window stay in memory (never re-read from
+    /// disk); at most 25 chunks per slot.
+    dimension_runtime: dimension_runtime::DimensionRuntime,
     light_dimension: LightDimension,
     sky_subtraction: u8,
     scene: Scene,

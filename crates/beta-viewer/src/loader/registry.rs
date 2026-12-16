@@ -136,6 +136,9 @@ pub(super) fn mapping_registry() -> Vec<BlockMapping> {
         (80, [66; 6]),
         (82, [72; 6]),
         (87, [103; 6]),
+        // Hellsand (`uu.bd`, DIMENSIONS-003-A02): native constructor
+        // argument 104, between hellrock 103 and glowstone 105.
+        (88, [104; 6]),
         (89, [105; 6]),
     ] {
         mappings.push(BlockMapping {

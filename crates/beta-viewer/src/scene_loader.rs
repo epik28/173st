@@ -221,6 +221,16 @@ pub(crate) fn load_world_app(
         .filter(|mapping| mapping.full_cube)
         .map(|mapping| (mapping.key.id, mapping.key.metadata))
         .collect();
+    // DIMENSIONS-003-A02: the loaded scene becomes the active dimension
+    // slot in memory; the Nether slot is generated on first travel.
+    let dimension_runtime = crate::dimension_runtime::DimensionRuntime::new(
+        metadata.seed,
+        crate::dimension_runtime::DimensionSlot::new(
+            metadata.dimension,
+            scene_chunks.clone(),
+            interaction.clone(),
+        )?,
+    )?;
     let mut app = App {
         visible_faces,
         unsupported_blocks,
@@ -239,6 +249,7 @@ pub(crate) fn load_world_app(
             metadata.dimension,
         ),
         portal_runtime: portal_runtime::PortalRuntime::new(),
+        dimension_runtime,
         light_dimension,
         sky_subtraction,
         loaded_chunks,
@@ -457,7 +468,7 @@ impl ClimateTintCache {
         }
     }
 }
-fn build_section_mesh_cache(
+pub(crate) fn build_section_mesh_cache(
     scene: &Scene,
     color_maps: &beta_viewer::colors::ColorMaps,
     climate_cache: &mut ClimateTintCache,

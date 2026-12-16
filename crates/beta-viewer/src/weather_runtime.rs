@@ -74,6 +74,19 @@ impl WeatherRuntime {
         self.world_time
     }
 
+    /// Active dimension id (0 Overworld, -1 Nether).
+    #[must_use]
+    pub const fn dimension(&self) -> i32 {
+        self.dimension
+    }
+
+    /// Switch the active dimension (DIMENSIONS-003-A02): weather ticks
+    /// stop in the Nether and `sky()` reports the Nether subtraction
+    /// (11). World time, weather state and the world RNG are untouched.
+    pub fn set_dimension(&mut self, dimension: i32) {
+        self.dimension = dimension;
+    }
+
     #[must_use]
     pub const fn state(&self) -> &WeatherState {
         &self.state
@@ -228,6 +241,29 @@ mod tests {
         assert_eq!(daylight_factor(0), 1.0);
         assert_eq!(daylight_factor(11), 0.0);
         assert_eq!(daylight_factor(15), 0.0);
+    }
+
+    #[test]
+    fn dimension_setter_switches_sky_and_weather_without_resetting_clock() {
+        let mut runtime = runtime();
+        assert_eq!(runtime.dimension(), 0);
+        assert!(runtime.weather_enabled());
+        runtime.set_dimension(-1);
+        assert_eq!(runtime.dimension(), -1);
+        assert!(!runtime.weather_enabled());
+        let nether_sky = runtime.sky(1.0).unwrap();
+        assert_eq!(nether_sky.subtraction, 11);
+        assert_eq!(nether_sky.factor, 0.0);
+        assert_eq!(nether_sky.celestial_angle, 0.5);
+        // Clock and weather state are not reset by the switch.
+        assert_eq!(runtime.world_time(), START_TIME);
+        assert_eq!(
+            *runtime.state(),
+            WeatherState::from_level_data(RAIN_TIME, false, THUNDER_TIME, false)
+        );
+        runtime.set_dimension(0);
+        assert!(runtime.weather_enabled());
+        assert_eq!(runtime.sky(1.0).unwrap().subtraction, 0);
     }
 
     #[test]

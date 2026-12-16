@@ -32,28 +32,58 @@ impl App {
     }
 
     /// One client-player portal contact tick: native `timeInPortal`
-    /// accumulation/decay, with `portal.trigger`/`portal.travel` logged as
-    /// events. There is no dimension switch.
+    /// accumulation/decay through the accepted `portal_contact`
+    /// cooldown model, with `portal.trigger`/`portal.travel` logged as
+    /// events. On the once-per-crossing `Travel` event the dimension
+    /// switch runs (DIMENSIONS-003-A02); a rejected switch is logged
+    /// and the player stays in the current dimension.
     pub(crate) fn tick_portal_contact(&mut self) {
         let bbox = self.controller.state.bbox;
         let contact = {
             let block_scene = &self.block_scene;
-            portal_runtime::in_portal_contact(bbox, |x, y, z| {
+            portal_runtime::portal_cells(bbox, |x, y, z| {
                 block_scene
                     .block(x, y, z)
                     .map(|block| block.map(|block| block.id))
             })
         };
         match contact {
-            Ok(in_portal) => {
-                let tick = self.portal_runtime.tick(in_portal);
+            Ok(cells) => {
+                let tick = self
+                    .portal_runtime
+                    .tick_contact_cell(cells.first().copied());
                 let time_in_portal = self.portal_runtime.time_in_portal();
-                for event in tick.events {
+                let portal_cooldown = self.portal_runtime.portal_cooldown();
+                let mut travel = false;
+                for event in &tick.events {
+                    if *event == portal_runtime::PortalEvent::Travel {
+                        travel = true;
+                    }
                     log_info!(
                         "viewer.portal",
-                        "{} time_in_portal={time_in_portal}",
+                        "{} time_in_portal={time_in_portal} portal_cooldown={portal_cooldown}",
                         event.native_name()
                     );
+                }
+                if travel {
+                    match self.switch_dimension_on_portal_travel() {
+                        Ok(report) => log_info!(
+                            "viewer.dimension",
+                            "travel {} -> {} found_before={} created={} found_after={} writes={} feet={:?}",
+                            report.from,
+                            report.to,
+                            report.found_before,
+                            report.created,
+                            report.found_after,
+                            report.writes_applied,
+                            report.feet
+                        ),
+                        Err(error) => log_warn!(
+                            "viewer.dimension",
+                            "dimension switch rejected, staying in dimension {}: {error}",
+                            self.dimension_runtime.active_dimension()
+                        ),
+                    }
                 }
             }
             Err(error) => log_warn!("viewer.portal", "contact query failed: {error:?}"),

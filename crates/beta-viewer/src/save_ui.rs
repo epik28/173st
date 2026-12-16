@@ -92,6 +92,10 @@ impl App {
     }
 
     fn save_disposable_copy_inner(&self) -> Result<std::path::PathBuf, String> {
+        // DIMENSIONS-003-A02 save guard: while a non-Overworld dimension
+        // is active the Nether is never written anywhere (no DIM-1, no
+        // Overworld region, no level.dat).
+        crate::dimension_runtime::ensure_save_allowed(self.dimension_runtime.active_dimension())?;
         #[cfg(not(target_os = "linux"))]
         {
             let _ = self;

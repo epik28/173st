@@ -9,10 +9,12 @@
 //!   for a dimension switch;
 //! * no contact: subtract `0.05`, clamp at zero.
 //!
-//! The viewer has no dimension switch, so crossing the threshold only logs the
-//! two events. State is in-memory and disposable; nothing is written back to a
-//! save.
+//! Crossing the threshold emits `portal.travel`; the dimension switch
+//! itself lives in `dimension_runtime` (DIMENSIONS-003-A02), which arms
+//! the contact cooldown after a successful switch. State is in-memory
+//! and disposable; nothing is written back to a save.
 
+use beta_core::dimensions::{PortalContactEntity, portal_contact};
 use beta_core::geometry::Aabb;
 
 /// Native portal block id (`uu.bf`/`ak`).
@@ -49,9 +51,26 @@ pub struct PortalTick {
 }
 
 /// Native `dc.timeInPortal` state; `inPortal` is the caller's contact input.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+///
+/// DIMENSIONS-003-A02 adds the accepted `portal_contact` cooldown model
+/// alongside the unchanged f32 timer: a mirrored
+/// [`PortalContactEntity`] whose `time_in_portal` field is the native
+/// `gs` cooldown counter (`z`). While `z > 0`, portal contact refreshes
+/// `z` to 10 and does not set `inPortal`, so the f32 timer only decays;
+/// after a dimension switch the viewer arms `z = 10`, which makes the
+/// native ping-pong impossible while the player keeps standing in the
+/// destination portal. [`Self::tick`] keeps its accepted semantics
+/// untouched; the cooldown lives in [`Self::tick_contact_cell`].
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PortalRuntime {
     time_in_portal: f32,
+    contact: PortalContactEntity,
+}
+
+impl Default for PortalRuntime {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl PortalRuntime {
@@ -59,12 +78,32 @@ impl PortalRuntime {
     pub const fn new() -> Self {
         Self {
             time_in_portal: 0.0,
+            contact: PortalContactEntity {
+                time_in_portal: 0,
+                in_portal: false,
+                riding: false,
+                ridden: false,
+            },
         }
     }
 
     #[must_use]
     pub const fn time_in_portal(&self) -> f32 {
         self.time_in_portal
+    }
+
+    /// Native `gs` portal cooldown counter (`z` in `gs.S()`).
+    #[must_use]
+    pub const fn portal_cooldown(&self) -> i32 {
+        self.contact.time_in_portal
+    }
+
+    /// Arm the post-travel cooldown (`z = 10` after a dimension switch).
+    /// The f32 `timeInPortal` is deliberately not reset: natively it
+    /// stays at the travel threshold and decays outside contact.
+    pub fn arm_travel_cooldown(&mut self) {
+        self.contact.time_in_portal = 10;
+        self.contact.in_portal = false;
     }
 
     /// One client-player update tick with the portal-contact flag.
@@ -97,6 +136,31 @@ impl PortalRuntime {
             time_in_portal: self.time_in_portal,
             events,
         }
+    }
+
+    /// One tick through the accepted `portal_contact` model (`gs.S()`):
+    /// with a contacting portal cell, a positive cooldown refreshes to
+    /// 10 (`inPortal` stays false) and a zero cooldown sets `inPortal`;
+    /// without contact the cooldown decays by one per tick. The result
+    /// feeds the unchanged f32 [`Self::tick`], so during cooldown the
+    /// timer decays at the accepted 0.05/tick and never accumulates.
+    /// The viewer player is never riding/ridden in this slice.
+    pub fn tick_contact_cell(&mut self, cell: Option<(i32, i32, i32)>) -> PortalTick {
+        match cell {
+            Some(cell) => {
+                if portal_contact(&mut self.contact, cell).is_err() {
+                    self.contact.in_portal = false;
+                }
+            }
+            None => {
+                self.contact.in_portal = false;
+                if self.contact.time_in_portal > 0 {
+                    self.contact.time_in_portal -= 1;
+                }
+            }
+        }
+        let in_portal = self.contact.in_portal;
+        self.tick(in_portal)
     }
 }
 
@@ -144,7 +208,10 @@ pub fn portal_cells<E>(
     Ok(cells)
 }
 
-/// Convenience wrapper for the per-tick contact flag.
+/// Convenience wrapper for the per-tick contact flag. Retained from
+/// DIMENSIONS-002; the live tick now uses the contact-cell cooldown
+/// model ([`PortalRuntime::tick_contact_cell`]).
+#[allow(dead_code)]
 pub fn in_portal_contact<E>(
     area: Aabb,
     block: impl FnMut(i32, i32, i32) -> Result<Option<u8>, E>,
@@ -262,6 +329,48 @@ mod tests {
         assert_eq!(
             portal_cells(too_wide, |_, _, _| Ok::<_, ()>(None)),
             Err(PortalContactError::InvalidArea)
+        );
+    }
+
+    #[test]
+    fn contact_cell_model_sets_in_portal_only_at_zero_cooldown() {
+        let mut runtime = PortalRuntime::new();
+        let first = runtime.tick_contact_cell(Some((0, 64, 0)));
+        assert_eq!(first.events, vec![PortalEvent::Trigger]);
+        assert_eq!(runtime.portal_cooldown(), 0);
+        // Leaving contact decays the f32 timer through the accepted tick.
+        let left = runtime.tick_contact_cell(None);
+        assert_eq!(left.time_in_portal, 0.0);
+    }
+
+    #[test]
+    fn travel_cooldown_blocks_ping_pong_while_standing_in_portal() {
+        let mut runtime = PortalRuntime::new();
+        for _ in 0..81 {
+            runtime.tick_contact_cell(Some((0, 64, 0)));
+        }
+        assert_eq!(runtime.time_in_portal(), 1.0);
+        // Dimension switch arms z = 10 without resetting the f32 timer.
+        runtime.arm_travel_cooldown();
+        assert_eq!(runtime.portal_cooldown(), 10);
+        assert_eq!(runtime.time_in_portal(), 1.0);
+        // Standing in the destination portal refreshes the cooldown and
+        // only decays the f32 timer; no second Travel can fire.
+        for _ in 0..30 {
+            let tick = runtime.tick_contact_cell(Some((0, 64, 0)));
+            assert!(tick.events.is_empty());
+            assert_eq!(runtime.portal_cooldown(), 10);
+        }
+        assert_eq!(runtime.time_in_portal(), 0.0);
+        // Stepping out decays the cooldown one per tick...
+        for _ in 0..10 {
+            runtime.tick_contact_cell(None);
+        }
+        assert_eq!(runtime.portal_cooldown(), 0);
+        // ...and re-entry starts a fresh accepted accumulation.
+        assert_eq!(
+            runtime.tick_contact_cell(Some((0, 64, 0))).events,
+            vec![PortalEvent::Trigger]
         );
     }
 }
