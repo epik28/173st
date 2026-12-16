@@ -1,9 +1,9 @@
 {
   "world_relative_path": "minecraft/saves/New World/region",
   "files": {
-    "r.-1.-1.mcr": {"size": 761856, "sha256": "b41220e2e389bf303984fa7211192debc7e1db3e49b89c168101a3ed748c435f", "present": 172},
-    "r.-1.0.mcr": {"size": 843776, "sha256": "e189d75077763fd00813f5929a14a9de85704b55ef8042afb8fd2fb2f5801004", "present": 196},
-    "r.0.-1.mcr": {"size": 1019904, "sha256": "59ce84edc6afcec1f962e0d88f519e359137c7245b688a58ab340414b12eb0ba", "present": 184},
-    "r.0.0.mcr": {"size": 782336, "sha256": "67f39f4c77538f178fa7acb155030908f84c079b70f27d44d85f4a20fe965b7a", "present": 152}
+    "r.-1.-1.mcr": {"size": 851968, "sha256": "8671b7d88e2ddf74bfa6d11f315733ae4f01346fe1707dc18c331dab4073e714", "present": 196},
+    "r.-1.0.mcr": {"size": 843776, "sha256": "ffbf3720e547aed1f121af927778573ab0a85580a57723bb39e2c93503c3bf3d", "present": 196},
+    "r.0.-1.mcr": {"size": 1060864, "sha256": "953007924891856823cb51d89ecaa8f0f763cc975c8e0d5d09665c4170ca0ae7", "present": 196},
+    "r.0.0.mcr": {"size": 995328, "sha256": "f48c1f9016a841bd3b1b7bd9e086fa577305800757e63d1a2584d68ec8d208d9", "present": 196}
   }
 }
