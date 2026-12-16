@@ -9033,6 +9033,119 @@ python3 tools/oracle/hud_p4d_audit.py --jar ../.local/minecraft/client-b1.7.3.ja
     evidence/instruction order, 6 portal + 111 sleep-tint + 5 item-name rows)
 python3 -m unittest tests.python.test_hud_p4d_audit -v
   → PASS: Ran 36 tests ... OK
+## PRESENT-007 (2026-12-16) — чат HUD P4b и строка ввода (C01 audit + A01)
+
+- Задача: `PRESENT-007` (C01 bytecode-audit + A01 Rust в одном назначении; C02 не
+  выполнялся). Worktree `/home/andrew/173st/present007-a01`, ветка
+  `agents/present007-a01`, база `5659afe`. Модель SubQ Savant 1.4 Free
+  (opencode), без делегирования. Чужие worktree/refs/status не трогались;
+  `docs/tasks/status/agy.json` не менялся. `config/local.toml` присутствует;
+  закреплённый JAR только читался (`javap`/`unzip` в память), в Git ничего из
+  него не скопировано.
+- **SHA коммита с кодом/тестами/фикстурами:
+  `94bb155039672f44a18b40c435b7c367647ebf5b`**
+  (`PRESENT-007: chat HUD audit and input line (C01+A01)`). Этот handoff
+  зафиксирован следующим коммитом; его SHA выводится из HEAD.
+- Прочитаны полностью: `docs/tasks/PRESENT-007.md`,
+  `docs/tasks/PRESENT-001.md` (раздел P4b и контракт),
+  `AGENTS.md`, `docs/workflow.md`, `docs/parity-testing.md`,
+  `docs/handoffs/agy.md`, `tests/fixtures/hud_p4d/*`,
+  `tools/oracle/hud_p4d_audit.py`, `tests/python/test_hud_p4d_audit.py`,
+  `hud_overlay.rs`, `input.rs`, `frame.rs`, `main.rs`, `hud.rs`, `gpu.rs`,
+  `init.rs`, `menu/text.rs`, `menu/assets.rs`.
+
+### Файлы
+
+- `tools/oracle/chat_p4b_audit.py` (новый) — C01-verifier: JAR/классы/ресурсы,
+  точные javap-evidence и instruction-order окна, строгий разбор TSV,
+  пересчёт всех таблиц из байткода и закреплённого font-атласа, сверка
+  `audit.json`.
+- `tests/fixtures/chat_p4b/{audit.json,fade.tsv,history_layout.tsv,input.tsv,colors.tsv,font.tsv,wrap.tsv,provenance.md}`
+  (новые) — только хеши и числовые трассы.
+- `tests/python/test_chat_p4b_audit.py` (новый) — 43 guard/mutation-теста.
+- `crates/beta-viewer/src/chat.rs` (новый) — P4b-модель: `FontMetrics`,
+  `ChatLog`/`ChatLine`, `ChatInput`, `ChatKey`/`ChatOutcome`, `ChatHud`,
+  `ChatFrame`/`ChatGlyph`/`ChatRect`, `ChatVertex`/`glyph_vertices`,
+  UI-thread синглтон `with_hud`, clipboard-мост, 18 unit-тестов на фикстурах.
+- `crates/beta-viewer/src/main.rs` — `mod chat;` (+`allow(dead_code)`).
+- `crates/beta-viewer/src/input.rs` — T открывает чат; пока чат открыт, клавиатура
+  полностью принадлежит ему (Escape/Enter/Backspace/Delete/стрелки/Home/End,
+  Ctrl+V paste, IME commit, текстовый ввод); ModifiersChanged хранит Ctrl;
+  release/restore capture.
+- `crates/beta-viewer/src/frame.rs` — тик чата в 20 Hz цикле; chat-вершины
+  через существующий HUD-cube pipeline и font bind (минимум, изолированно от
+  streaming-правок).
+- этот handoff.
+
+`scene_loader.rs` не менялся: `App` конструируется там, а это вне списка
+владения, поэтому состояние чата — UI-thread синглтон (`with_hud`), как нативный
+`uq` на один клиент. Новых зависимостей нет.
+
+### Что доказано (C01)
+
+- JAR SHA-256/размер совпадают с пином; 11 классов (`uq, sw, gc, da, ub, sj, fp,
+  Minecraft, dc, kv, qb`) и 2 ресурса (`font/default.png`, `font.txt`) сверяются
+  по SHA-256 каждый прогон. `uq extends ub`, `gc extends da`, `da extends ub`.
+- javap-подтверждены и закреплены точным порядком инструкций:
+  `uq.a(FZII)V` (чат-оверлей, offsets 1794..2101), `uq.a(String)` (перенос,
+  0..132), `gc.a(CI)V` (ввод, 0..161), `gc.a(IIF)V` (отрисовка строки ввода,
+  0..95), `sj.a(String)` (ширина шрифта, 0..73).
+- Зафиксированы: перенос по ширине **320**, история **50** строк, вставка в
+  индекс 0, обрезка с конца; строки на **y = height-48-9*i**, максимум **10**
+  строк (20 при открытом `gc`); затухание — чистый `f64`:
+  `d=(double)age/200.0d; d=1.0d-d; d*=10.0d; clamp 0..1; d*=d;
+  alpha=(int)(255.0d*d)`, при открытом экране `alpha=255`; фон
+  `(alpha/2)<<24`, текст `16777215+(alpha<<24)`, тень
+  `((color&0xFF000000)|((color&0xFCFCFC)>>2))`; строки с `age>=200` скрыты, если
+  чат закрыт.
+- Ввод: поле 100 UTF-16 unit, Escape=1 закрывает, Enter=28 отправляет
+  `trim()` и закрывает, Backspace=14 удаляет последний unit, допустимые
+  символы из `fp.a`, мигающий курсор `(i/6)%2==0 ? "_" : ""`, прямоугольник
+  `(2,h-14)-(w-2,h-2)` цвета `0x80000000`, текст `">"+message+blink` в
+  `(4,h-12)` цвета `0xE0E0E0`.
+- Команды не исполняются: `Minecraft.b(String)` всегда возвращает false
+  (пустое тело ветки `/`), `dc.a(String)` пуст. Нативный paste-путь
+  недостижим: `uq.a` инициализируется null и нигде не пишется.
+- Цвета `§0..§f` пересчитаны из формулы конструктора `sj`
+  (`base=(k>>3&1)*85` и т.д.), тень — канал/4. Таблица шрифта — точный скан
+  атласа 128x128 по правилу `sj` (правый непрозрачный столбец + 2, пробел 4,
+  пустая ячейка 1); `font.txt` проверяется структурно (144 символа, ASCII
+  кроме backtick, identity `indexOf(c)+32==c`), без копирования ресурса.
+
+### Что доказано (A01)
+
+- `FontMetrics::from_atlas` побайтово совпадает со всеми 256 строками
+  `font.tsv` (JAR-backed тест); `ChatLog` воспроизводит все 14 сегментов
+  `wrap.tsv`, включая разрез между `§` и кодом и порядок «новое снизу»;
+  fade/geometry/colors/blink сверяются со всеми строками фикстур.
+- UTF-16 semantics: буфер ввода хранится как `Vec<u16>`; backspace на эмодзи
+  оставляет lone high surrogate, как `substring(0,length-1)`; лимит 100 unit
+  режет по unit; `java_trim` удаляет только unit `<= 0x20`.
+- Кольцевой буфер ограничен 50, свежая строка спереди; при открытом чате
+  показываются 20 строк и alpha принудительно 255; при закрытом — 10.
+- Ввод: курсор/стрелки/Home/End/Delete/paste (расширения, в нативном `gc`
+  курсора нет), Enter отправляет и закрывает, Escape закрывает без отправки;
+  отправленная строка попадает в локальный лог как `<Player> ...`.
+
+### Команды и результаты (все в `/home/andrew/173st/present007-a01`)
+
+```text
+python3 tools/oracle/chat_p4b_audit.py --jar ../.local/minecraft/client-b1.7.3.jar
+  → PASS, exit 0: pinned client JAR, 11 class + 2 resource hashes,
+    uq/gc/sw/sj bytecode evidence and instruction order, 211 fade rows,
+    20 layout rows, 13 blink rows, 16 color rows, 256 font widths and
+    14 wrap rows (bytecode/resource-derived, not native)
+python3 -m unittest tests.python.test_chat_p4b_audit -v
+  → PASS, exit 0: Ran 43 tests, OK
+cargo test --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0: 39 test-target summary, 0 failed (bin 354 passed /
+    3 ignored; lib 182 passed; chat::tests 18 passed, включая JAR-backed font)
+cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+git diff --check (по staged diff)
+  → PASS, exit 0
 ```
 
 Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением).
@@ -9126,3 +9239,26 @@ tools/check.py`, `git diff --check`) и подтвердить, что един�
 `tools/check.py` — устаревший entities-тест, не связанный с этим коммитом.
 Отдельная будущая карточка: wire-маски redstone 55 и culling соседей для
 redstone-моделей, чтобы расширить домен без изменения принятых фикстур.
+- Нет pixel parity. GPU-отрисовка использует существующий `hud_cube` pipeline:
+  RGB на глиф, тень и alpha из font-атласа; per-line fade alpha и сплошные
+  фоновые прямоугольники остаются в числовой модели, потому что новый
+  pipeline/bind group требовал бы `init.rs`/`gpu.rs` вне владения карточки.
+  Полностью погасшие строки не рисуются вообще (нативный gate).
+- Моделируется только ASCII (`fp.a`); extended Latin-1 ячейки и backtick не
+  рисуются (backtick нативно отсутствует). Не-ASCII не паникует и сохраняется
+  в UTF-16.
+- Paste: API + `Ime::Commit` + Ctrl+V через системные `wl-paste`/`xclip`/`xsel`
+  (без новой зависимости); нативный paste-путь в JAR недостижим.
+- Курсор и редактирование в середине строки — расширение viewer'а; нативный
+  `gc` только дописывает в конец и удаляет последний unit.
+- История чата — синглтон UI-потока, а не поле `App` (см. выше); сетевой чат
+  в HUD не подключён.
+- Проверялся только закреплённый client JAR, Linux/amd64, JDK 17.
+
+### Следующий шаг
+
+C02 (координатор): принять `94bb155039672f44a18b40c435b7c367647ebf5b` и этот
+handoff, прогнать обе Python-команды, `cargo test/clippy/fmt` и `git diff
+--check`, сверить неизменность принятых HUD/menu/inventory фикстур. Отдельной
+карточкой при желании: собственный chat-pipeline с RGBA-вершиной, чтобы
+рисовать fade-alpha и фон; сейчас это только числовая модель.
