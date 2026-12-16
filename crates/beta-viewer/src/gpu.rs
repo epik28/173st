@@ -290,6 +290,12 @@ pub(crate) struct Gpu {
     /// Dedicated vignette pipeline: same shader entries as the HUD cube
     /// pipeline with the native multiply-style blend `(0, 769)`.
     pub(crate) vignette_pipeline: wgpu::RenderPipeline,
+    /// Additive P4d HUD pipeline: 32-byte RGBA vertices with the native
+    /// alpha blend, used by the portal wash and the hotbar popup.
+    pub(crate) p4d_pipeline: wgpu::RenderPipeline,
+    /// Textureless variant of the P4d pipeline for `ub.a(IIIII)` rects such
+    /// as the sleep tint.
+    pub(crate) p4d_solid_pipeline: wgpu::RenderPipeline,
     pub(crate) hud_shadow_pipeline: wgpu::RenderPipeline,
     pub(crate) durability_pipeline: wgpu::RenderPipeline,
     // Keep one GPU mesh per 16³ section. BTreeMap's (x, z, y) ordering
@@ -329,6 +335,9 @@ pub(crate) struct Gpu {
     /// Both full-screen overlays share one 12-vertex buffer (28-byte
     /// `OverlayVertex`): six vignette vertices then six pumpkin blur ones.
     pub(crate) overlay_vertex: wgpu::Buffer,
+    /// One frame of 32-byte P4d vertices, uploaded once per frame in native
+    /// draw order (portal, popup, sleep tint).
+    pub(crate) p4d_vertex: wgpu::Buffer,
     pub(crate) inventory_vertex: wgpu::Buffer,
     pub(crate) inventory_terrain_cubes_vertex: wgpu::Buffer,
     pub(crate) inventory_terrain_icons_vertex: wgpu::Buffer,

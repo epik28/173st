@@ -188,6 +188,8 @@ pub enum HudOverlayError {
     OutOfRange { field: &'static str },
     /// A hotbar slot outside the native `0..=8`.
     SlotOutOfRange { slot: i32 },
+    /// A P4d frame would exceed the fixed GPU vertex buffer.
+    CapacityExceeded { vertices: usize },
 }
 
 impl std::fmt::Display for HudOverlayError {
@@ -198,6 +200,12 @@ impl std::fmt::Display for HudOverlayError {
             Self::OutOfRange { field } => write!(formatter, "{field} is out of range"),
             Self::SlotOutOfRange { slot } => {
                 write!(formatter, "hotbar slot {slot} is outside 0..=8")
+            }
+            Self::CapacityExceeded { vertices } => {
+                write!(
+                    formatter,
+                    "P4d frame of {vertices} vertices exceeds the buffer"
+                )
             }
         }
     }
@@ -231,14 +239,227 @@ fn validate_viewport(width: f32, height: f32) -> Result<(), HudOverlayError> {
 /// RGBA vertex color set by `glColor4f`.
 ///
 /// 32 bytes with no padding. Unlike [`OverlayVertex`] it carries the alpha
-/// channel; the fixed Gpu pipelines only accept a 3-component tint, so this
-/// is the exact CPU model of the native vertex, not an uploaded layout.
+/// channel; it is the uploaded layout of the additive P4d pipelines
+/// (`p4d_pipeline`/`p4d_solid_pipeline`), which no fixed HUD pipeline uses.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct P4dVertex {
     pub position: [f32; 2],
     pub uv: [f32; 2],
     pub color: [f32; 4],
+}
+
+/// WGSL for the additive P4d pipelines: a per-vertex RGBA HUD vertex with the
+/// native fixed-pipeline colour modulate, plus a textureless solid variant
+/// for `ub.a(IIIII)` rectangles such as the sleep tint.
+pub const P4D_SHADER: &str = r#"
+struct P4dVertexIn {
+    @location(0) position: vec2<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) color: vec4<f32>,
+};
+struct P4dVertexOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) color: vec4<f32>,
+};
+override OUTPUT_SRGB: u32 = 0u;
+@group(0) @binding(0) var atlas: texture_2d<f32>;
+@group(0) @binding(1) var atlas_sampler: sampler;
+fn p4d_srgb_to_linear(encoded: vec3<f32>) -> vec3<f32> {
+    let low = encoded / vec3<f32>(12.92);
+    let high = pow((encoded + vec3<f32>(0.055)) / vec3<f32>(1.055), vec3<f32>(2.4));
+    return select(low, high, encoded > vec3<f32>(0.04045));
+}
+@vertex fn vs_p4d(input: P4dVertexIn) -> P4dVertexOut {
+    var out: P4dVertexOut;
+    out.clip = vec4<f32>(input.position, 0.0, 1.0);
+    out.uv = input.uv;
+    out.color = input.color;
+    return out;
+}
+@fragment fn fs_p4d(input: P4dVertexOut) -> @location(0) vec4<f32> {
+    // Native fixed pipeline modulate: texture times per-vertex colour,
+    // alpha included.
+    let rgba = textureSample(atlas, atlas_sampler, input.uv) * input.color;
+    if OUTPUT_SRGB != 0u {
+        return vec4<f32>(p4d_srgb_to_linear(rgba.rgb), rgba.a);
+    }
+    return rgba;
+}
+@fragment fn fs_p4d_solid(input: P4dVertexOut) -> @location(0) vec4<f32> {
+    if OUTPUT_SRGB != 0u {
+        return vec4<f32>(p4d_srgb_to_linear(input.color.rgb), input.color.a);
+    }
+    return input.color;
+}
+"#;
+
+/// Bytes per uploaded P4d vertex (32-byte `P4dVertex`).
+pub const P4D_VERTEX_BYTES: usize = std::mem::size_of::<P4dVertex>();
+/// Fixed GPU buffer capacity: portal quad, the widest popup (a 36-vertex
+/// terrain cube plus a 6-vertex item overlay) and the sleep-tint quad.
+pub const P4D_VERTEX_CAPACITY: usize = 6 + 36 + 6 + 6;
+
+/// Logical GUI-space vertex to clip space, the same transform as
+/// `hud::quad_vertices`: the logical size is floored at one so a degenerate
+/// window stays finite.
+fn clip_vertex(vertex: P4dVertex, width: f32, height: f32) -> P4dVertex {
+    let width = width.max(1.0);
+    let height = height.max(1.0);
+    P4dVertex {
+        position: [
+            vertex.position[0] / width * 2.0 - 1.0,
+            1.0 - vertex.position[1] / height * 2.0,
+        ],
+        ..vertex
+    }
+}
+
+/// One frame of P4d GPU vertices in native draw order, with the ranges each
+/// draw call uses.
+///
+/// The native order inside `uq.a(FZII)V` is portal wash (offset 200), the
+/// hotbar item loop (974..1021: scaled icon then count/durability overlay),
+/// then the sleep tint (1032..1132). Ranges are recorded in push order, so
+/// callers push portal, popup terrain, popup items and sleep in that order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct P4dFrame {
+    vertices: Vec<P4dVertex>,
+    portal: Option<std::ops::Range<u32>>,
+    popup_terrain: Option<std::ops::Range<u32>>,
+    popup_items: Option<std::ops::Range<u32>>,
+    sleep: Option<std::ops::Range<u32>>,
+}
+
+impl P4dFrame {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            vertices: Vec::new(),
+            portal: None,
+            popup_terrain: None,
+            popup_items: None,
+            sleep: None,
+        }
+    }
+
+    /// Unchecked append; the caller has already bounded `vertices`.
+    fn append(&mut self, vertices: impl IntoIterator<Item = P4dVertex>) -> std::ops::Range<u32> {
+        let start = self.vertices.len() as u32;
+        self.vertices.extend(vertices);
+        start..self.vertices.len() as u32
+    }
+
+    /// Appends the portal quad, converting the native logical vertices to
+    /// clip space. `None` keeps the native `f > 0` gate closed.
+    pub fn push_portal(
+        &mut self,
+        vertices: Option<[P4dVertex; 6]>,
+        width: f32,
+        height: f32,
+    ) -> Result<(), HudOverlayError> {
+        let Some(vertices) = vertices else {
+            return Ok(());
+        };
+        validate_viewport(width, height)?;
+        if self.vertices.len() + vertices.len() > P4D_VERTEX_CAPACITY {
+            return Err(HudOverlayError::CapacityExceeded {
+                vertices: self.vertices.len() + vertices.len(),
+            });
+        }
+        self.portal = Some(self.append(vertices.map(|vertex| clip_vertex(vertex, width, height))));
+        Ok(())
+    }
+
+    /// Appends the scaled hotbar icon vertices drawn by `bb.a` on the terrain
+    /// atlas. The vertices are already clip space (the caller applies the
+    /// popup transform).
+    pub fn push_popup_terrain(
+        &mut self,
+        vertices: impl IntoIterator<Item = P4dVertex>,
+    ) -> Result<(), HudOverlayError> {
+        let vertices: Vec<P4dVertex> = vertices.into_iter().collect();
+        if self.vertices.len() + vertices.len() > P4D_VERTEX_CAPACITY {
+            return Err(HudOverlayError::CapacityExceeded {
+                vertices: self.vertices.len() + vertices.len(),
+            });
+        }
+        if !vertices.is_empty() {
+            self.popup_terrain = Some(self.append(vertices));
+        }
+        Ok(())
+    }
+
+    /// Appends the scaled hotbar icon vertices drawn by `bb.a` on the items
+    /// atlas (already clip space).
+    pub fn push_popup_items(
+        &mut self,
+        vertices: impl IntoIterator<Item = P4dVertex>,
+    ) -> Result<(), HudOverlayError> {
+        let vertices: Vec<P4dVertex> = vertices.into_iter().collect();
+        if self.vertices.len() + vertices.len() > P4D_VERTEX_CAPACITY {
+            return Err(HudOverlayError::CapacityExceeded {
+                vertices: self.vertices.len() + vertices.len(),
+            });
+        }
+        if !vertices.is_empty() {
+            self.popup_items = Some(self.append(vertices));
+        }
+        Ok(())
+    }
+
+    /// Appends the full-screen sleep tint when the native gate `dc.P() > 0`
+    /// is open.
+    pub fn push_sleep(
+        &mut self,
+        tint: &SleepTint,
+        width: f32,
+        height: f32,
+    ) -> Result<(), HudOverlayError> {
+        if !tint.visible() {
+            return Ok(());
+        }
+        let vertices = tint.vertices(width, height)?;
+        if self.vertices.len() + vertices.len() > P4D_VERTEX_CAPACITY {
+            return Err(HudOverlayError::CapacityExceeded {
+                vertices: self.vertices.len() + vertices.len(),
+            });
+        }
+        self.sleep = Some(self.append(vertices.map(|vertex| clip_vertex(vertex, width, height))));
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn vertices(&self) -> &[P4dVertex] {
+        &self.vertices
+    }
+
+    /// The exact vertex bytes uploaded to the P4d GPU buffer.
+    #[must_use]
+    pub fn upload(&self) -> &[u8] {
+        bytemuck::cast_slice(&self.vertices)
+    }
+
+    #[must_use]
+    pub fn portal(&self) -> Option<std::ops::Range<u32>> {
+        self.portal.clone()
+    }
+
+    #[must_use]
+    pub fn popup_terrain(&self) -> Option<std::ops::Range<u32>> {
+        self.popup_terrain.clone()
+    }
+
+    #[must_use]
+    pub fn popup_items(&self) -> Option<std::ops::Range<u32>> {
+        self.popup_items.clone()
+    }
+
+    #[must_use]
+    pub fn sleep(&self) -> Option<std::ops::Range<u32>> {
+        self.sleep.clone()
+    }
 }
 
 /// Native quad corners `(0,h) (w,h) (w,0) (0,0)` expanded to the two
@@ -378,6 +599,19 @@ impl PortalOverlay {
     #[must_use]
     pub const fn current(&self) -> f32 {
         self.current
+    }
+
+    /// Records one observed `dc.B` value (after each native tick). Whenever
+    /// the value changes, the previous one becomes `dc.C`, exactly like
+    /// `dc.o()V`'s `C = B` before the update; repeated observations are
+    /// no-ops.
+    pub fn observe(&mut self, current: f32) -> Result<(), HudOverlayError> {
+        validate_unit("portal current time", current)?;
+        if current.to_bits() != self.current.to_bits() {
+            self.previous = self.current;
+            self.current = current;
+        }
+        Ok(())
     }
 
     /// One `dc.o()V` tick; returns the new `dc.B`.
@@ -526,6 +760,24 @@ pub fn sleep_tint(timer: i32) -> Result<SleepTint, HudOverlayError> {
     })
 }
 
+/// Native `gs.a` (`SleepTimer`) from the saved player NBT.
+///
+/// `gs.n(nu)` reads the short tag `SleepTimer`; the last duplicate wins like
+/// the native map put. Values outside the reachable `0..=110` (a corrupt or
+/// hand-edited save) are rejected instead of producing the Java overflow
+/// behavior the pinned client never reaches.
+pub fn saved_sleep_timer(player: Option<&beta_core::nbt::Tag>) -> Option<i32> {
+    let beta_core::nbt::Tag::Compound(fields) = player? else {
+        return None;
+    };
+    let (_, tag) = fields.iter().rev().find(|(name, _)| name == "SleepTimer")?;
+    let beta_core::nbt::Tag::Short(timer) = tag else {
+        return None;
+    };
+    let timer = i32::from(*timer);
+    (0..=SLEEP_TIMER_MAX).contains(&timer).then_some(timer)
+}
+
 /// `uq.a(IIIF)V` hotbar stack popup transform.
 ///
 /// Native order: `anim=(float)iz.b-partial`; when `anim > 0` push, translate
@@ -605,6 +857,35 @@ impl ItemNamePopup {
             bottom_right[1] - top_left[1],
         ]
     }
+
+    /// The native logical anchor mapped to clip space for a physical
+    /// viewport: `anchor * gui_scale` then the `hud::quad_vertices` transform.
+    #[must_use]
+    pub fn clip_anchor(&self, gui_scale: u32, width: u32, height: u32) -> [f32; 2] {
+        let scale = gui_scale.max(1) as f32;
+        let width = width.max(1) as f32;
+        let height = height.max(1) as f32;
+        [
+            self.anchor[0] * scale / width * 2.0 - 1.0,
+            1.0 - self.anchor[1] * scale / height * 2.0,
+        ]
+    }
+
+    /// Applies the pinned scale around `anchor` in clip space.
+    ///
+    /// `T(anchor) * S * T(-anchor)` is affine, so applying it after the
+    /// logical-to-clip mapping gives the same result as applying it in GUI
+    /// space first.
+    #[must_use]
+    pub fn transform_clip(&self, point: [f32; 2], anchor: [f32; 2]) -> [f32; 2] {
+        match (self.scale_x, self.scale_y) {
+            (Some(scale_x), Some(scale_y)) => [
+                anchor[0] + (point[0] - anchor[0]) * scale_x,
+                anchor[1] + (point[1] - anchor[1]) * scale_y,
+            ],
+            _ => point,
+        }
+    }
 }
 
 /// Native anchor `(x+8, y+12)` for `x=width/2-90+20*slot+2`, `y=height-19`,
@@ -665,12 +946,20 @@ pub fn item_name_popup(
 pub struct HotbarPopup {
     slot: u8,
     time: i32,
+    /// False until the first tick adopts the already-selected slot, so
+    /// loading a world with a saved selection does not replay the switch
+    /// animation.
+    primed: bool,
 }
 
 impl HotbarPopup {
     #[must_use]
     pub const fn new() -> Self {
-        Self { slot: 0, time: 0 }
+        Self {
+            slot: 0,
+            time: 0,
+            primed: false,
+        }
     }
 
     #[must_use]
@@ -685,8 +974,16 @@ impl HotbarPopup {
 
     /// One tick for the selected slot; a switch returns 40, otherwise the
     /// counter decays by one. Slots above 8 are clamped like the hotbar.
+    ///
+    /// The first tick only adopts the current slot: the counter starts at
+    /// zero on world load, not at a switch.
     pub fn tick(&mut self, selected: u8) -> i32 {
         let selected = selected.min(8);
+        if !self.primed {
+            self.primed = true;
+            self.slot = selected;
+            return self.time;
+        }
         if selected != self.slot {
             self.slot = selected;
             self.time = ITEM_POPUP_MAX;
@@ -1133,6 +1430,21 @@ mod p4d_tests {
                 hex32(row[2]),
                 "alpha differs for f={f:?}"
             );
+            if f > 0.0 && f <= 1.0 {
+                // The native timer is clamped to [0, 1]; 2.0 only probes the
+                // untransformed branch of the formula.
+                let vertices = PortalOverlay::from_times(f, f)
+                    .unwrap()
+                    .vertices(320.0, 240.0, 0, 0.0)
+                    .unwrap()
+                    .expect("f > 0 draws");
+                assert!(
+                    vertices
+                        .iter()
+                        .all(|vertex| vertex.color[3].to_bits() == hex32(row[2])),
+                    "uploaded alpha differs for f={f:?}"
+                );
+            }
             assert_eq!(PORTAL_QUAD_Z.to_bits(), hex64(row[3]), "z bits");
         }
     }
@@ -1155,6 +1467,13 @@ mod p4d_tests {
             );
             assert_eq!(tint.alpha(), canonical_i32(row[2]), "alpha at {timer}");
             assert_eq!(tint.color(), hex32(row[3]), "color bits at {timer}");
+            let color = hex32(row[3]);
+            let channel = |shift: u32| ((color >> shift) & 255) as f32 / 255.0;
+            assert_eq!(
+                tint.vertices(320.0, 240.0).unwrap()[0].color,
+                [channel(16), channel(8), channel(0), channel(24)],
+                "ub.a channel split at {timer}"
+            );
         }
     }
 
@@ -1184,6 +1503,17 @@ mod p4d_tests {
             let anchor = popup.anchor();
             assert_eq!(anchor[0].to_bits(), hex32(row[7]), "anchor x");
             assert_eq!(anchor[1].to_bits(), hex32(row[8]), "anchor y");
+            let clip = popup.clip_anchor(1, 320, 240);
+            assert_eq!(
+                clip[0].to_bits(),
+                (anchor[0] / 320.0 * 2.0 - 1.0).to_bits(),
+                "clip anchor x"
+            );
+            assert_eq!(
+                clip[1].to_bits(),
+                (1.0 - anchor[1] / 240.0 * 2.0).to_bits(),
+                "clip anchor y"
+            );
         }
     }
 
@@ -1496,5 +1826,206 @@ mod p4d_tests {
         let bytes = bytemuck::bytes_of(&vertex);
         assert_eq!(bytes.len(), size_of::<P4dVertex>());
         assert_eq!(bytemuck::from_bytes::<P4dVertex>(bytes), &vertex);
+    }
+
+    fn portal_quad(alpha: f32) -> [P4dVertex; 6] {
+        p4d_quad(320.0, 240.0, [[0.0; 2]; 4], [1.0, 1.0, 1.0, alpha])
+    }
+
+    #[test]
+    fn p4d_frame_records_ranges_in_native_draw_order() {
+        let mut frame = P4dFrame::new();
+        frame
+            .push_portal(Some(portal_quad(1.0)), 320.0, 240.0)
+            .unwrap();
+        frame
+            .push_popup_terrain([P4dVertex {
+                position: [0.0; 2],
+                uv: [0.0; 2],
+                color: [1.0; 4],
+            }])
+            .unwrap();
+        frame
+            .push_popup_items([P4dVertex {
+                position: [0.0; 2],
+                uv: [0.0; 2],
+                color: [1.0; 4],
+            }])
+            .unwrap();
+        frame
+            .push_sleep(&sleep_tint(100).unwrap(), 320.0, 240.0)
+            .unwrap();
+        let portal = frame.portal().expect("portal");
+        let terrain = frame.popup_terrain().expect("popup terrain");
+        let items = frame.popup_items().expect("popup items");
+        let sleep = frame.sleep().expect("sleep");
+        assert_eq!(portal, 0..6);
+        assert_eq!(terrain, 6..7);
+        assert_eq!(items, 7..8);
+        assert_eq!(sleep, 8..14);
+        // Native call order: portal (200) < popup (1015) < sleep tint (1120).
+        assert!(portal.end <= terrain.start);
+        assert!(terrain.end <= items.start);
+        assert!(items.end <= sleep.start);
+        assert_eq!(frame.vertices().len(), 14);
+        assert_eq!(frame.upload().len(), 14 * P4D_VERTEX_BYTES);
+        assert_eq!(
+            bytemuck::from_bytes::<P4dVertex>(&frame.upload()[..P4D_VERTEX_BYTES]),
+            &frame.vertices()[0]
+        );
+    }
+
+    #[test]
+    fn p4d_frame_portal_keeps_the_pinned_alpha_bits() {
+        let overlay = PortalOverlay::from_times(0.5, 1.0).unwrap();
+        let f = overlay.interpolated_time(0.5).unwrap();
+        assert_eq!(f.to_bits(), 0.75f32.to_bits());
+        let vertices = overlay
+            .vertices(320.0, 240.0, 0, 0.5)
+            .unwrap()
+            .expect("f > 0");
+        let mut frame = P4dFrame::new();
+        frame.push_portal(Some(vertices), 320.0, 240.0).unwrap();
+        // 0.75 -> f*f, f*f, *0.8f, +0.2f = 0.453125 = 0x3ee80000 (portal.tsv).
+        let alpha = 0.453_125f32;
+        assert_eq!(alpha.to_bits(), 0x3ee8_0000);
+        for vertex in frame.vertices() {
+            assert_eq!(vertex.color[0].to_bits(), 1.0f32.to_bits());
+            assert_eq!(vertex.color[1].to_bits(), 1.0f32.to_bits());
+            assert_eq!(vertex.color[2].to_bits(), 1.0f32.to_bits());
+            assert_eq!(vertex.color[3].to_bits(), alpha.to_bits());
+        }
+    }
+
+    #[test]
+    fn p4d_frame_clips_logical_vertices_like_the_hud_quad() {
+        let tint = sleep_tint(100).unwrap();
+        let mut frame = P4dFrame::new();
+        frame.push_sleep(&tint, 320.0, 240.0).unwrap();
+        let vertices = frame.vertices();
+        assert_eq!(vertices[0].position, [-1.0, -1.0]);
+        assert_eq!(vertices[1].position, [1.0, -1.0]);
+        assert_eq!(vertices[2].position, [1.0, 1.0]);
+        assert_eq!(vertices[5].position, [-1.0, 1.0]);
+        // The tint colour is untouched by the position transform.
+        assert_eq!(vertices[0].color, tint.color_rgba());
+        // A zero viewport is floored at one, so every position stays finite.
+        let mut degenerate = P4dFrame::new();
+        degenerate.push_sleep(&tint, 0.0, 0.0).unwrap();
+        assert!(
+            degenerate
+                .vertices()
+                .iter()
+                .all(|vertex| vertex.position.iter().all(|value| value.is_finite()))
+        );
+    }
+
+    #[test]
+    fn p4d_frame_closed_sleep_gate_appends_nothing() {
+        let mut frame = P4dFrame::new();
+        frame
+            .push_sleep(&sleep_tint(0).unwrap(), 320.0, 240.0)
+            .unwrap();
+        assert!(frame.vertices().is_empty());
+        assert_eq!(frame.sleep(), None);
+        frame.push_portal(None, 320.0, 240.0).unwrap();
+        assert!(frame.vertices().is_empty());
+        assert_eq!(frame.portal(), None);
+    }
+
+    #[test]
+    fn p4d_frame_overflow_is_rejected_atomically() {
+        let mut frame = P4dFrame::new();
+        frame
+            .push_sleep(&sleep_tint(100).unwrap(), 320.0, 240.0)
+            .unwrap();
+        let before = frame.clone();
+        let sample = P4dVertex {
+            position: [0.0; 2],
+            uv: [0.0; 2],
+            color: [1.0; 4],
+        };
+        let oversized = std::iter::repeat_n(sample, P4D_VERTEX_CAPACITY - 6 + 1);
+        assert_eq!(
+            frame.push_popup_terrain(oversized),
+            Err(HudOverlayError::CapacityExceeded {
+                vertices: P4D_VERTEX_CAPACITY + 1
+            })
+        );
+        assert_eq!(frame, before);
+        // Exactly the remaining capacity is accepted.
+        let fits = std::iter::repeat_n(sample, P4D_VERTEX_CAPACITY - 6);
+        frame.push_popup_terrain(fits).unwrap();
+        assert_eq!(frame.vertices().len(), P4D_VERTEX_CAPACITY);
+    }
+
+    #[test]
+    fn popup_clip_anchor_maps_the_pinned_logical_anchor() {
+        let popup = item_name_popup(ITEM_POPUP_MAX, 0.0, 320, 240, 0).unwrap();
+        let anchor = popup.anchor();
+        assert_eq!(anchor, [80.0, 233.0]);
+        let clip = popup.clip_anchor(1, 320, 240);
+        assert_eq!(clip[0].to_bits(), (-0.5f32).to_bits());
+        assert_eq!(clip[1].to_bits(), (1.0f32 - 233.0 / 240.0 * 2.0).to_bits());
+        // The anchor itself is the fixed point of the scale.
+        assert_eq!(popup.transform_clip(clip, clip), clip);
+        // GUI scale multiplies the logical anchor before the clip mapping.
+        let scaled = popup.clip_anchor(2, 854, 480);
+        assert_eq!(
+            scaled[0].to_bits(),
+            (80.0f32 * 2.0 / 854.0 * 2.0 - 1.0).to_bits()
+        );
+        assert_eq!(
+            scaled[1].to_bits(),
+            (1.0f32 - 233.0 * 2.0 / 480.0 * 2.0).to_bits()
+        );
+        let point = [0.25, -0.5];
+        assert_eq!(
+            popup.transform_clip(point, clip),
+            [
+                clip[0] + (point[0] - clip[0]) * popup.scale_x().unwrap(),
+                clip[1] + (point[1] - clip[1]) * popup.scale_y().unwrap(),
+            ]
+        );
+    }
+
+    #[test]
+    fn saved_sleep_timer_reads_only_the_reachable_short() {
+        let player = |tag: beta_core::nbt::Tag| {
+            Some(beta_core::nbt::Tag::Compound(vec![(
+                "SleepTimer".to_owned(),
+                tag,
+            )]))
+        };
+        assert_eq!(saved_sleep_timer(None), None);
+        assert_eq!(
+            saved_sleep_timer(Some(&beta_core::nbt::Tag::String("bad".to_owned()))),
+            None
+        );
+        assert_eq!(
+            saved_sleep_timer(player(beta_core::nbt::Tag::Short(42)).as_ref()),
+            Some(42)
+        );
+        assert_eq!(
+            saved_sleep_timer(player(beta_core::nbt::Tag::Short(110)).as_ref()),
+            Some(110)
+        );
+        for rejected in [
+            beta_core::nbt::Tag::Short(-1),
+            beta_core::nbt::Tag::Short(111),
+            beta_core::nbt::Tag::Int(42),
+        ] {
+            assert_eq!(saved_sleep_timer(player(rejected).as_ref()), None);
+        }
+    }
+
+    #[test]
+    fn hotbar_popup_primes_the_saved_slot_without_animating() {
+        let mut popup = HotbarPopup::new();
+        assert_eq!(popup.tick(5), 0, "the load slot is adopted silently");
+        assert_eq!(popup.slot(), 5);
+        assert_eq!(popup.tick(5), 0);
+        assert_eq!(popup.tick(2), ITEM_POPUP_MAX);
+        assert_eq!(popup.tick(2), ITEM_POPUP_MAX - 1);
     }
 }

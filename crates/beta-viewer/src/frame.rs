@@ -224,6 +224,17 @@ impl App {
                 }
                 // Contact uses the post-movement player box of this tick.
                 self.tick_portal_contact();
+                // Native `dc.C` keeps the previous `dc.B` for the portal-wash
+                // interpolation; observe after every tick so a frame with
+                // several ticks still sees each intermediate value. The
+                // hotbar popup counter follows the selected slot.
+                if let Err(error) = self
+                    .portal_overlay
+                    .observe(self.portal_runtime.time_in_portal())
+                {
+                    log_warn!("viewer.hud", "portal overlay time rejected: {error}");
+                }
+                self.hotbar_popup.tick(self.inventory.selected_hotbar());
             }
             if self.controller.debug_flight {
                 let p = self.controller.interpolated_flight_position();
@@ -393,25 +404,63 @@ impl App {
         // brightness input is a bounded approximation of `sn.a(F)F`: the
         // camera block's light sample with the accepted sky subtraction; eye
         // interpolation and the native minimum brightness are not claimed.
-        let portal_vertices = if show_hud {
-            let scale =
-                hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting);
-            p4d_portal_vertices(
-                &self.portal_runtime,
-                g.config.width.div_ceil(scale) as f32,
-                g.config.height.div_ceil(scale) as f32,
-            )
-        } else {
-            None
-        };
-        let portal_buffer = portal_vertices.as_ref().map(|vertices| {
-            g.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("temporary P4d portal vertices"),
-                    contents: bytemuck::cast_slice(vertices),
-                    usage: wgpu::BufferUsages::VERTEX,
-                })
-        });
+        //
+        // PRESENT-009: the P4d vertices below are uploaded once and drawn at
+        // their native positions (portal before the hotbar, popup in the hotbar
+        // item loop, sleep tint after it). `partial` is the native
+        // `renderPartialTicks`.
+        let gui_scale =
+            hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting);
+        let logical_width = g.config.width.div_ceil(gui_scale) as f32;
+        let logical_height = g.config.height.div_ceil(gui_scale) as f32;
+        let partial = self.controller.interpolation() as f32;
+        let mut p4d = hud_overlay::P4dFrame::new();
+        if show_hud {
+            let portal =
+                p4d_portal_vertices(&self.portal_overlay, logical_width, logical_height, partial);
+            if let Err(error) = p4d.push_portal(portal, logical_width, logical_height) {
+                log_warn!("viewer.hud", "portal overlay rejected: {error}");
+            }
+            let popup_time = self.hotbar_popup.time();
+            if popup_time > 0 {
+                let slot = i32::from(self.inventory.selected_hotbar());
+                match hud_overlay::item_name_popup(
+                    popup_time,
+                    partial,
+                    g.config.width.div_ceil(gui_scale),
+                    g.config.height.div_ceil(gui_scale),
+                    slot,
+                ) {
+                    Ok(popup) => {
+                        let (terrain, items) = popup_icon_vertices(
+                            &popup,
+                            &self.inventory,
+                            g.config.width,
+                            g.config.height,
+                            gui_scale,
+                        );
+                        if let Err(error) = p4d.push_popup_terrain(terrain) {
+                            log_warn!("viewer.hud", "popup terrain rejected: {error}");
+                        }
+                        if let Err(error) = p4d.push_popup_items(items) {
+                            log_warn!("viewer.hud", "popup items rejected: {error}");
+                        }
+                    }
+                    Err(error) => log_warn!("viewer.hud", "popup state rejected: {error}"),
+                }
+            }
+            match hud_overlay::sleep_tint(self.sleep_timer) {
+                Ok(tint) => {
+                    if let Err(error) = p4d.push_sleep(&tint, logical_width, logical_height) {
+                        log_warn!("viewer.hud", "sleep tint rejected: {error}");
+                    }
+                }
+                Err(error) => log_warn!("viewer.hud", "sleep timer rejected: {error}"),
+            }
+            if !p4d.vertices().is_empty() {
+                g.queue.write_buffer(&g.p4d_vertex, 0, p4d.upload());
+            }
+        }
         let pumpkin_blur_drawn = if show_hud {
             let position = self.camera.position;
             let brightness = self
@@ -435,10 +484,6 @@ impl App {
                 })
                 .unwrap_or(1.0);
             self.vignette.tick(brightness);
-            let scale =
-                hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting);
-            let logical_width = g.config.width.div_ceil(scale) as f32;
-            let logical_height = g.config.height.div_ceil(scale) as f32;
             let mut vertices = overlay_clip_vertices(
                 self.vignette.vertices(logical_width, logical_height),
                 logical_width,
@@ -1229,11 +1274,11 @@ impl App {
                         }
                         // P4d portal wash (`uq.b(FII)V`): native order puts
                         // it after the pumpkin blur and before the hotbar.
-                        if let Some(buffer) = &portal_buffer {
-                            p.set_pipeline(&g.hud_cube_pipeline);
+                        if let Some(range) = p4d.portal() {
+                            p.set_pipeline(&g.p4d_pipeline);
                             p.set_bind_group(0, &g.bind, &[]);
-                            p.set_vertex_buffer(0, buffer.slice(..));
-                            p.draw(0..6, 0..1);
+                            p.set_vertex_buffer(0, g.p4d_vertex.slice(..));
+                            p.draw(range, 0..1);
                         }
                         p.set_pipeline(&g.hud_pipeline);
                         p.set_bind_group(0, &g.gui_bind, &[]);
@@ -1259,6 +1304,21 @@ impl App {
                             p.set_vertex_buffer(0, g.hotbar_items_vertex.slice(..));
                             p.draw(0..hotbar_items_count, 0..1);
                         }
+                        // Scaled hotbar icon of `uq.a(IIIF)V`: the same stack
+                        // pass transformed around the native anchor, drawn
+                        // before the count/durability overlay like `bb.b`.
+                        if let Some(range) = p4d.popup_terrain() {
+                            p.set_pipeline(&g.p4d_pipeline);
+                            p.set_bind_group(0, &g.bind, &[]);
+                            p.set_vertex_buffer(0, g.p4d_vertex.slice(..));
+                            p.draw(range, 0..1);
+                        }
+                        if let Some(range) = p4d.popup_items() {
+                            p.set_pipeline(&g.p4d_pipeline);
+                            p.set_bind_group(0, &g.items_bind, &[]);
+                            p.set_vertex_buffer(0, g.p4d_vertex.slice(..));
+                            p.draw(range, 0..1);
+                        }
                         if durability_count > 0 {
                             p.set_pipeline(&g.durability_pipeline);
                             p.set_vertex_buffer(0, g.durability_vertex.slice(..));
@@ -1278,6 +1338,13 @@ impl App {
                             p.set_bind_group(0, &g.font_bind, &[]);
                             p.set_vertex_buffer(0, buffer.slice(..));
                             p.draw(0..chat_vertices.len() as u32, 0..1);
+                        }
+                        // Sleep tint (`uq.a(FZII)V` 1032..1132) is the last
+                        // P4d overlay, after the hotbar and popup.
+                        if let Some(range) = p4d.sleep() {
+                            p.set_pipeline(&g.p4d_solid_pipeline);
+                            p.set_vertex_buffer(0, g.p4d_vertex.slice(..));
+                            p.draw(range, 0..1);
                         }
                     }
                 }
@@ -1309,39 +1376,73 @@ impl App {
 /// Native `uq.b(FII)V` portal wash vertices, in logical GUI coordinates.
 ///
 /// The native call site is `f = C + (B - C) * partial` followed by `f > 0`.
-/// `PortalRuntime` owns only `dc.B` (`dc.C` is not kept), so `f = B`
-/// (`partial = 1`). The fixed 28-byte HUD cube vertex has no alpha channel,
-/// so the draw is limited to the exact native case `alpha == 1.0`; the fade
-/// is modelled and bit-tested in `hud_overlay` but cannot be uploaded
-/// without a pipeline outside this card's ownership.
+/// `PortalOverlay` stores the `dc.C`/`dc.B` pair observed from
+/// `PortalRuntime`, so the wash fades with `partial` instead of being
+/// limited to the full-alpha case.
 fn p4d_portal_vertices(
-    runtime: &portal_runtime::PortalRuntime,
+    overlay: &hud_overlay::PortalOverlay,
     width: f32,
     height: f32,
-) -> Option<Vec<hud_overlay::OverlayVertex>> {
-    let overlay = hud_overlay::PortalOverlay::from_current(runtime.time_in_portal()).ok()?;
-    let alpha = overlay.alpha(1.0).ok()??;
-    if alpha.to_bits() != 1.0f32.to_bits() {
-        return None;
-    }
-    let vertices = overlay
+    partial: f32,
+) -> Option<[hud_overlay::P4dVertex; 6]> {
+    overlay
         .vertices(
             width,
             height,
             i32::from(beta_view::portal::PORTAL_TILE),
-            1.0,
+            partial,
         )
-        .ok()??;
-    Some(
-        vertices
-            .iter()
-            .map(|vertex| hud_overlay::OverlayVertex {
-                position: vertex.position,
-                uv: vertex.uv,
-                tint: [vertex.color[0], vertex.color[1], vertex.color[2]],
-            })
-            .collect(),
-    )
+        .ok()
+        .flatten()
+}
+
+/// Scaled hotbar icon vertices for `uq.a(IIIF)V`: the same stack pass as
+/// `hotbar_vertices`/`hotbar_cube_vertices` for the selected slot, transformed
+/// around the native anchor. Returned as (terrain atlas, items atlas) groups.
+fn popup_icon_vertices(
+    popup: &hud_overlay::ItemNamePopup,
+    inventory: &Inventory,
+    width: u32,
+    height: u32,
+    scale: u32,
+) -> (Vec<hud_overlay::P4dVertex>, Vec<hud_overlay::P4dVertex>) {
+    let slot = inventory.selected_hotbar();
+    let Ok(Some(stack)) = inventory.stack_at(usize::from(slot)) else {
+        return (Vec::new(), Vec::new());
+    };
+    let layout = hud::layout_with_selection(width, height, scale, slot);
+    let s = scale.max(1) as f32;
+    let rect = hud::Rect {
+        x: layout.hotbar.x + (3 + i32::from(slot) * 20) as f32 * s,
+        y: layout.hotbar.y + 3.0 * s,
+        width: 16.0 * s,
+        height: 16.0 * s,
+    };
+    let (cubes, terrain, items, _counts) =
+        inventory_screen::stack_vertices([(rect, stack)], width, height, scale);
+    let anchor = popup.clip_anchor(scale, width, height);
+    let mut terrain_vertices: Vec<_> = cubes
+        .iter()
+        .map(|vertex| hud_overlay::P4dVertex {
+            position: popup.transform_clip([vertex[0], vertex[1]], anchor),
+            uv: [vertex[2], vertex[3]],
+            color: [vertex[4], vertex[5], vertex[6], 1.0],
+        })
+        .collect();
+    terrain_vertices.extend(terrain.iter().map(|vertex| hud_overlay::P4dVertex {
+        position: popup.transform_clip([vertex[0], vertex[1]], anchor),
+        uv: [vertex[2], vertex[3]],
+        color: [1.0; 4],
+    }));
+    let item_vertices = items
+        .iter()
+        .map(|vertex| hud_overlay::P4dVertex {
+            position: popup.transform_clip([vertex[0], vertex[1]], anchor),
+            uv: [vertex[2], vertex[3]],
+            color: [1.0; 4],
+        })
+        .collect();
+    (terrain_vertices, item_vertices)
 }
 
 #[cfg(test)]
@@ -1349,31 +1450,55 @@ mod p4d_tests {
     use super::*;
 
     #[test]
-    fn portal_vertices_are_drawn_only_at_full_native_alpha() {
-        let mut runtime = portal_runtime::PortalRuntime::new();
-        assert_eq!(p4d_portal_vertices(&runtime, 320.0, 240.0), None);
-        for _ in 0..81 {
-            runtime.tick(true);
-        }
-        assert_eq!(runtime.time_in_portal().to_bits(), 1.0f32.to_bits());
-        let vertices = p4d_portal_vertices(&runtime, 320.0, 240.0).expect("full alpha");
+    fn portal_vertices_interpolate_and_fade_with_partial() {
+        let mut overlay = hud_overlay::PortalOverlay::new();
+        assert_eq!(p4d_portal_vertices(&overlay, 320.0, 240.0, 0.0), None);
+        overlay.set_times(0.5, 1.0).unwrap();
+        let vertices = p4d_portal_vertices(&overlay, 320.0, 240.0, 0.5).expect("f > 0");
         assert_eq!(vertices.len(), 6);
         assert_eq!(vertices[0].position, [0.0, 240.0]);
         assert_eq!(vertices[0].uv, [14.0f32 / 16.0, 1.0f32 / 16.0]);
-        assert_eq!(vertices[0].tint, [1.0, 1.0, 1.0]);
-        // One decay tick leaves the fade range, which the fixed vertex
-        // layout cannot represent.
-        runtime.tick(false);
-        assert_eq!(p4d_portal_vertices(&runtime, 320.0, 240.0), None);
+        // f = 0.5 + (1.0 - 0.5) * 0.5 = 0.75 -> alpha 0x3ee80000.
+        assert_eq!(vertices[0].color[3].to_bits(), 0x3ee8_0000);
+        let later = p4d_portal_vertices(&overlay, 320.0, 240.0, 1.0).expect("f > 0");
+        assert!(later[0].color[3] >= vertices[0].color[3]);
     }
 
     #[test]
     fn portal_vertices_accept_a_zero_viewport() {
-        let mut runtime = portal_runtime::PortalRuntime::new();
-        for _ in 0..81 {
-            runtime.tick(true);
-        }
-        let vertices = p4d_portal_vertices(&runtime, 0.0, 0.0).expect("full alpha");
+        let overlay = hud_overlay::PortalOverlay::from_times(1.0, 1.0).unwrap();
+        let vertices = p4d_portal_vertices(&overlay, 0.0, 0.0, 0.0).expect("f > 0");
         assert!(vertices.iter().all(|vertex| vertex.position == [0.0, 0.0]));
+    }
+
+    #[test]
+    fn popup_vertices_apply_the_pinned_scale_around_the_anchor() {
+        let mut inventory = Inventory::new();
+        inventory
+            .set_slot(0, Some(beta_core::items::ItemStack::new(3, 1, 0).unwrap()))
+            .unwrap();
+        let scale = 2;
+        let idle = hud_overlay::item_name_popup(0, 0.0, 320, 240, 0).unwrap();
+        let (base, idle_items) = popup_icon_vertices(&idle, &inventory, 320, 240, scale);
+        assert_eq!(base.len(), 36, "dirt is a full cube");
+        assert!(idle_items.is_empty());
+        let animated =
+            hud_overlay::item_name_popup(hud_overlay::ITEM_POPUP_MAX, 0.0, 320, 240, 0).unwrap();
+        let (scaled, _) = popup_icon_vertices(&animated, &inventory, 320, 240, scale);
+        assert_eq!(scaled.len(), base.len());
+        let anchor = animated.clip_anchor(scale, 320, 240);
+        assert!(animated.scale_x().unwrap() < 1.0);
+        assert!(animated.scale_y().unwrap() > 1.0);
+        for (before, after) in base.iter().zip(&scaled) {
+            assert_eq!(before.uv, after.uv);
+            assert_eq!(before.color, after.color);
+            assert_eq!(
+                after.position,
+                [
+                    anchor[0] + (before.position[0] - anchor[0]) * animated.scale_x().unwrap(),
+                    anchor[1] + (before.position[1] - anchor[1]) * animated.scale_y().unwrap(),
+                ]
+            );
+        }
     }
 }

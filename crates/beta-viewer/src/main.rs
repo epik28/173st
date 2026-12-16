@@ -260,6 +260,9 @@ struct App {
     /// Native `dc.timeInPortal` contact timer; logs portal sounds and,
     /// via `dimension_runtime`, switches dimension on crossing.
     portal_runtime: portal_runtime::PortalRuntime,
+    /// Native `dc.C`/`dc.B` pair for the portal-wash interpolation; observed
+    /// after every `portal_runtime` tick so `partial` fades smoothly.
+    portal_overlay: hud_overlay::PortalOverlay,
     /// DIMENSIONS-003-A02 dimension slots: the active Overworld slot and
     /// the generated Nether window stay in memory (never re-read from
     /// disk); at most 25 chunks per slot.
@@ -341,7 +344,13 @@ struct App {
     entity_ticks: i32,
     air: i32,
     fire: i32,
+    /// Native `dc.P()` (`gs.a`, the NBT `SleepTimer`) from the saved player;
+    /// drives the sleep-tint overlay.
+    sleep_timer: i32,
     hud_tick: i32,
+    /// Native `iz.b` hotbar popup animation counter, ticked with the selected
+    /// slot.
+    hotbar_popup: hud_overlay::HotbarPopup,
     wheel_input: hotbar_input::WheelAccumulator,
     native_pitch_degrees: f32,
     mouse_delta: MouseDeltaAccumulator,

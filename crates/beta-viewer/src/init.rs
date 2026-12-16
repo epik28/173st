@@ -499,6 +499,100 @@ impl App {
             multiview_mask: None,
             cache: None,
         });
+        // PRESENT-009: additive P4d pipelines over the 32-byte RGBA HUD
+        // vertex. `fs_p4d` reproduces the fixed-pipeline texture*color
+        // modulate (alpha included); `fs_p4d_solid` is the textureless
+        // `ub.a(IIIII)` rect. The native blend pair is (770, 771) for both.
+        let p4d_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("P4d RGBA HUD shader"),
+            source: wgpu::ShaderSource::Wgsl(hud_overlay::P4D_SHADER.into()),
+        });
+        let p4d_attributes = wgpu::vertex_attr_array![0=>Float32x2,1=>Float32x2,2=>Float32x4];
+        let p4d_vertex_layout = || wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<hud_overlay::P4dVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &p4d_attributes,
+        };
+        let native_alpha_blend = || wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::SrcAlpha,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::SrcAlpha,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
+        };
+        let p4d_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("P4d RGBA HUD pipeline"),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState {
+                module: &p4d_shader,
+                entry_point: Some("vs_p4d"),
+                compilation_options: Default::default(),
+                buffers: &[Some(p4d_vertex_layout())],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &p4d_shader,
+                entry_point: Some("fs_p4d"),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &output_srgb_constant,
+                    ..Default::default()
+                },
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: Some(native_alpha_blend()),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let p4d_solid_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("P4d RGBA HUD solid pipeline"),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState {
+                module: &p4d_shader,
+                entry_point: Some("vs_p4d"),
+                compilation_options: Default::default(),
+                buffers: &[Some(p4d_vertex_layout())],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &p4d_shader,
+                entry_point: Some("fs_p4d_solid"),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &output_srgb_constant,
+                    ..Default::default()
+                },
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: Some(native_alpha_blend()),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
         let hud_shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("screen-space native HUD count shadow pipeline"),
             layout: Some(&pl),
@@ -697,6 +791,16 @@ impl App {
         let overlay_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native overlay vertices"),
             size: 12 * std::mem::size_of::<hud_overlay::OverlayVertex>() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        // One frame of P4d vertices in native draw order: portal quad, scaled
+        // hotbar popup (widest: a 36-vertex cube plus a 6-vertex item), sleep
+        // tint quad.
+        let p4d_vertex = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("P4d RGBA HUD vertices"),
+            size: (hud_overlay::P4D_VERTEX_CAPACITY * std::mem::size_of::<hud_overlay::P4dVertex>())
+                as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -941,6 +1045,8 @@ impl App {
             hud_pipeline,
             hud_cube_pipeline,
             vignette_pipeline,
+            p4d_pipeline,
+            p4d_solid_pipeline,
             hud_shadow_pipeline,
             durability_pipeline,
             section_meshes: gpu_section_meshes,
@@ -969,6 +1075,7 @@ impl App {
             hud_gui_vertex,
             hud_icons_vertex,
             overlay_vertex,
+            p4d_vertex,
             inventory_vertex,
             inventory_terrain_cubes_vertex,
             inventory_terrain_icons_vertex,
