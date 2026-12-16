@@ -93,10 +93,10 @@ def pinned_jar(path: pathlib.Path) -> pathlib.Path:
     return path
 
 
-def class_hashes(jar: pathlib.Path) -> dict[str, str]:
+def class_hashes(jar: pathlib.Path, names: tuple[str, ...] = CLASS_NAMES) -> dict[str, str]:
     try:
         with zipfile.ZipFile(jar) as archive:
-            return {name: sha(archive.read(f"{name}.class")) for name in CLASS_NAMES}
+            return {name: sha(archive.read(f"{name}.class")) for name in names}
     except (KeyError, zipfile.BadZipFile) as exc:
         raise ValueError(f"cannot verify pinned JAR class entries: {exc}") from exc
 
@@ -119,14 +119,15 @@ def sha_hex(field: str, context: str) -> str:
     return field
 
 
-def case_context(fields: list[str], context: str) -> tuple[str, int, int, str]:
+def case_context(fields: list[str], context: str,
+                  mobs: tuple[str, ...] = MOBS) -> tuple[str, int, int, str]:
     if len(fields) < 6:
         raise ValueError(f"{context}: row is too short for a case prefix")
     case_id, mob, seed, tick, input_name = fields[1:6]
     expected = f"{mob}|{int(seed):05d}|{int(tick)}|{input_name}" if seed.isdecimal() and tick.isdecimal() else None
     if case_id != expected:
         raise ValueError(f"{context}: case_id does not match cases prefix")
-    if mob not in MOBS or input_name not in INPUTS:
+    if mob not in mobs or input_name not in INPUTS:
         raise ValueError(f"{context}: mob/input outside captured matrix")
     if canonical_int(seed, context) not in SEEDS or canonical_int(tick, context) not in TICKS:
         raise ValueError(f"{context}: seed/tick outside captured matrix")
@@ -138,11 +139,11 @@ def expected_case_order() -> list[str]:
             for mob in MOBS for seed in SEEDS for tick in TICKS for input_name in INPUTS]
 
 
-def parse_events(field: str, context: str) -> None:
+def parse_events(field: str, context: str, tokens: frozenset[str] = EVENT_TOKENS) -> None:
     if field == "-":
         return
     for token in field.split(","):
-        if token in EVENT_TOKENS:
+        if token in tokens:
             continue
         if re.fullmatch(r"path_(?:coords|entity):-?[0-9]+;-?[0-9]+;-?[0-9]+", token):
             continue
@@ -407,6 +408,300 @@ def validate_manifest(manifest: dict, source_bytes: bytes, jar: pathlib.Path,
             raise ValueError(f"audit manifest {field} mismatch")
 
 
+# ---------------------------------------------------------------- ENTITIES-004 v2
+#
+# The v2 document is additive: the v1 document above keeps its header, class list,
+# row schema and pinned bytes. v2 covers Chicken/Cow/Skeleton/Spider with the same
+# synthetic Unsafe entities, pinned JAR and seeding protocol as ENTITIES-001.
+
+SCHEMA_V2 = "2"
+CLASS_NAMES_V2 = CLASS_NAMES + ("bx", "ww", "cn", "fr", "sl", "gm", "uu", "ix")
+MOBS_V2 = ("Chicken", "Cow", "Skeleton", "Spider")
+IN_SCOPE_V2 = ("Chicken", "Cow", "Creeper", "Pig", "Sheep", "Skeleton", "Spider", "Zombie")
+CASE_COUNT_V2 = len(MOBS_V2) * len(SEEDS) * len(TICKS) * len(INPUTS)
+ROWTYPES_BY_MOB_V2 = {
+    "Chicken": ("wander", "panic"),
+    "Cow": ("wander", "panic"),
+    "Skeleton": ("target", "arrow"),
+    "Spider": ("target", "melee", "leap", "climb"),
+}
+ROW_TYPES_V2 = ("registry", "wander", "panic", "target", "melee", "leap", "climb", "arrow")
+EXPECTED_ROWS_V2 = 24 + sum(len(SEEDS) * len(TICKS) * len(INPUTS) * len(rows)
+                            for rows in ROWTYPES_BY_MOB_V2.values())
+HEADER_V2 = f"#ENTITIES_NATIVE_V2 {SCHEMA_V2} {JAR_SHA}"
+ROW_HEADERS_V2 = (
+    "#row registry name class id in_scope",
+    "#row wander case_id mob seed tick input path_len tx ty tz events",
+    "#row panic case_id mob seed tick input health_before amount by_before applied health_after by au aa ab aP aQ aR ac events",
+    "#row target case_id mob seed tick input found tx ty tz brightness",
+    "#row melee case_id mob seed tick input distance ae_before ae_after damage target_health_before target_health_after events",
+    "#row leap case_id mob seed tick input distance on_ground ae_before ae_after aP aQ aR target_found events",
+    "#row climb case_id mob seed tick input wall steps aY p aQ aP",
+    "#row arrow case_id mob seed tick input distance ae_before ae_after fired yaw sound_pitch arrow_y far_fired far_ae_after events",
+)
+METHOD_SIGNATURES_V2 = (
+    "jc.a(String,fd):sn",
+    "jc.a(sn):int",
+    "jc.b(sn):String",
+    "ls.a(sn,int):boolean",
+    "ls.p():boolean",
+    "ii.E():void",
+    "ii.g_():sn",
+    "ii.a(sn,float):void",
+    "cn.a(sn,float):void",
+    "cn.g_():sn",
+    "cn.p():boolean",
+    "fr.a(sn,float):void",
+    "ls.a_(float,float):void",
+    "sl.a(double,double,double,float,float):void",
+)
+NATIVE_CALLS_V2 = ("jc.a(String,fd);ii.E();ls.a(sn,int);ii.g_();"
+                   "cn.a(sn,float);cn.p();fr.a(sn,float);ls.a_(float,float)")
+EVENT_TOKENS_V2 = EVENT_TOKENS | frozenset({
+    "sound:random.bow", "sound:mob.chickenhurt", "sound:mob.cowhurt",
+})
+FIELD_COUNTS_V2 = {
+    "registry": 5, "wander": 11, "panic": 20, "target": 11,
+    "melee": 13, "leap": 15, "climb": 12, "arrow": 16,
+}
+HEADER_SIZE_V2 = 1 + len(CLASS_NAMES_V2) + len(ROW_HEADERS_V2)
+
+
+def expected_case_order_v2() -> list[str]:
+    return [f"{mob}|{seed:05d}|{tick}|{input_name}"
+            for mob in MOBS_V2 for seed in SEEDS for tick in TICKS for input_name in INPUTS]
+
+
+def expected_v2_sequence() -> list[tuple[str, str]]:
+    sequence: list[tuple[str, str]] = []
+    for case_id in expected_case_order_v2():
+        for rowtype in ROWTYPES_BY_MOB_V2[case_id.split("|")[0]]:
+            sequence.append((case_id, rowtype))
+    return sequence
+
+
+def parse_native_v2(output: bytes) -> list[tuple[str, tuple[str, ...]]]:
+    """Strictly parse the ENTITIES-004 v2 TSV. Raises ValueError on any defect."""
+    if not output.endswith(b"\n") or b"\r" in output:
+        raise ValueError("native v2 entity output must use LF line endings and end with LF")
+    try:
+        lines = output.decode("ascii").splitlines()
+    except UnicodeDecodeError as exc:
+        raise ValueError("native v2 entity output must be ASCII") from exc
+    if len(lines) < HEADER_SIZE_V2 + EXPECTED_ROWS_V2:
+        raise ValueError("native v2 entity output is truncated")
+    if lines[0] != HEADER_V2:
+        raise ValueError("native v2 entity header or JAR hash mismatch")
+    for offset, name in enumerate(CLASS_NAMES_V2, start=1):
+        fields = lines[offset].split(" ")
+        if len(fields) != 3 or fields[0] != "#class_sha256" or fields[1] != name:
+            raise ValueError(f"v2 class hash row {offset} is malformed or reordered")
+        sha_hex(fields[2], f"v2 class hash row {offset}")
+    for offset, expected in enumerate(ROW_HEADERS_V2, start=1 + len(CLASS_NAMES_V2)):
+        if lines[offset] != expected:
+            raise ValueError(f"v2 row schema header {offset} is malformed or reordered")
+
+    rows = lines[HEADER_SIZE_V2:]
+    if len(rows) != EXPECTED_ROWS_V2:
+        raise ValueError(f"native v2 entity corpus must contain exactly {EXPECTED_ROWS_V2} rows, got {len(rows)}")
+    sequence = expected_v2_sequence()
+    result: list[tuple[str, tuple[str, ...]]] = []
+    parsed_registry: set[str] = set()
+    for index, line in enumerate(rows):
+        context = f"v2 row {index}"
+        fields = line.split("\t")
+        kind = fields[0]
+        if kind not in FIELD_COUNTS_V2:
+            raise ValueError(f"{context}: unknown row type {kind!r}")
+        if len(fields) != FIELD_COUNTS_V2[kind]:
+            raise ValueError(f"{context}: {kind} expected {FIELD_COUNTS_V2[kind]} fields, got {len(fields)}")
+
+        if index < 24:
+            if kind != "registry":
+                raise ValueError(f"{context}: registry rows must come first")
+            name, native_class, native_id, in_scope = fields[1:5]
+            if not re.fullmatch(r"[A-Za-z]+", name) or not re.fullmatch(r"[a-z]{2}", native_class):
+                raise ValueError(f"{context}: malformed registry name/class")
+            canonical_int(native_id, context)
+            if in_scope not in ("0", "1") or (name in IN_SCOPE_V2) != (in_scope == "1"):
+                raise ValueError(f"{context}: registry in_scope flag mismatch")
+            if name in parsed_registry:
+                raise ValueError(f"{context}: duplicate registry name {name!r}")
+            if parsed_registry and name <= max(parsed_registry):
+                raise ValueError(f"{context}: registry rows are not in lexicographic order")
+            parsed_registry.add(name)
+            result.append((kind, tuple(fields[1:])))
+            continue
+
+        expected_case, expected_type = sequence[index - 24]
+        if kind != expected_type:
+            raise ValueError(f"{context}: expected {expected_type} row, got {kind}")
+        case_id, mob, seed, tick, input_name = case_context(fields, context, MOBS_V2)
+        if case_id != expected_case:
+            raise ValueError(f"{context}: case rows are not in lexicographic case order")
+
+        if kind == "wander":
+            for value in fields[6:10]:
+                canonical_int(value, context)
+            parse_events(fields[10], context, EVENT_TOKENS_V2)
+        elif kind == "panic":
+            for value in fields[6:15]:
+                canonical_int(value, context)
+            if fields[7] != "2" or fields[9] not in ("0", "1"):
+                raise ValueError(f"{context}: panic amount/applied outside captured contract")
+            for value in fields[15:18]:
+                raw_bits(value, context)
+            raw_hex32(fields[18], context)
+            parse_events(fields[19], context, EVENT_TOKENS_V2)
+        elif kind == "target":
+            if fields[6] not in ("0", "1"):
+                raise ValueError(f"{context}: target found must be 0/1")
+            for value in fields[7:10]:
+                canonical_int(value, context)
+            raw_hex32(fields[10], context)
+        elif kind == "melee":
+            raw_hex32(fields[6], context)
+            for value in fields[7:12]:
+                canonical_int(value, context)
+            parse_events(fields[12], context, EVENT_TOKENS_V2)
+        elif kind == "leap":
+            raw_hex32(fields[6], context)
+            if fields[7] not in ("0", "1") or fields[13] not in ("0", "1"):
+                raise ValueError(f"{context}: leap flags must be 0/1")
+            canonical_int(fields[8], context)
+            canonical_int(fields[9], context)
+            for value in fields[10:13]:
+                raw_bits(value, context)
+            parse_events(fields[14], context, EVENT_TOKENS_V2)
+        elif kind == "climb":
+            if fields[6] not in ("0", "1") or fields[8] not in ("0", "1") or fields[9] not in ("0", "1"):
+                raise ValueError(f"{context}: climb flags must be 0/1")
+            canonical_int(fields[7], context)
+            raw_bits(fields[10], context)
+            raw_bits(fields[11], context)
+        elif kind == "arrow":
+            raw_hex32(fields[6], context)
+            canonical_int(fields[7], context)
+            canonical_int(fields[8], context)
+            if fields[9] not in ("0", "1") or fields[13] not in ("0", "1"):
+                raise ValueError(f"{context}: arrow flags must be 0/1")
+            raw_hex32(fields[10], context)
+            raw_hex32(fields[11], context)
+            if fields[12] != "-":
+                raw_bits(fields[12], context)
+            canonical_int(fields[14], context)
+            parse_events(fields[15], context, EVENT_TOKENS_V2)
+        result.append((kind, tuple(fields[1:])))
+    return result
+
+
+def raw_hex32(field: str, context: str) -> str:
+    if not re.fullmatch(r"[0-9a-f]{8}", field):
+        raise ValueError(f"{context}: value is not 8 lowercase hex digits: {field!r}")
+    return field
+
+
+def summarize_v2(rows: list[tuple[str, tuple[str, ...]]]) -> dict:
+    counts = {kind: 0 for kind in ROW_TYPES_V2}
+    for kind, _ in rows:
+        counts[kind] += 1
+    return {"row_type_counts": counts, "case_count": CASE_COUNT_V2, "row_count": len(rows)}
+
+
+def expected_audit_v2(jar: pathlib.Path, hashes: dict[str, str]) -> dict[str, list[str]]:
+    return {
+        "schema": [SCHEMA_V2],
+        "jar_sha256": [JAR_SHA],
+        "jar_sha256_after": [JAR_SHA],
+        "class_sha256": [f"{name} {hashes[name]}" for name in CLASS_NAMES_V2],
+        "class_source": [f"{name} {jar}" for name in CLASS_NAMES_V2],
+        "method_signature": list(METHOD_SIGNATURES_V2),
+        "case_count": [str(CASE_COUNT_V2)],
+        "row_count": [str(EXPECTED_ROWS_V2)],
+        "registry_probe_ok": ["1"],
+        "math_random_calls": ["0"],
+        "native_calls": [NATIVE_CALLS_V2],
+    }
+
+
+def validate_audit_v2(stderr: bytes, jar: pathlib.Path, hashes: dict[str, str]) -> None:
+    actual = audit_fields(stderr)
+    expected = expected_audit_v2(jar, hashes)
+    if actual != expected:
+        raise ValueError(f"native v2 audit mismatch: expected {sorted(expected)}, got {sorted(actual)}")
+
+
+def capture_v2(jar: pathlib.Path, build: pathlib.Path) -> tuple[bytes, bytes]:
+    javac, java = shutil.which("javac"), shutil.which("java")
+    if not javac or not java:
+        raise ValueError("javac and java are required for the native entity audit")
+    classes = build / "classes"
+    classes.mkdir(parents=True)
+    compiled = subprocess.run(
+        [javac, "--release", "8", "-encoding", "UTF-8", "-cp", str(jar),
+         "-d", str(classes), str(SOURCE)],
+        capture_output=True, timeout=60, check=False,
+    )
+    if compiled.returncode:
+        raise ValueError("javac failed: " + compiled.stderr.decode("utf-8", "replace")[-3000:])
+    result = subprocess.run(
+        [java, "-XX:-UsePerfData", "-Xmx512m", "-cp", f"{classes}{os.pathsep}{jar}",
+         "EntityMobOracle", str(jar), "v2"],
+        capture_output=True, timeout=120, check=False,
+    )
+    if result.returncode:
+        raise ValueError("native v2 oracle failed: " + result.stderr.decode("utf-8", "replace")[-3000:])
+    parse_native_v2(result.stdout)
+    validate_audit_v2(result.stderr, jar, class_hashes(jar, CLASS_NAMES_V2))
+    return result.stdout, result.stderr
+
+
+def verify_v2_header(output: bytes, jar: pathlib.Path) -> None:
+    """Re-derive JAR/class pins from the actual JAR, not from the document."""
+    lines = output.decode("ascii").splitlines()
+    if not lines or lines[0] != HEADER_V2:
+        raise ValueError("native v2 header or JAR hash mismatch")
+    hashes = class_hashes(jar, CLASS_NAMES_V2)
+    for offset, name in enumerate(CLASS_NAMES_V2, start=1):
+        if lines[offset] != f"#class_sha256 {name} {hashes[name]}":
+            raise ValueError(f"native v2 class pin {name} differs from the pinned JAR")
+
+
+def run_v2(jar_path: pathlib.Path, live: bool, write: bool) -> None:
+    jar = pinned_jar(jar_path)
+    source_bytes = SOURCE.read_bytes()
+    fixture = FIXTURE / "native_v2.tsv"
+    if live:
+        with tempfile.TemporaryDirectory(prefix="entities-v2-oracle-") as temporary:
+            base = pathlib.Path(temporary)
+            captures = [capture_v2(jar, base / f"run-{index}") for index in (1, 2)]
+        if captures[0][0] != captures[1][0] or audit_bytes(captures[0][1]) != audit_bytes(captures[1][1]):
+            raise ValueError("two independent native v2 captures differ")
+        output = captures[0][0]
+        if write:
+            FIXTURE.mkdir(parents=True, exist_ok=True)
+            fixture.write_bytes(output)
+        else:
+            if not fixture.is_file():
+                raise ValueError("committed native_v2.tsv is missing")
+            if output != fixture.read_bytes():
+                raise ValueError("live native v2 output differs from committed native_v2.tsv")
+    else:
+        if not fixture.is_file():
+            raise ValueError("committed native_v2.tsv is missing")
+        output = fixture.read_bytes()
+    verify_v2_header(output, jar)
+    rows = parse_native_v2(output)
+    summary = summarize_v2(rows)
+    if summary["row_count"] != EXPECTED_ROWS_V2:
+        raise ValueError("native v2 row count mismatch")
+    if source_bytes != SOURCE.read_bytes():
+        raise ValueError("oracle source changed during v2 capture")
+    print(f"PASS: ENTITIES-004 v2 native entity corpus, {CASE_COUNT_V2} native v2 cases, "
+          f"{summary['row_count']} rows ({summary['row_type_counts']['registry']} registry); "
+          f"native_v2.tsv SHA-256 {sha(output)}")
+
+
 def run(jar_path: pathlib.Path, live: bool, write: bool) -> None:
     jar = pinned_jar(jar_path)
     source_bytes = SOURCE.read_bytes()
@@ -463,9 +758,13 @@ def main() -> int:
     parser.add_argument("--jar", type=pathlib.Path, default=JAR)
     parser.add_argument("--live", action="store_true", help="run two fresh JVM captures")
     parser.add_argument("--write", action="store_true", help="replace the committed fixture after two fresh identical runs")
+    parser.add_argument("--v2", action="store_true", help="use the ENTITIES-004 v2 document (native_v2.tsv)")
     args = parser.parse_args()
     try:
-        run(args.jar, args.live, args.write)
+        if args.v2:
+            run_v2(args.jar, args.live, args.write)
+        else:
+            run(args.jar, args.live, args.write)
     except (OSError, ValueError, subprocess.SubprocessError, json.JSONDecodeError,
             UnicodeDecodeError, zipfile.BadZipFile) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)

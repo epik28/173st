@@ -2,7 +2,7 @@
 
 Source of truth: the pinned Beta 1.7.3 client JAR, observed by reflection.
 jar_sha256=af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
-source_sha256=614b832c3844dcbf1cd64f2daca3468f330cde64ec8c4beeb4e28c606c74fda6
+source_sha256=28f55bfc8bc76dd36794d9c96faf1b7351db62cf8ef50e0e5099e3f73af4ff5f
 java_compile_release=8
 instances=sun.misc.Unsafe.allocateInstance of subclasses; RNG via reflection (sn.bs, fd.r)
 world=synthetic fd subclass returning deterministic block/material/collision answers

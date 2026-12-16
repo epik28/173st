@@ -185,5 +185,155 @@ class EntitiesCorpusTests(unittest.TestCase):
         self.assertIn("not_implemented", (result.stdout + result.stderr).decode("utf-8", "replace"))
 
 
+class EntitiesV2CorpusTests(unittest.TestCase):
+    """ENTITIES-004 v2 document: pins, strict parser and mutation guards."""
+
+    def setUp(self):
+        self.native = (corpus.FIXTURE / "native_v2.tsv").read_bytes()
+        self.lines = self.native.decode("ascii").splitlines()
+        self.data = corpus.HEADER_SIZE_V2
+
+    def document(self, lines):
+        return ("\n".join(lines) + "\n").encode("ascii")
+
+    def test_v2_pins_shape_and_registry(self):
+        corpus.verify_v2_header(self.native, corpus.JAR)
+        rows = corpus.parse_native_v2(self.native)
+        self.assertEqual(len(rows), corpus.EXPECTED_ROWS_V2)
+        self.assertEqual(len(rows), 184)
+        summary = corpus.summarize_v2(rows)
+        self.assertEqual(summary["case_count"], 64)
+        self.assertEqual(summary["row_type_counts"],
+                         {"registry": 24, "wander": 32, "panic": 32, "target": 32,
+                          "melee": 16, "leap": 16, "climb": 16, "arrow": 16})
+        registry = [fields for kind, fields in rows if kind == "registry"]
+        self.assertEqual([fields[0] for fields in registry], sorted(f[0] for f in registry))
+        in_scope = {fields[0]: int(fields[3]) for fields in registry}
+        self.assertEqual(sum(in_scope.values()), 8)
+        for name in corpus.IN_SCOPE_V2:
+            self.assertEqual(in_scope[name], 1)
+        for name in ("Cow", "Chicken", "Spider", "Skeleton"):
+            self.assertEqual(in_scope[name], 1)
+        self.assertEqual(self.lines[0], corpus.HEADER_V2)
+        self.assertEqual(len(corpus.CLASS_NAMES_V2), 25)
+
+    def test_v2_truncated_missing_extra_and_reordered_rows_rejected(self):
+        with self.assertRaisesRegex(ValueError, "truncated"):
+            corpus.parse_native_v2(self.document(self.lines[:-1]))
+        with self.assertRaisesRegex(ValueError, f"exactly {corpus.EXPECTED_ROWS_V2} rows"):
+            corpus.parse_native_v2(self.document(self.lines + [self.lines[-1]]))
+        swapped = list(self.lines)
+        swapped[self.data + 24], swapped[self.data + 25] = swapped[self.data + 25], swapped[self.data + 24]
+        with self.assertRaisesRegex(ValueError, "expected|lexicographic"):
+            corpus.parse_native_v2(self.document(swapped))
+        swapped = list(self.lines)
+        swapped[self.data], swapped[self.data + 48] = swapped[self.data + 48], swapped[self.data]
+        with self.assertRaisesRegex(ValueError, "registry rows must come first|expected"):
+            corpus.parse_native_v2(self.document(swapped))
+        broken = list(self.lines)
+        broken[self.data + 24] = "\t".join(broken[self.data + 24].split("\t")[:-1])
+        with self.assertRaisesRegex(ValueError, "fields"):
+            corpus.parse_native_v2(self.document(broken))
+
+    def test_v2_header_and_class_mutations_rejected(self):
+        with self.assertRaisesRegex(ValueError, "header or JAR hash mismatch"):
+            corpus.parse_native_v2(self.native.replace(corpus.JAR_SHA.encode(), b"0" * 64, 1))
+        swapped = list(self.lines)
+        swapped[1], swapped[2] = swapped[2], swapped[1]
+        with self.assertRaisesRegex(ValueError, "malformed or reordered"):
+            corpus.parse_native_v2(self.document(swapped))
+        altered = list(self.lines)
+        altered[1] = altered[1][:-1] + ("0" if altered[1][-1] != "0" else "1")
+        corpus.parse_native_v2(self.document(altered))  # sha shape is still valid
+        with self.assertRaisesRegex(ValueError, "class pin"):
+            corpus.verify_v2_header(self.document(altered), corpus.JAR)
+        with self.assertRaisesRegex(ValueError, "header or JAR hash mismatch"):
+            corpus.verify_v2_header(self.native.replace(corpus.JAR_SHA.encode(), b"1" * 64, 1), corpus.JAR)
+        unknown = list(self.lines)
+        unknown[self.data] = "bogus" + unknown[self.data][5:]
+        with self.assertRaisesRegex(ValueError, "unknown row type"):
+            corpus.parse_native_v2(self.document(unknown))
+
+    def test_v2_single_field_mutations(self):
+        def mutate(index, old, new):
+            line = self.lines[index]
+            self.assertIn(old, line)
+            changed = list(self.lines)
+            changed[index] = line.replace(old, new, 1)
+            return self.document(changed)
+
+        registry_index = next(i for i, line in enumerate(self.lines)
+                              if line.startswith("registry\tChicken\t"))
+        with self.assertRaisesRegex(ValueError, "in_scope flag mismatch"):
+            corpus.parse_native_v2(mutate(registry_index, "\t1", "\t0"))
+        with self.assertRaisesRegex(ValueError, "non-canonical integer"):
+            corpus.parse_native_v2(mutate(registry_index, "\t93\t", "\t093\t"))
+        wander_index = next(i for i, line in enumerate(self.lines) if line.startswith("wander\tChicken|"))
+        with self.assertRaisesRegex(ValueError, "case_id does not match"):
+            corpus.parse_native_v2(mutate(wander_index, "Chicken|00000|0|air", "Chicken|00000|0|wall"))
+        panic_index = next(i for i, line in enumerate(self.lines) if line.startswith("panic\tChicken|"))
+        fields = self.lines[panic_index].split("\t")
+        with self.assertRaisesRegex(ValueError, "8 lowercase hex"):
+            corpus.parse_native_v2(mutate(panic_index, "\t" + fields[18] + "\t", "\tABCDF012\t"))
+        arrow_index = next(i for i, line in enumerate(self.lines) if line.startswith("arrow\tSkeleton|"))
+        arrow_fields = self.lines[arrow_index].split("\t")
+        with self.assertRaisesRegex(ValueError, "16 lowercase hex"):
+            corpus.parse_native_v2(mutate(arrow_index, "\t" + arrow_fields[12] + "\t", "\t" + "z" * 16 + "\t"))
+        with self.assertRaisesRegex(ValueError, "unknown event token"):
+            corpus.parse_native_v2(mutate(arrow_index, "sound:random.bow", "sound:random.bowx"))
+        leap_index = next(i for i, line in enumerate(self.lines) if line.startswith("leap\tSpider|"))
+        with self.assertRaisesRegex(ValueError, "leap flags"):
+            corpus.parse_native_v2(mutate(leap_index, "\t1\t", "\t2\t"))
+
+    def test_v2_wrong_jar_and_failed_process(self):
+        with tempfile.TemporaryDirectory() as local:
+            wrong = Path(local) / "wrong.jar"
+            wrong.write_bytes(b"not the pinned client jar")
+            with self.assertRaisesRegex(ValueError, "wrong or missing pinned client JAR"):
+                corpus.pinned_jar(wrong)
+        with tempfile.TemporaryDirectory() as local:
+            compiled = types.SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+            failed = types.SimpleNamespace(returncode=1, stdout=b"", stderr=b"oracle exploded")
+            with mock.patch.object(corpus.subprocess, "run", side_effect=[compiled, failed]):
+                with self.assertRaisesRegex(ValueError, "native v2 oracle failed"):
+                    corpus.capture_v2(corpus.JAR, Path(local))
+
+    def test_v2_live_compare_and_write(self):
+        stderr = b"".join(
+            f"AUDIT {key} {value}\n".encode("ascii")
+            for key, values in corpus.expected_audit_v2(
+                corpus.JAR, corpus.class_hashes(corpus.JAR, corpus.CLASS_NAMES_V2)).items()
+            for value in values)
+        with tempfile.TemporaryDirectory() as local:
+            fixture = Path(local) / "fixture"
+            fixture.mkdir()
+            (fixture / "native_v2.tsv").write_bytes(self.native)
+            calls = []
+
+            def fake_capture(jar, build):
+                calls.append(1)
+                return self.native, stderr
+
+            with mock.patch.object(corpus, "FIXTURE", fixture), \
+                    mock.patch.object(corpus, "capture_v2", side_effect=fake_capture), \
+                    mock.patch("builtins.print"):
+                corpus.run_v2(corpus.JAR, True, True)
+                self.assertEqual(len(calls), 2)
+                corpus.run_v2(corpus.JAR, True, False)
+                mutating = self.native.replace(b"\t40800000\t", b"\t40800001\t", 1)
+                with mock.patch.object(corpus, "capture_v2", side_effect=lambda j, b: (mutating, stderr)):
+                    with self.assertRaisesRegex(ValueError, "differs from committed native_v2.tsv"):
+                        corpus.run_v2(corpus.JAR, True, False)
+
+    def test_v2_runner_never_passes_without_v2_probe_document(self):
+        result = subprocess.run(
+            [sys.executable, "tools/parity/entities_run.py", "--v2", "--timeout", "300"],
+            cwd=ROOT, capture_output=True, timeout=900)
+        text = (result.stdout + result.stderr).decode("utf-8", "replace")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not_implemented", text)
+        self.assertNotIn("pass:", text)
+
+
 if __name__ == "__main__":
     unittest.main()

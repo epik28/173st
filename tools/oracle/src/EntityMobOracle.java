@@ -60,6 +60,47 @@ public final class EntityMobOracle {
         "fd.a(sn,int,int,int,float):dh"
     };
 
+    // ENTITIES-004 v2 document. The v1 document keeps its own constants above and is
+    // byte-identical; v2 has an independent header, class list and row schema.
+    private static final String SCHEMA_V2 = "2";
+    private static final String[] CLASS_NAMES_V2 = {
+        "sn", "ls", "gs", "ii", "bg", "gz", "jc", "fw", "dh", "d",
+        "hl", "ju", "cy", "fd", "eq", "iz", "nu",
+        "bx", "ww", "cn", "fr", "sl", "gm", "uu", "ix"
+    };
+    private static final String[] MOBS_V2 = {"Chicken", "Cow", "Skeleton", "Spider"};
+    private static final String[] IN_SCOPE_V2 = {
+        "Chicken", "Cow", "Creeper", "Pig", "Sheep", "Skeleton", "Spider", "Zombie"
+    };
+    private static final String[] METHOD_SIGNATURES_V2 = {
+        "jc.a(String,fd):sn",
+        "jc.a(sn):int",
+        "jc.b(sn):String",
+        "ls.a(sn,int):boolean",
+        "ls.p():boolean",
+        "ii.E():void",
+        "ii.g_():sn",
+        "ii.a(sn,float):void",
+        "cn.a(sn,float):void",
+        "cn.g_():sn",
+        "cn.p():boolean",
+        "fr.a(sn,float):void",
+        "ls.a_(float,float):void",
+        "sl.a(double,double,double,float,float):void"
+    };
+    private static final String NATIVE_CALLS_V2 = ("jc.a(String,fd);ii.E();ls.a(sn,int);ii.g_();"
+            + "cn.a(sn,float);cn.p();fr.a(sn,float);ls.a_(float,float)");
+    private static final String[] ROW_HEADERS_V2 = {
+        "#row registry name class id in_scope",
+        "#row wander case_id mob seed tick input path_len tx ty tz events",
+        "#row panic case_id mob seed tick input health_before amount by_before applied health_after by au aa ab aP aQ aR ac events",
+        "#row target case_id mob seed tick input found tx ty tz brightness",
+        "#row melee case_id mob seed tick input distance ae_before ae_after damage target_health_before target_health_after events",
+        "#row leap case_id mob seed tick input distance on_ground ae_before ae_after aP aQ aR target_found events",
+        "#row climb case_id mob seed tick input wall steps aY p aQ aP",
+        "#row arrow case_id mob seed tick input distance ae_before ae_after fired yaw sound_pitch arrow_y far_fired far_ae_after events"
+    };
+
     private static final class Discard extends OutputStream {
         public void write(int value) { /* suppress native <clinit> stdout */ }
     }
@@ -93,11 +134,15 @@ public final class EntityMobOracle {
     }
 
     private static String[] classHashes(Path jar) throws Exception {
-        String[] hashes = new String[CLASS_NAMES.length];
+        return classHashes(jar, CLASS_NAMES);
+    }
+
+    private static String[] classHashes(Path jar, String[] names) throws Exception {
+        String[] hashes = new String[names.length];
         ZipFile archive = new ZipFile(jar.toFile());
         try {
-            for (int i = 0; i < CLASS_NAMES.length; i++) {
-                hashes[i] = sha256(readEntry(archive, CLASS_NAMES[i] + ".class"));
+            for (int i = 0; i < names.length; i++) {
+                hashes[i] = sha256(readEntry(archive, names[i] + ".class"));
             }
         } finally {
             archive.close();
@@ -169,6 +214,9 @@ public final class EntityMobOracle {
         gs player;
         dh lastPath;
         String lastPathKind = "-";
+        sn lastSpawned;
+        float lastSoundPitch;
+        boolean boxCollision;
         java.util.Map<Long, lm> chunks = new HashMap<Long, lm>();
 
         W() { super((wt) null, "", (xa) null, 0L); }
@@ -202,7 +250,12 @@ public final class EntityMobOracle {
 
         public boolean b(eq box) { return !spawnOk; }
         public boolean a(eq box) { return true; }
-        public java.util.List a(sn entity, eq box) { return Collections.emptyList(); }
+        public java.util.List a(sn entity, eq box) {
+            if (!boxCollision) return Collections.emptyList();
+            List<Object> list = new ArrayList<Object>();
+            if (box.d > 9.0d && box.a < 10.0d) list.add(eq.a(9.0d, 2.0d, 0.0d, 10.0d, 3.8d, 16.0d));
+            return list;
+        }
         public java.util.List b(sn entity, eq box) { return Collections.emptyList(); }
         public java.util.List a(Class type, eq box) {
             List<Object> list = new ArrayList<Object>();
@@ -211,6 +264,7 @@ public final class EntityMobOracle {
         }
         public boolean a(sn entity) { events.add("add"); return true; }
         public boolean b(sn entity) {
+            lastSpawned = entity;
             String label = "spawn";
             if (entity instanceof hl) {
                 iz stack = ((hl) entity).a;
@@ -222,7 +276,10 @@ public final class EntityMobOracle {
         public void a(sn entity, byte effect) { events.add("effect:" + effect); }
         public void a(String particle, double x, double y, double z,
                       double dx, double dy, double dz) { events.add("particle:" + particle); }
-        public void a(sn entity, String sound, float volume, float pitch) { events.add("sound:" + sound); }
+        public void a(sn entity, String sound, float volume, float pitch) {
+            lastSoundPitch = pitch;
+            events.add("sound:" + sound);
+        }
 
         public dh a(sn entity, int x, int y, int z, float distance) {
             lastPathKind = "coords";
@@ -257,6 +314,28 @@ public final class EntityMobOracle {
     public static final class SheepMob extends dl { public SheepMob(){super((fd) null);} public List<String> events; public boolean canSee = true;
         public boolean y(){return false;} public boolean ag(){return false;} public boolean ah(){return false;}
         protected void R(){} public void a_(float a,float b){} public void e(double x,double y,double z){events.add("move");}
+        public void c(float a,float b){events.add("angle");} public boolean e(sn other){return canSee;}
+    }
+    // ENTITIES-004 v2 types. Same synthetic scheme as v1; `travel` re-enables the real
+    // moveEntityWithHeading only in the climb scenario so v1-style rows stay side-effect free.
+    public static final class CowMob extends bx { public CowMob(){super((fd) null);} public List<String> events; public boolean canSee = true; public boolean travel;
+        public boolean y(){return false;} public boolean ag(){return false;} public boolean ah(){return false;}
+        protected void R(){} public void a_(float a,float b){if (travel) super.a_(a,b);} public void e(double x,double y,double z){events.add("move");}
+        public void c(float a,float b){events.add("angle");} public boolean e(sn other){return canSee;}
+    }
+    public static final class ChickenMob extends ww { public ChickenMob(){super((fd) null);} public List<String> events; public boolean canSee = true; public boolean travel;
+        public boolean y(){return false;} public boolean ag(){return false;} public boolean ah(){return false;}
+        protected void R(){} public void a_(float a,float b){if (travel) super.a_(a,b);} public void e(double x,double y,double z){events.add("move");}
+        public void c(float a,float b){events.add("angle");} public boolean e(sn other){return canSee;}
+    }
+    public static final class SpiderMob extends cn { public SpiderMob(){super((fd) null);} public List<String> events; public boolean canSee = true; public boolean travel;
+        public boolean y(){return false;} public boolean ag(){return false;} public boolean ah(){return false;}
+        protected void R(){} public void a_(float a,float b){if (travel) super.a_(a,b);} public void e(double x,double y,double z){events.add("move");}
+        public void c(float a,float b){events.add("angle");} public boolean e(sn other){return canSee;}
+    }
+    public static final class SkeletonMob extends fr { public SkeletonMob(){super((fd) null);} public List<String> events; public boolean canSee = true; public boolean travel;
+        public boolean y(){return false;} public boolean ag(){return false;} public boolean ah(){return false;}
+        protected void R(){} public void a_(float a,float b){if (travel) super.a_(a,b);} public void e(double x,double y,double z){events.add("move");}
         public void c(float a,float b){events.add("angle");} public boolean e(sn other){return canSee;}
     }
     /** Minimal player stand-in used only as a target; no constructor, no GUI. */
@@ -310,7 +389,12 @@ public final class EntityMobOracle {
         return ((Integer) get(entity, declaring, name)).intValue();
     }
 
-    private static String registryRows() throws Exception {
+    private static boolean contains(String[] values, String value) {
+        for (String candidate : values) if (candidate.equals(value)) return true;
+        return false;
+    }
+
+    private static String registryRows(String[] inScope) throws Exception {
         Class<?> entityList = Class.forName("jc");
         Field namesField = entityList.getDeclaredField("a");
         namesField.setAccessible(true);
@@ -332,7 +416,7 @@ public final class EntityMobOracle {
                 if (entry.getValue() == nativeType) { id = entry.getKey().intValue(); break; }
             }
             if (id < 0) throw new IllegalStateException("native registry has no id for " + name);
-            int scope = MOBS[0].equals(name) || MOBS[1].equals(name) || MOBS[2].equals(name) || MOBS[3].equals(name) ? 1 : 0;
+            int scope = contains(inScope, name) ? 1 : 0;
             out.append("registry\t").append(name).append('\t').append(nativeName).append('\t')
                .append(id).append('\t').append(scope).append('\n');
         }
@@ -544,8 +628,327 @@ public final class EntityMobOracle {
         return out.toString();
     }
 
+    // ------------------------------------------------------------------ v2 rows
+
+    private static String f32(float value) {
+        return String.format(Locale.ROOT, "%08x", Float.floatToRawIntBits(value));
+    }
+
+    /** Post-constructor field state for a v2 mob without running any constructor. */
+    private static Object mobV2(String name, W world, long rngSeed, double x, double y, double z) throws Exception {
+        Class<?> type;
+        float width;
+        float height;
+        int health;
+        if ("Cow".equals(name)) { type = CowMob.class; width = 0.9f; height = 1.3f; health = 10; }
+        else if ("Chicken".equals(name)) { type = ChickenMob.class; width = 0.3f; height = 0.4f; health = 4; }
+        else if ("Spider".equals(name)) { type = SpiderMob.class; width = 1.4f; height = 0.9f; health = 20; }
+        else if ("Skeleton".equals(name)) { type = SkeletonMob.class; width = 0.6f; height = 1.8f; health = 20; }
+        else if ("Zombie".equals(name)) { type = ZombieMob.class; width = 0.6f; height = 1.8f; health = 20; }
+        else throw new IllegalArgumentException("unknown v2 mob " + name);
+        Object entity = allocate(type);
+        put(entity, type, "events", new ArrayList<String>());
+        put(entity, type, "canSee", Boolean.TRUE);
+        put(entity, sn.class, "aI", world);
+        put(entity, sn.class, "bs", new Random(rngSeed));
+        Object dataWatcher = new ud();
+        Method watch = ud.class.getMethod("a", int.class, Object.class);
+        watch.invoke(dataWatcher, 0, Byte.valueOf((byte) 0));
+        watch.invoke(dataWatcher, 16, Byte.valueOf((byte) 0));
+        put(entity, sn.class, "bD", dataWatcher);
+        put(entity, sn.class, "aM", x);
+        put(entity, sn.class, "aN", y);
+        put(entity, sn.class, "aO", z);
+        put(entity, sn.class, "aW", eq.a(x - width / 2.0d, y, z - width / 2.0d,
+                                            x + width / 2.0d, y + height, z + width / 2.0d));
+        put(entity, sn.class, "bg", width);
+        put(entity, sn.class, "bh", height);
+        put(entity, sn.class, "aX", Boolean.TRUE);
+        put(entity, sn.class, "aQ", 0d);
+        put(entity, ls.class, "Y", health);
+        put(entity, ls.class, "E", 20);
+        put(entity, sn.class, "by", 0);
+        put(entity, ls.class, "au", 0);
+        put(entity, ls.class, "av", 0);
+        put(entity, ls.class, "ae", 0);
+        put(entity, ls.class, "an", 0);
+        put(entity, ls.class, "T", -1);
+        if (entity instanceof gz) put(entity, gz.class, "c", 2);
+        if ("Spider".equals(name)) put(entity, ls.class, "aB", 0.8f);
+        return entity;
+    }
+
+    private static PlayerStandIn playerV2(W world, long rngSeed, double x, double y, double z) throws Exception {
+        PlayerStandIn player = (PlayerStandIn) allocate(PlayerStandIn.class);
+        put(player, sn.class, "aI", world);
+        put(player, sn.class, "bs", new Random(rngSeed));
+        put(player, sn.class, "aM", x);
+        put(player, sn.class, "aN", y);
+        put(player, sn.class, "aO", z);
+        put(player, sn.class, "aW", eq.a(x - 0.3d, y, z - 0.3d, x + 0.3d, y + 1.8d, z + 0.3d));
+        put(player, gs.class, "c", new ix(player));
+        put(player, gs.class, "l", "Player");
+        put(player, ls.class, "Y", 100);
+        put(player, ls.class, "E", 100);
+        return player;
+    }
+
+    private static int spawnCount(List<String> events) {
+        int count = 0;
+        for (String event : events) if ("spawn".equals(event)) count++;
+        return count;
+    }
+
+    private static String v2Wander(String mob, int seed, int tick, String input, String p) throws Exception {
+        W w = world(seed, input, 0, true, null);
+        Object creature = mobV2(mob, w, seed + 2101L, 8.5d, 2.5d, 8.5d);
+        Method wander = ii.class.getDeclaredMethod("E");
+        wander.setAccessible(true);
+        wander.invoke(creature);
+        dh path = (dh) get(w, W.class, "lastPath");
+        d node = path == null ? null : path.c();
+        return "wander\t" + p + "\t"
+                + (path == null ? 0 : path.a) + "\t"
+                + (node == null ? -1 : node.a) + "\t"
+                + (node == null ? -1 : node.b) + "\t"
+                + (node == null ? -1 : node.c) + "\t"
+                + events(worldEvents(w)) + "\n";
+    }
+
+    private static String v2Panic(String mob, int seed, int tick, String input, String p) throws Exception {
+        W w = world(seed, input, 0, true, null);
+        Object attacker = mobV2("Zombie", w, seed + 2303L, 9.5d, 2d, 9.5d);
+        Object victim = mobV2(mob, w, seed + 2202L, 8.5d, 2d, 8.5d);
+        put(victim, sn.class, "by", tick == 0 ? 0 : 300);
+        put(victim, ls.class, "au", tick == 0 ? 0 : 5);
+        int healthBefore = intField(victim, ls.class, "Y");
+        int byBefore = intField(victim, sn.class, "by");
+        Method damage = ls.class.getMethod("a", sn.class, int.class);
+        boolean applied = ((Boolean) damage.invoke(victim, attacker, 2)).booleanValue();
+        return "panic\t" + p + "\t"
+                + healthBefore + "\t" + 2 + "\t" + byBefore + "\t" + (applied ? 1 : 0) + "\t"
+                + intField(victim, ls.class, "Y") + "\t"
+                + intField(victim, sn.class, "by") + "\t"
+                + intField(victim, ls.class, "au") + "\t"
+                + intField(victim, ls.class, "aa") + "\t"
+                + intField(victim, ls.class, "ab") + "\t"
+                + bits(((Double) get(victim, sn.class, "aP")).doubleValue()) + "\t"
+                + bits(((Double) get(victim, sn.class, "aQ")).doubleValue()) + "\t"
+                + bits(((Double) get(victim, sn.class, "aR")).doubleValue()) + "\t"
+                + f32(((Float) get(victim, ls.class, "ac")).floatValue()) + "\t"
+                + events(worldEvents(w)) + "\n";
+    }
+
+    private static String v2Target(String mob, int seed, int tick, String input, String p) throws Exception {
+        W w = world(seed, input, 0, true, null);
+        Object creature = mobV2(mob, w, seed + 2404L, 8.5d, 2d, 8.5d);
+        PlayerStandIn player = playerV2(w, seed + 2505L, 10.0d, 2d, 8.5d);
+        put(w, W.class, "player", player);
+        Method brightness = sn.class.getMethod("a", float.class);
+        float light = ((Float) brightness.invoke(creature, 1.0f)).floatValue();
+        Method target = ii.class.getDeclaredMethod("g_");
+        target.setAccessible(true);
+        Object found = target.invoke(creature);
+        return "target\t" + p + "\t"
+                + (found == null ? 0 : 1) + "\t"
+                + (found == null ? -1 : (int) ((Double) get(found, sn.class, "aM")).doubleValue()) + "\t"
+                + (found == null ? -1 : (int) ((Double) get(found, sn.class, "aN")).doubleValue()) + "\t"
+                + (found == null ? -1 : (int) ((Double) get(found, sn.class, "aO")).doubleValue()) + "\t"
+                + f32(light) + "\n";
+    }
+
+    private static String v2Melee(String mob, int seed, int tick, String input, String p) throws Exception {
+        W w = world(seed, input, 0, true, null);
+        Object creature = mobV2(mob, w, seed + 2606L, 8.5d, 2d, 8.5d);
+        PlayerStandIn player = playerV2(w, seed + 2707L, 8.9d, 2d, 8.5d);
+        put(w, W.class, "player", player);
+        put(creature, ls.class, "ae", tick == 0 ? 0 : 30);
+        int aeBefore = intField(creature, ls.class, "ae");
+        int healthBefore = intField(player, ls.class, "Y");
+        Method attack = ii.class.getDeclaredMethod("a", sn.class, float.class);
+        attack.setAccessible(true);
+        attack.invoke(creature, player, 1.5f);
+        return "melee\t" + p + "\t" + f32(1.5f) + "\t" + aeBefore + "\t"
+                + intField(creature, ls.class, "ae") + "\t"
+                + intField(creature, gz.class, "c") + "\t"
+                + healthBefore + "\t" + intField(player, ls.class, "Y") + "\t"
+                + events(worldEvents(w)) + "\n";
+    }
+
+    private static String v2Leap(String mob, int seed, int tick, String input, String p) throws Exception {
+        W w = world(seed, input, 0, true, null);
+        Object creature = mobV2(mob, w, seed + 2817L, 8.5d, 2d, 8.5d);
+        PlayerStandIn player = playerV2(w, seed + 2707L, 12.5d, 2d, 8.5d);
+        put(w, W.class, "player", player);
+        put(creature, sn.class, "aX", Boolean.valueOf(tick == 0));
+        put(creature, ls.class, "ae", 0);
+        put(creature, sn.class, "aP", 0d);
+        put(creature, sn.class, "aQ", 0d);
+        put(creature, sn.class, "aR", 0d);
+        int aeBefore = intField(creature, ls.class, "ae");
+        Method attack = ii.class.getDeclaredMethod("a", sn.class, float.class);
+        attack.setAccessible(true);
+        attack.invoke(creature, player, 4.0f);
+        Object target = get(creature, ii.class, "d");
+        return "leap\t" + p + "\t" + f32(4.0f) + "\t" + (tick == 0 ? 1 : 0) + "\t"
+                + aeBefore + "\t" + intField(creature, ls.class, "ae") + "\t"
+                + bits(((Double) get(creature, sn.class, "aP")).doubleValue()) + "\t"
+                + bits(((Double) get(creature, sn.class, "aQ")).doubleValue()) + "\t"
+                + bits(((Double) get(creature, sn.class, "aR")).doubleValue()) + "\t"
+                + (target == null ? 0 : 1) + "\t"
+                + events(worldEvents(w)) + "\n";
+    }
+
+    private static String v2Climb(String mob, int seed, int tick, String input, String p) throws Exception {
+        W w = world(seed, input, 0, true, null);
+        Object creature = mobV2(mob, w, seed + 2909L, 8.25d, 2d, 8.5d);
+        put(w, W.class, "boxCollision", Boolean.valueOf(tick == 0));
+        put(creature, creature.getClass(), "travel", Boolean.TRUE);
+        put(creature, sn.class, "aS", -90.0f);
+        put(creature, sn.class, "aP", 0d);
+        put(creature, sn.class, "aQ", 0d);
+        put(creature, sn.class, "aR", 0d);
+        Method travel = ls.class.getMethod("a_", float.class, float.class);
+        int steps = 3;
+        for (int step = 0; step < steps; step++) travel.invoke(creature, 0.0f, 1.0f);
+        Method pMethod = ls.class.getMethod("p");
+        return "climb\t" + p + "\t" + (tick == 0 ? 1 : 0) + "\t" + steps + "\t"
+                + (((Boolean) get(creature, sn.class, "aY")).booleanValue() ? 1 : 0) + "\t"
+                + (((Boolean) pMethod.invoke(creature)).booleanValue() ? 1 : 0) + "\t"
+                + bits(((Double) get(creature, sn.class, "aQ")).doubleValue()) + "\t"
+                + bits(((Double) get(creature, sn.class, "aP")).doubleValue()) + "\n";
+    }
+
+    private static String v2Arrow(String mob, int seed, int tick, String input, String p) throws Exception {
+        W w = world(seed, input, 0, true, null);
+        Object skeleton = mobV2(mob, w, seed + 3001L, 8.5d, 2d, 8.5d);
+        PlayerStandIn player = playerV2(w, seed + 3102L, 12.5d, 2d, 8.5d);
+        put(w, W.class, "player", player);
+        put(skeleton, ls.class, "ae", tick == 0 ? 0 : 30);
+        int aeBefore = intField(skeleton, ls.class, "ae");
+        Method attack = ii.class.getDeclaredMethod("a", sn.class, float.class);
+        attack.setAccessible(true);
+        attack.invoke(skeleton, player, 4.0f);
+        List<String> firstEvents = new ArrayList<String>(worldEvents(w));
+        int aeAfter = intField(skeleton, ls.class, "ae");
+        int fired = spawnCount(firstEvents);
+        sn arrow = (sn) get(w, W.class, "lastSpawned");
+        String arrowY = arrow == null ? "-" : bits(((Double) get(arrow, sn.class, "aN")).doubleValue());
+        float yaw = ((Float) get(skeleton, sn.class, "aS")).floatValue();
+        float pitch = ((Float) get(w, W.class, "lastSoundPitch")).floatValue();
+        worldEvents(w).clear();
+        put(skeleton, ls.class, "ae", 0);
+        attack.invoke(skeleton, player, 12.0f);
+        int farFired = spawnCount(worldEvents(w));
+        int farAeAfter = intField(skeleton, ls.class, "ae");
+        return "arrow\t" + p + "\t" + f32(4.0f) + "\t" + aeBefore + "\t" + aeAfter + "\t"
+                + fired + "\t" + f32(yaw) + "\t" + f32(pitch) + "\t" + arrowY + "\t"
+                + farFired + "\t" + farAeAfter + "\t" + events(firstEvents) + "\n";
+    }
+
+    private static String v2CaseRows(String mob, int seed, int tick, String input) throws Exception {
+        String cid = caseId(mob, seed, tick, input);
+        String p = prefix(cid, mob, seed, tick, input);
+        StringBuilder out = new StringBuilder();
+        if ("Cow".equals(mob) || "Chicken".equals(mob)) {
+            out.append(v2Wander(mob, seed, tick, input, p));
+            out.append(v2Panic(mob, seed, tick, input, p));
+        } else if ("Skeleton".equals(mob)) {
+            out.append(v2Target(mob, seed, tick, input, p));
+            out.append(v2Arrow(mob, seed, tick, input, p));
+        } else {
+            out.append(v2Target(mob, seed, tick, input, p));
+            out.append(v2Melee(mob, seed, tick, input, p));
+            out.append(v2Leap(mob, seed, tick, input, p));
+            out.append(v2Climb(mob, seed, tick, input, p));
+        }
+        return out.toString();
+    }
+
+    private static void v2Main(Path jar, String jarSha) throws Exception {
+        String[] hashes = classHashes(jar, CLASS_NAMES_V2);
+
+        PrintStream realOut = System.out;
+        System.setOut(new PrintStream(new Discard()));
+        try {
+            // uu must initialize before fr (its static bow reaches the item registry).
+            Class.forName("uu");
+            for (String name : CLASS_NAMES_V2) {
+                Class<?> type = Class.forName(name);
+                Path source = Paths.get(type.getProtectionDomain().getCodeSource().getLocation().toURI()).toRealPath();
+                if (!source.equals(jar)) throw new IllegalStateException("native class not loaded from pinned JAR: " + name);
+            }
+        } finally {
+            System.setOut(realOut);
+        }
+
+        StringBuilder table = new StringBuilder();
+        table.append(registryRows(IN_SCOPE_V2));
+        int caseCount = 0;
+        for (String mob : MOBS_V2) {
+            for (int seed : SEEDS) {
+                for (int tick : TICKS) {
+                    for (String input : INPUTS) {
+                        table.append(v2CaseRows(mob, seed, tick, input));
+                        caseCount++;
+                    }
+                }
+            }
+        }
+
+        for (String mob : MOBS_V2) {
+            W probeWorld = world(0, "air", 0, true, null);
+            Class<?> entityList = Class.forName("jc");
+            Object created = entityList.getMethod("a", String.class, fd.class).invoke(null, mob, probeWorld);
+            if (created == null) throw new IllegalStateException("jc.a(String,fd) returned null for " + mob);
+            int observedId = ((Integer) entityList.getMethod("a", sn.class).invoke(null, created)).intValue();
+            String observedName = (String) entityList.getMethod("b", sn.class).invoke(null, created);
+            if (!mob.equals(observedName)) throw new IllegalStateException("jc.b(sn) mismatch for " + mob);
+            boolean found = false;
+            for (String line : table.toString().split("\n")) {
+                if (line.startsWith("registry\t" + mob + "\t") && line.endsWith("\t" + observedId + "\t1")) found = true;
+            }
+            if (!found) throw new IllegalStateException("jc.a(sn) id mismatch for " + mob + ": " + observedId);
+        }
+
+        StringBuilder audit = new StringBuilder();
+        audit.append("AUDIT schema ").append(SCHEMA_V2).append('\n');
+        audit.append("AUDIT jar_sha256 ").append(jarSha).append('\n');
+        audit.append("AUDIT jar_sha256_after ").append(sha256(Files.readAllBytes(jar))).append('\n');
+        for (int i = 0; i < CLASS_NAMES_V2.length; i++) {
+            audit.append("AUDIT class_sha256 ").append(CLASS_NAMES_V2[i]).append(' ').append(hashes[i]).append('\n');
+            audit.append("AUDIT class_source ").append(CLASS_NAMES_V2[i]).append(' ').append(jar).append('\n');
+        }
+        for (String signature : METHOD_SIGNATURES_V2) {
+            audit.append("AUDIT method_signature ").append(signature).append('\n');
+        }
+        audit.append("AUDIT case_count ").append(caseCount).append('\n');
+        audit.append("AUDIT row_count ").append(table.toString().split("\n", -1).length - 1).append('\n');
+        audit.append("AUDIT registry_probe_ok 1\n");
+        audit.append("AUDIT math_random_calls 0\n");
+        audit.append("AUDIT native_calls ").append(NATIVE_CALLS_V2).append('\n');
+        System.err.print(audit.toString());
+
+        StringBuilder output = new StringBuilder();
+        output.append("#ENTITIES_NATIVE_V2 ").append(SCHEMA_V2).append(' ').append(jarSha).append('\n');
+        for (int i = 0; i < CLASS_NAMES_V2.length; i++) {
+            output.append("#class_sha256 ").append(CLASS_NAMES_V2[i]).append(' ').append(hashes[i]).append('\n');
+        }
+        for (String header : ROW_HEADERS_V2) output.append(header).append('\n');
+        output.append(table);
+        realOut.print(output.toString());
+        realOut.flush();
+    }
+
     public static void main(String[] args) throws Exception {
-        if (args.length != 1) throw new IllegalArgumentException("usage: EntityMobOracle <client-jar>");
+        if (args.length == 2 && "v2".equals(args[1])) {
+            Path jar = Paths.get(args[0]).toRealPath();
+            String jarSha = sha256(Files.readAllBytes(jar));
+            if (!JAR_SHA.equals(jarSha)) throw new IllegalStateException("wrong pinned client JAR");
+            v2Main(jar, jarSha);
+            return;
+        }
+        if (args.length != 1) throw new IllegalArgumentException("usage: EntityMobOracle <client-jar> [v2]");
         Path jar = Paths.get(args[0]).toRealPath();
         byte[] jarBytes = Files.readAllBytes(jar);
         String jarSha = sha256(jarBytes);
@@ -570,7 +973,7 @@ public final class EntityMobOracle {
 
         Class<?>[] mobTypes = new Class<?>[]{CreeperMob.class, PigMob.class, SheepMob.class, ZombieMob.class};
         StringBuilder table = new StringBuilder();
-        table.append(registryRows());
+        table.append(registryRows(MOBS));
         int caseCount = 0;
         for (String mob : MOBS) {
             for (int seed : SEEDS) {
