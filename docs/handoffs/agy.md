@@ -1,5 +1,141 @@
 # Отчёт Gemini / agy
 
+## WORLD-STREAMING-001-A01 — динамическое окно чанков вокруг игрока (эта сессия)
+
+- Задача: `WORLD-STREAMING-001-A01` (C02 не выполнялся; Xvfb smoke не запускался).
+  Worktree `/home/andrew/173st/world-streaming-a01`, ветка
+  `agents/world-streaming-a01`, база `2696a0e`. Модель SubQ Savant 1.4 Free
+  (opencode), без делегирования. Чужие worktree/refs/status не трогались;
+  `docs/tasks/status/agy.json` не менялся. `config/local.toml` присутствует.
+  Карточка `docs/tasks/WORLD-STREAMING-001.md` в этой ветке отсутствует, поэтому
+  прочитана целиком из общего ref без изменений: `git show
+  30d8e3b:docs/tasks/WORLD-STREAMING-001.md`. Также прочитаны `AGENTS.md`,
+  `docs/workflow.md`, `docs/tasks/AGY.md`, начала `docs/handoffs/agy.md`/
+  `codex.md` и найденные по поиску места про streaming/окна.
+- **SHA коммита с кодом/тестами: `687ad7d12790e06fe9d1fe1bef0fd268284d7b2f`**
+  (`WORLD-STREAMING-001-A01: player-centered streaming chunk window`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится из HEAD.
+
+### Файлы
+
+- `crates/beta-viewer/src/chunk_window.rs` (новый) — `ChunkWindow`,
+  `RecenterPlan`, `WindowMetrics`, `CommitReport`, bounded `EditCache`,
+  `ChunkSource`/`SnapshotChunkSource`, `RegionCache`, `ChunkWindowError`,
+  thread-local install, `App::stream_chunk_window`, 8 unit-тестов.
+- `crates/beta-viewer/src/scene_loader.rs` — `#[path = "chunk_window.rs"]
+  pub(crate) mod chunk_window;` (файл остаётся в `src/`), установка окна в
+  `load_world_app` после выбора `start_position`, стартовый recenter после
+  сборки `App`, и потолок `ClimateTintCache` (`MAX_CLIMATE_CELLS = 65_536`)
+  с тестом.
+- `crates/beta-viewer/src/frame.rs` — один вызов `self.stream_chunk_window()`
+  за кадр после движения/интерполяции, ошибка только логируется (окно
+  остаётся прежним).
+- этот handoff.
+
+`main.rs`, `tick.rs`, `mesh_cache.rs`, `dimension_runtime.rs`, `beta-view`/
+`beta-core` и сохранение не менялись.
+
+### Отступление о владении
+
+`App` и список модулей объявлены в `main.rs`, который не входит во владение
+A01. Поэтому `chunk_window` объявлен подмодулем своего `scene_loader.rs` через
+`#[path]`, а состояние окна живёт в thread-local слоте (`chunk_window::install`/
+`with_window`): событийный цикл viewer'а однопоточный. Это позволяет не менять
+чужой `main.rs`. `tick.rs` не понадобился: единственного вызова в `frame.rs`
+достаточно; окно само делает дешёвый short-circuit, пока центр не сменился.
+
+### Что сделано
+
+- Окно N×N (нечётное, 1..=5, по умолчанию 5; `BETA_CHUNK_WINDOW_EDGE`) с
+  центром на текущем чанке игрока. При пересечении границы новое кольцо
+  ставится в `RecenterPlan::prepare`, дальнее кольцо выгружается. Ход
+  публикуется только `commit` после успешной сборки мешей; ошибка чтения
+  региона не меняет ни окно, ни `scene_chunks`, ни кэш.
+- Источник чанков (`SnapshotChunkSource`): disposable snapshot читается
+  только на чтение, каждый регион до первого использования сверяется по
+  размеру и SHA-256 с `PreviewSourcePin` (bounded region-cache 16 MiB LRU).
+  Если файла региона нет или в регионе нет записи чанка, Overworld
+  (dimension 0) генерирует `worldgen::generate_chunk(seed, x, z,
+  WorldType::Normal)`. Сгенерированные чанки живут только в памяти и не
+  пишутся в исходный snapshot; их sky light — та же ограниченная колоночная
+  подсветка, что в create-world (не нативный light engine). Существующий, но
+  битый регион — ошибка, а не fallback. Для не-Overworld отсутствующий
+  регион — явная ошибка.
+- Правки в выгружаемых чанках попадают в bounded LRU (`DEFAULT_EDIT_CACHE_CHUNKS
+  = 32`); при переполнении самый старый чанк честно отбрасывается с
+  `WARN viewer.streaming: chunk edit cache full ... dropped cached chunk (x, z)`.
+  Повторная загрузка берёт правленый чанк из кэша, а не из источника.
+- Меши обновляются инкрементально: dirty = симметрическая разница старого/
+  нового окна + чанки с изменившимися данными + их 8-соседи. Для dirty-чанков
+  пересобираются только их секции (0..8), fluid- и portal-кэши, затем
+  заменяются GPU-буферы существующим `upload_dirty_meshes`; записи исчезнувших
+  чанков удаляются. Размер окна ≤25 чанков, кэши и регион-кэш ограничены;
+  `ClimateTintCache` теперь тоже ограничен.
+- Сохранение не менялось: `save_ui` по-прежнему читает `App::scene_chunks`,
+  то есть F6 пишет только загруженную сессию (текущее окно).
+- `aimed_hit`/прогресс mining сбрасываются, если целевой чанк исчез или
+  перезагрузился.
+
+### Команды и результаты (все в `/home/andrew/173st/world-streaming-a01`)
+
+```text
+cargo test --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0 (bin 347 passed / 0 failed / 3 ignored; lib 182 passed;
+    chunk_window unit-тесты 8 passed; climate_cache_clears_at_the_bound passed;
+    все target'ы ok, 0 failed)
+cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+git diff --check
+  → PASS, exit 0
+```
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением).
+Xvfb smoke с движением игрока и проверкой выгрузки старых чанков — это C02.
+
+### Unit-тесты (все в `chunk_window.rs`)
+
+- `boundary_crossing_loads_the_new_ring_and_unloads_the_far_one` — сдвиг на
+  один чанк: 5 загружено, 5 выгружено, центр и счётчики обновлены.
+- `negative_coordinates_use_euclidean_chunk_math` — окно вокруг (-2,-1),
+  координаты (-4,-3); `region_coord(-1) = -1`, `local_coord(-1) = 31`.
+- `unload_then_reload_keeps_edits_from_the_bounded_cache` — правка в
+  выгруженном чанке возвращается из LRU, источник повторно не читается.
+- `edit_cache_is_bounded_and_reports_evictions` — ёмкость 2, 25 выгрузок →
+  23 eviction'а, в кэше ровно 2.
+- `source_error_leaves_the_window_intact` и `corrupt_region_is_an_atomic_error`
+  — ошибка staged-загрузки (фейковый источник и реальный битый `r.0.0.mcr`)
+  не меняет чанки, центр, метрики и кэш.
+- `missing_region_generates_overworld_and_refuses_other_dimensions` и
+  `window_edge_is_odd_and_at_most_five`.
+
+### Ограничения
+
+- Окно ограничено 5×5 принятыми лимитами `Scene`/`BlockScene`; это не полная
+  нативная семантика `ChunkProviderClient` (сеть, тики чанков, entities).
+- Нет GPU/pixel proof: меши и кэши проверены unit-тестами и компиляцией; окно
+  под Xvfb с реальным движением игрока не снималось (C02).
+- Потоковая загрузка приостановлена, пока активная размерность отличается от
+  размерности установленного источника (например, в Незере). Слоты
+  `dimension_runtime` не обновляются на каждом шаге: при переходе туда/обратно
+  окно перецентрируется на первом кадре после возврата.
+- Сущности (`mobs`, dropped items), очереди fluid/tick и прочие runtime'ы не
+  знают о выгрузке; в выгруженных чанках они видят отсутствующие блоки, как и
+  раньше за границей фиксированного окна.
+- Сгенерированные Overworld-чанки при F6 попадут в сохраняемую сессию как
+  обычные загруженные чанки; механизм сохранения не менялся.
+- Проверялся только закреплённый client JAR и Linux/amd64.
+
+### Следующий шаг
+
+C02: принять `687ad7d12790e06fe9d1fe1bef0fd268284d7b2f` и этот handoff,
+прогнать `cargo test --locked --offline -p beta-viewer --all-targets`,
+`cargo clippy ... -D warnings`, `cargo fmt --all -- --check`, `git diff --check`,
+`python3 tools/check.py` и Xvfb smoke с движением игрока (окно следует за
+игроком, старые чанки выгружены). Возможная отдельная карточка: перенести
+состояние окна из thread-local в поле `App` (нужен `main.rs`).
+
 ## LAVA-RENDER-001-A01 — нативная геометрия лавы в beta-view (эта сессия)
 
 - Задача: `LAVA-RENDER-001-A01` только (C02 не выполнялся; группа `lava` в
