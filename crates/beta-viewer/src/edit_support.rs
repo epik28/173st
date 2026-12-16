@@ -737,6 +737,37 @@ mod tests {
     }
 
     #[test]
+    fn special_placement_marks_dirty_chunk_and_syncs_render_state() {
+        let mut scene = block_scene_with(&[(1, 10, 1, 1)]);
+        let hit = beta_core::block::BlockHit {
+            x: 1,
+            y: 10,
+            z: 1,
+            face: 5,
+            position: beta_core::geometry::Vec3::new(2.0, 10.5, 1.5),
+            kind: beta_core::block::BlockHitKind::FullCube,
+            id: 1,
+            metadata: 0,
+        };
+        let supported = |id: u8, metadata: u8| matches!((id, metadata), (1, 0) | (12, 0));
+        let edit = scene.place_block(hit, 65, 0, &supported).unwrap();
+        assert_eq!(edit.changed, (2, 10, 1));
+        assert!(edit.dirty_chunks.contains(&(0, 0)));
+        let placed = scene.block(2, 10, 1).unwrap().unwrap();
+        assert_eq!((placed.id, placed.metadata), (65, 5));
+        assert!(beta_view::classify(65).accepts_metadata(5));
+        let mut chunks = vec![SceneChunk {
+            x: 0,
+            z: 0,
+            data: ChunkData::new(),
+        }];
+        sync_edited_blocks(&scene, &mut chunks, std::slice::from_ref(&edit.changed)).unwrap();
+        let synced = chunks[0].data.get(2, 10, 1).unwrap();
+        assert_eq!((synced.id, synced.metadata), (65, 5));
+        assert_eq!(interaction_shape(&[], 65, 5), RayShape::Unsupported);
+    }
+
+    #[test]
     fn targeting_uses_only_verified_full_cubes_slab_liquid_and_unknown_is_explicit() {
         let mapping = BlockMapping {
             key: BlockStateKey {

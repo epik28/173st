@@ -1,4 +1,10 @@
-//! Placement for the currently supported full-cube inventory items.
+//! Placement for the supported inventory items.
+//!
+//! Full-cube items keep their accepted metadata variants. The special IDs
+//! below are the BLOCK-ORIENT-003 captured block items whose native placement
+//! rule is implemented in `beta_core::block::edit`; stairs (53/67) stay out
+//! because their orientation needs the player yaw, which this call site does
+//! not carry.
 use beta_core::items::{Inventory, ItemStack};
 
 pub fn selected_block(inventory: &Inventory) -> Option<(u8, u8)> {
@@ -25,6 +31,12 @@ pub fn selected_block(inventory: &Inventory) -> Option<(u8, u8)> {
             0,
         ) => Some((id as u8, 0)),
         (17, data @ 0..=3) | (35, data @ 0..=15) => Some((stack.id() as u8, data as u8)),
+        // Slab variants 0..=2 are the captured native damages.
+        (44, data @ 0..=2) => Some((44, data as u8)),
+        (
+            id @ (27 | 28 | 54 | 60 | 64 | 65 | 66 | 70 | 71 | 72 | 75 | 76 | 78 | 81 | 85 | 90),
+            0,
+        ) => Some((id as u8, 0)),
         _ => None,
     }
 }
@@ -168,6 +180,28 @@ mod tests {
     }
 
     #[test]
+    fn captured_special_items_select_and_keep_their_variants() {
+        let mut inventory = Inventory::new();
+        for (slot, id, damage, expected) in [
+            (0, 44, 0, Some((44, 0))),
+            (1, 44, 2, Some((44, 2))),
+            (2, 44, 3, None),
+            (3, 65, 0, Some((65, 0))),
+            (4, 27, 0, Some((27, 0))),
+            (5, 76, 0, Some((76, 0))),
+            (6, 85, 0, Some((85, 0))),
+            (7, 53, 0, None),
+            (8, 50, 0, None),
+        ] {
+            inventory
+                .set_slot(slot as usize, Some(ItemStack::new(id, 2, damage).unwrap()))
+                .unwrap();
+            inventory.select_hotbar(slot).unwrap();
+            assert_eq!(selected_block(&inventory), expected, "item {id}:{damage}");
+        }
+    }
+
+    #[test]
     fn native_item_block_variants_select_and_consume_the_captured_stack() {
         let fixture = include_str!("../../../tests/fixtures/block-placement/variants-native.tsv");
         let mut rows = 0;
@@ -220,5 +254,32 @@ mod tests {
             cases += 1;
         }
         assert_eq!(cases, 12);
+    }
+
+    #[test]
+    fn captured_special_states_stay_inside_accepted_registry_domains() {
+        let fixture = include_str!("../../../tests/fixtures/block_orient/native.tsv");
+        let mut accepted = 0;
+        for line in fixture.lines().filter(|line| !line.starts_with('#')) {
+            let fields: Vec<_> = line.split('\t').collect();
+            if fields[8] != "true" {
+                continue;
+            }
+            let item: u8 = fields[1].parse().unwrap();
+            let (id, metadata) = fields[9].split_once(':').unwrap();
+            assert_eq!(id.parse::<u8>().unwrap(), item, "{line}");
+            assert!(
+                beta_view::classify(item).accepts_metadata(metadata.parse().unwrap()),
+                "{line}"
+            );
+            accepted += 1;
+        }
+        assert_eq!(accepted, 1118);
+        for id in [1_u8, 12] {
+            assert!(matches!(
+                beta_view::classify(id),
+                beta_view::BlockRenderClass::FullCube
+            ));
+        }
     }
 }
