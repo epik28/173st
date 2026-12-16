@@ -1,3 +1,4 @@
+use crate::chat::ChatHud;
 use crate::*;
 impl App {
     pub(crate) fn frame(&mut self) {
@@ -60,6 +61,8 @@ impl App {
             });
             while self.controller.ticks_due() > 0 {
                 self.entity_ticks = self.entity_ticks.wrapping_add(1);
+                // Native `uq.a()` per tick: chat lines age, input blinks.
+                chat::with_hud(ChatHud::tick);
                 self.tick_weather();
                 self.tick_dropped_items();
                 self.tick_mobs();
@@ -1015,6 +1018,32 @@ impl App {
         } else {
             (0, 0)
         };
+        // Native chat overlay: drawn after the hotbar, before container
+        // screens. The existing HUD-cube pipeline gives per-glyph RGB and the
+        // font atlas alpha; the per-line fade alpha and the solid background
+        // rectangles stay in the numeric model because a new pipeline is
+        // outside this card's file ownership.
+        let chat_vertices = if show_hud {
+            let font = chat::FontMetrics::from_atlas(&self.font_atlas);
+            let scale =
+                hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting);
+            let logical_width = g.config.width.div_ceil(scale) as i32;
+            let logical_height = g.config.height.div_ceil(scale) as i32;
+            chat::with_hud(|hud| {
+                let frame = hud.frame(&font, logical_width, logical_height);
+                chat::glyph_vertices(&frame, (g.config.width, g.config.height), scale)
+            })
+        } else {
+            Vec::new()
+        };
+        let chat_buffer = (!chat_vertices.is_empty()).then(|| {
+            g.device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("chat HUD vertices"),
+                    contents: bytemuck::cast_slice(&chat_vertices),
+                    usage: wgpu::BufferUsages::VERTEX,
+                })
+        });
         // The sky clear color follows the 20 Hz weather clock; static terrain
         // meshes keep their load-time saved-light subtraction.
         let current_sky_subtraction = self
@@ -1243,6 +1272,12 @@ impl App {
                             p.set_pipeline(&g.hud_pipeline);
                             p.set_vertex_buffer(0, g.count_foreground_vertex.slice(..));
                             p.draw(0..count_pass.1, 0..1);
+                        }
+                        if let Some(buffer) = &chat_buffer {
+                            p.set_pipeline(&g.hud_cube_pipeline);
+                            p.set_bind_group(0, &g.font_bind, &[]);
+                            p.set_vertex_buffer(0, buffer.slice(..));
+                            p.draw(0..chat_vertices.len() as u32, 0..1);
                         }
                     }
                 }

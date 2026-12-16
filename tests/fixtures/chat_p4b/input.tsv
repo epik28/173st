@@ -1,0 +1,16 @@
+#CHAT_P4B_INPUT 1 af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+#geometry pinned logical viewport 320x240; gc.a(IIF)V offsets 0..85: rect=(2,h-14)-(w-2,h-2) color 0x80000000; text='>'+message+blink at (4,h-12) color 0xE0E0E0; blink=(i/6)%2==0 ? '_' : ''
+#row counter blink
+0	1
+1	1
+2	1
+3	1
+4	1
+5	1
+6	0
+7	0
+8	0
+9	0
+10	0
+11	0
+12	1

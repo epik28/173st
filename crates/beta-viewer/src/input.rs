@@ -42,6 +42,18 @@ impl App {
                 }
             }
             WindowEvent::RedrawRequested => self.frame(),
+            WindowEvent::ModifiersChanged(modifiers) => {
+                // Viewer wiring: Ctrl state for the chat paste extension.
+                let control = modifiers.state().control_key();
+                chat::with_hud(|hud| hud.set_ctrl(control));
+            }
+            WindowEvent::Ime(winit::event::Ime::Commit(text))
+                if chat::with_hud(|hud| hud.is_open()) =>
+            {
+                // Platforms that deliver clipboard text through IME paste it
+                // into the open chat line.
+                chat::with_hud(|hud| hud.input_mut().paste(&text));
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_position = Some((position.x as f32, position.y as f32));
             }
@@ -315,6 +327,7 @@ impl App {
             }
             WindowEvent::MouseWheel { delta, .. }
                 if self.focused
+                    && !chat::with_hud(|hud| hud.is_open())
                     && !self.inventory_screen.is_open()
                     && !self.crafting_table.is_open()
                     && !self.furnace_screen.is_open()
@@ -338,6 +351,21 @@ impl App {
                 }
                 if let PhysicalKey::Code(code) = event.physical_key {
                     let pressed = event.state == ElementState::Pressed;
+                    // Native GuiChat owns the keyboard while it is open: every
+                    // key is consumed here before gameplay or another screen.
+                    if chat::with_hud(|hud| hud.is_open()) {
+                        self.chat_key(code, pressed, event.repeat, event.text.as_deref());
+                        return;
+                    }
+                    if pressed
+                        && !event.repeat
+                        && code == KeyCode::KeyT
+                        && !self.screen_open()
+                        && chat::with_hud(|hud| hud.open())
+                    {
+                        self.begin_chat_capture();
+                        return;
+                    }
                     if self.chest_screen.is_open() {
                         if code == KeyCode::ShiftLeft || code == KeyCode::ShiftRight {
                             // The screen swallows movement keys, but native
@@ -552,6 +580,87 @@ impl App {
             && let Some(w) = &self.window
         {
             w.request_redraw()
+        }
+    }
+
+    /// Viewer wiring: release mouse capture when the native chat screen opens.
+    fn begin_chat_capture(&mut self) {
+        self.controls = Controls::default();
+        self.inventory_resume_capture = self.captured;
+        self.captured = false;
+        self.mouse_delta.clear();
+        if let Some(window) = &self.window {
+            window.set_cursor_visible(true);
+            let _ = window.set_cursor_grab(CursorGrabMode::None);
+        }
+    }
+
+    /// Viewer wiring: restore capture after Enter/Escape closes chat.
+    fn end_chat_capture(&mut self) {
+        self.controls = Controls::default();
+        self.mouse_delta.clear();
+        if self.inventory_resume_capture
+            && let Some(window) = &self.window
+            && window.set_cursor_grab(CursorGrabMode::Locked).is_ok()
+        {
+            window.set_cursor_visible(false);
+            self.captured = true;
+        }
+        self.inventory_resume_capture = false;
+    }
+
+    /// Keyboard while the chat screen is open. Native `gc.a(CI)` handles
+    /// Escape, Enter and Backspace; cursor/arrows/Home/End and Ctrl+V paste
+    /// are the documented viewer extensions.
+    fn chat_key(&mut self, code: KeyCode, pressed: bool, repeat: bool, text: Option<&str>) {
+        if !pressed {
+            return;
+        }
+        let font = chat::FontMetrics::from_atlas(&self.font_atlas);
+        let key = match code {
+            KeyCode::Enter => Some(chat::ChatKey::Enter),
+            KeyCode::Escape => Some(chat::ChatKey::Escape),
+            KeyCode::Backspace => Some(chat::ChatKey::Backspace),
+            KeyCode::Delete => Some(chat::ChatKey::Delete),
+            KeyCode::ArrowLeft => Some(chat::ChatKey::Left),
+            KeyCode::ArrowRight => Some(chat::ChatKey::Right),
+            KeyCode::Home => Some(chat::ChatKey::Home),
+            KeyCode::End => Some(chat::ChatKey::End),
+            _ => None,
+        };
+        if let Some(key) = key {
+            let repeats = matches!(
+                key,
+                chat::ChatKey::Backspace | chat::ChatKey::Left | chat::ChatKey::Right
+            );
+            if repeat && !repeats {
+                return;
+            }
+            match chat::with_hud(|hud| hud.key(key)) {
+                chat::ChatOutcome::Send(line) => {
+                    // Local log only: commands are never executed (the pinned
+                    // Minecraft.b is always false and dc.a is empty).
+                    chat::with_hud(|hud| {
+                        hud.log_mut()
+                            .add_message(&format!("<Player> {line}"), &font)
+                    });
+                    self.end_chat_capture();
+                }
+                chat::ChatOutcome::Closed => self.end_chat_capture(),
+                _ => {}
+            }
+            return;
+        }
+        if code == KeyCode::KeyV && chat::with_hud(|hud| hud.ctrl()) {
+            if let Some(clipboard) = chat::read_clipboard() {
+                chat::with_hud(|hud| hud.input_mut().paste(&clipboard));
+            }
+            return;
+        }
+        if let Some(text) = text {
+            for character in text.chars() {
+                chat::with_hud(|hud| hud.type_char(character));
+            }
         }
     }
 

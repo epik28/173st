@@ -8,6 +8,10 @@ mod atlas;
 mod backend;
 mod block_wear_runtime;
 mod bonemeal_crop_runtime;
+// The chat module is a self-contained P4b model; its full surface is
+// exercised by unit tests while the viewer wires only part of it.
+#[allow(dead_code)]
+mod chat;
 mod chest_screen;
 mod client;
 mod crafting_table_screen;

@@ -1,0 +1,279 @@
+{
+  "schema_version": 1,
+  "suite": "chat_p4b",
+  "task": "PRESENT-007-C01",
+  "reference": {
+    "jar": "../.local/minecraft/client-b1.7.3.jar",
+    "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+    "jar_size": 1465375,
+    "classes": {
+      "uq": {
+        "entry": "uq.class",
+        "sha256": "b4b61c370315e1ed95b42a24a01112afd7c2d44e387e48adc5e801edd4578f12",
+        "source_file": "SourceFile",
+        "hash_source": "reused from tests/fixtures/hud_overlay/audit.json (PRESENT-004-C01)",
+        "super": "ub"
+      },
+      "sw": {
+        "entry": "sw.class",
+        "sha256": "d1bb3334dacb8b64498b70eb48ed03b4d755b6c0119de957f6da125f475cd5fd",
+        "source_file": "SourceFile",
+        "hash_source": "computed from the pinned client JAR for PRESENT-007-C01"
+      },
+      "gc": {
+        "entry": "gc.class",
+        "sha256": "35d5e39395ad3da748c32df4a14c90705bebcb105ca9541b4bfad9258ed508b6",
+        "source_file": "SourceFile",
+        "hash_source": "computed from the pinned client JAR for PRESENT-007-C01",
+        "super": "da"
+      },
+      "da": {
+        "entry": "da.class",
+        "sha256": "55349b76fb6119d1ea841fb3488b19b387a32abae0b2ce94b5e11706cc4b6890",
+        "source_file": "SourceFile",
+        "hash_source": "computed from the pinned client JAR for PRESENT-007-C01",
+        "super": "ub"
+      },
+      "ub": {
+        "entry": "ub.class",
+        "sha256": "b06f1cd573e3564c3b6405828a6654218bb9807c694f5a45acaca70f59efb670",
+        "source_file": "SourceFile",
+        "hash_source": "reused from tests/fixtures/hud_overlay/audit.json (PRESENT-004-C01)"
+      },
+      "sj": {
+        "entry": "sj.class",
+        "sha256": "c1bec862504ca9b390810ac6eb4e3401032614bf24560757ffb11533ddb66ad3",
+        "source_file": "SourceFile",
+        "hash_source": "reused from tests/fixtures/hud_overlay/audit.json (PRESENT-004-C01)"
+      },
+      "fp": {
+        "entry": "fp.class",
+        "sha256": "3749b3ed11fd0ab6fd46c68645a897d6132350aa87346c745c220ce42f696e77",
+        "source_file": "SourceFile",
+        "hash_source": "computed from the pinned client JAR for PRESENT-007-C01"
+      },
+      "Minecraft": {
+        "entry": "net/minecraft/client/Minecraft.class",
+        "sha256": "db99df969e5f30d01ad4424a4d63d3b1f4a11832055dd291e65d476cfa4c38b3",
+        "source_file": "SourceFile",
+        "hash_source": "reused from tests/fixtures/hud_overlay/audit.json (PRESENT-004-C01)"
+      },
+      "dc": {
+        "entry": "dc.class",
+        "sha256": "87b04c4731fa66be8a3c6a969d2c5e434b91aa24ab81be0e45906cbc8ed29493",
+        "source_file": "SourceFile",
+        "hash_source": "computed from the pinned client JAR for PRESENT-007-C01"
+      },
+      "kv": {
+        "entry": "kv.class",
+        "sha256": "fd62ebcc36e2f2a1428cb41b2f1f8ebd86fee9855ec1b7f7055ba307d6577102",
+        "source_file": "SourceFile",
+        "hash_source": "computed from the pinned client JAR for PRESENT-007-C01"
+      },
+      "qb": {
+        "entry": "qb.class",
+        "sha256": "4c1524aeb93b82f91517c5ed5a3dcce02c1b110a9d65b3db7089cfc8a37cd7aa",
+        "source_file": "SourceFile",
+        "hash_source": "computed from the pinned client JAR for PRESENT-007-C01"
+      }
+    },
+    "resources": {
+      "font/default.png": {
+        "size": 3667,
+        "sha256": "6ded9b9e06a61beaa61bf8542c46b5d690d45fdaf42e6539afcbc02e4c7a6408",
+        "role": "font glyph atlas; 128x128 RGBA8, cell (char%16, char/16) of 8x8"
+      },
+      "font.txt": {
+        "size": 252,
+        "sha256": "cf0eed8e0915ce2f794a521b90eabec0cad62df39b18bbd2a986f475e1c7a8c2",
+        "role": "allowed characters of fp.a: lines not starting with '#' joined in order"
+      }
+    }
+  },
+  "history": {
+    "gui_class": "uq",
+    "line_class": "sw",
+    "text_field": "sw.a",
+    "age_field": "sw.b",
+    "list_field": "uq.e",
+    "max_lines": 50,
+    "wrap_width": 320,
+    "wrap_measure": "sj.a(String)",
+    "insert_index": 0,
+    "cap_removal": "last",
+    "line_height": 9,
+    "bottom_offset": 48,
+    "max_visible_closed": 10,
+    "max_visible_open": 20,
+    "skip_rule": "sw.b >= 200 && !(Minecraft.r instanceof gc)",
+    "fade": "d=(double)age/200.0d; d=1.0d-d; d*=10.0d; clamp 0..1; d*=d; alpha=(int)(255.0d*d); if(open)alpha=255",
+    "text_color": "16777215 + (alpha<<24)",
+    "shadow_color": "((color & 0xFF000000) | ((color & 0x00FCFCFC) >> 2))",
+    "background_color": "(alpha/2)<<24",
+    "tick": "uq.a() adds 1 to sw.b of every line once per game tick",
+    "age_overflow": "sw.b is a Java int: overflow wraps negative and the fade ramp clamps to 1, so the line stays fully visible",
+    "numeric_order": "int line geometry and colours; the fade is f64 only; there is no f32 arithmetic in the chat overlay or input line"
+  },
+  "input": {
+    "screen_class": "gc",
+    "super": "da",
+    "message_field": "gc.a",
+    "counter_field": "gc.i",
+    "max_length": 100,
+    "key_escape": 1,
+    "key_enter": 28,
+    "key_backspace": 14,
+    "blink_period": 6,
+    "blink": "(i/6)%2==0 ? '_' : ''",
+    "text_color": 14737632,
+    "background_color": 2147483648,
+    "rect": "ub.a(2, h-14, w-2, h-2, 0x80000000)",
+    "text": "ub.b(sj, '>'+message+blink, 4, h-12, 0xE0E0E0)",
+    "submit": "trim(); if non-empty: if(!Minecraft.b(trim)) Minecraft.h.a(trim); always close",
+    "commands": "Minecraft.b(String) always returns false and dc.a(String) is empty in the pinned client JAR, so commands are not executed",
+    "paste_native": "mouseClicked only: if(Minecraft.v.a != null) append ' ' + clipboard and truncate to 100; uq.a is only ever null (constructor), so the native paste branch is unreachable in this build",
+    "open_key": "kv.t = KeyBinding('key.chat', 20) (T); Minecraft opens new gc() when in-game and the key matches",
+    "cursor": "native gc has no cursor movement: keyTyped appends and backspace removes the last UTF-16 unit; the Rust viewer adds cursor/arrows/home/end as a documented extension"
+  },
+  "font": {
+    "atlas": "font/default.png",
+    "charset": "font.txt",
+    "charset_length": 144,
+    "widths_sha256": "25486672b25034f462575eb3f729a773df2b9c750e043f6c734b1148355f2525",
+    "width_rule": "rightmost column i of the 8x8 cell with a non-transparent pixel, width=i+2; space=4; fully transparent=1"
+  },
+  "bytecode_evidence": {
+    "uq": {
+      "class_header": "public class uq extends ub {",
+      "chat_list_field": "  private java.util.List e;",
+      "clipboard_field": "  public java.lang.String a;",
+      "render_method": "  public void a(float, boolean, int, int);\n    descriptor: (FZII)V",
+      "wrap_method": "  public void a(java.lang.String);\n    descriptor: (Ljava/lang/String;)V",
+      "tick_method": "  public void a();\n    descriptor: ()V",
+      "clear_method": "  public void b();\n    descriptor: ()V",
+      "wrap_width": "       0: aload_0\n       1: getfield      #129                // Field g:Lnet/minecraft/client/Minecraft;\n       4: getfield      #117                // Field net/minecraft/client/Minecraft.q:Lsj;\n       7: aload_1\n       8: invokevirtual #193                // Method sj.a:(Ljava/lang/String;)I\n      11: sipush        320\n      14: if_icmple     76",
+      "wrap_scan": "      17: iconst_1\n      18: istore_2\n      19: iload_2\n      20: aload_1\n      21: invokevirtual #153                // Method java/lang/String.length:()I\n      24: if_icmpge     57\n      27: aload_0\n      28: getfield      #129                // Field g:Lnet/minecraft/client/Minecraft;\n      31: getfield      #117                // Field net/minecraft/client/Minecraft.q:Lsj;\n      34: aload_1\n      35: iconst_0\n      36: iload_2\n      37: iconst_1\n      38: iadd\n      39: invokevirtual #155                // Method java/lang/String.substring:(II)Ljava/lang/String;\n      42: invokevirtual #193                // Method sj.a:(Ljava/lang/String;)I\n      45: sipush        320\n      48: if_icmpgt     57\n      51: iinc          2, 1\n      54: goto          19",
+      "wrap_split": "      57: aload_0\n      58: aload_1\n      59: iconst_0\n      60: iload_2\n      61: invokevirtual #155                // Method java/lang/String.substring:(II)Ljava/lang/String;\n      64: invokevirtual #204                // Method a:(Ljava/lang/String;)V\n      67: aload_1\n      68: iload_2\n      69: invokevirtual #154                // Method java/lang/String.substring:(I)Ljava/lang/String;\n      72: astore_1\n      73: goto          0",
+      "wrap_insert": "      76: aload_0\n      77: getfield      #127                // Field e:Ljava/util/List;\n      80: iconst_0\n      81: new           #68                 // class sw\n      84: dup\n      85: aload_1\n      86: invokespecial #196                // Method sw.\"<init>\":(Ljava/lang/String;)V\n      89: invokeinterface #208,  3          // InterfaceMethod java/util/List.add:(ILjava/lang/Object;)V",
+      "wrap_cap": "      94: aload_0\n      95: getfield      #127                // Field e:Ljava/util/List;\n      98: invokeinterface #212,  1          // InterfaceMethod java/util/List.size:()I\n     103: bipush        50\n     105: if_icmple     132\n     108: aload_0\n     109: getfield      #127                // Field e:Ljava/util/List;\n     112: aload_0\n     113: getfield      #127                // Field e:Ljava/util/List;\n     116: invokeinterface #212,  1          // InterfaceMethod java/util/List.size:()I\n     121: iconst_1\n     122: isub\n     123: invokeinterface #211,  2          // InterfaceMethod java/util/List.remove:(I)Ljava/lang/Object;\n     128: pop\n     129: goto          94",
+      "tick_age": "      27: iconst_0\n      28: istore_1\n      29: iload_1\n      30: aload_0\n      31: getfield      #127                // Field e:Ljava/util/List;\n      34: invokeinterface #212,  1          // InterfaceMethod java/util/List.size:()I\n      39: if_icmpge     70\n      42: aload_0\n      43: getfield      #127                // Field e:Ljava/util/List;\n      46: iload_1\n      47: invokeinterface #210,  2          // InterfaceMethod java/util/List.get:(I)Ljava/lang/Object;\n      52: checkcast     #68                 // class sw\n      55: dup\n      56: getfield      #123                // Field sw.b:I\n      59: iconst_1\n      60: iadd\n      61: putfield      #123                // Field sw.b:I\n      64: iinc          1, 1\n      67: goto          29",
+      "clear_list": "       0: aload_0\n       1: getfield      #127                // Field e:Ljava/util/List;\n       4: invokeinterface #209,  1          // InterfaceMethod java/util/List.clear:()V\n       9: return",
+      "draw_lines_gate": "    1794: bipush        10\n    1796: istore        15\n    1798: iconst_0\n    1799: istore        16\n    1801: aload_0\n    1802: getfield      #129                // Field g:Lnet/minecraft/client/Minecraft;\n    1805: getfield      #118                // Field net/minecraft/client/Minecraft.r:Lda;\n    1808: instanceof    #45                 // class gc\n    1811: ifeq          1821\n    1814: bipush        20\n    1816: istore        15\n    1818: iconst_1\n    1819: istore        16",
+      "draw_translate": "    1845: fconst_0\n    1846: iload         7\n    1848: bipush        48\n    1850: isub\n    1851: i2f\n    1852: fconst_0\n    1853: invokestatic  #188                // Method org/lwjgl/opengl/GL11.glTranslatef:(FFF)V",
+      "draw_skip": "    1880: aload_0\n    1881: getfield      #127                // Field e:Ljava/util/List;\n    1884: iload         17\n    1886: invokeinterface #210,  2          // InterfaceMethod java/util/List.get:(I)Ljava/lang/Object;\n    1891: checkcast     #68                 // class sw\n    1894: getfield      #123                // Field sw.b:I\n    1897: sipush        200\n    1900: if_icmplt     1908\n    1903: iload         16\n    1905: ifeq          2080",
+      "draw_fade": "    1908: aload_0\n    1909: getfield      #127                // Field e:Ljava/util/List;\n    1912: iload         17\n    1914: invokeinterface #210,  2          // InterfaceMethod java/util/List.get:(I)Ljava/lang/Object;\n    1919: checkcast     #68                 // class sw\n    1922: getfield      #123                // Field sw.b:I\n    1925: i2d\n    1926: ldc2_w        #85                 // double 200.0d\n    1929: ddiv\n    1930: dstore        18\n    1932: dconst_1\n    1933: dload         18\n    1935: dsub\n    1936: dstore        18\n    1938: dload         18\n    1940: ldc2_w        #83                 // double 10.0d\n    1943: dmul\n    1944: dstore        18\n    1946: dload         18\n    1948: dconst_0\n    1949: dcmpg\n    1950: ifge          1956\n    1953: dconst_0\n    1954: dstore        18\n    1956: dload         18\n    1958: dconst_1\n    1959: dcmpl\n    1960: ifle          1966\n    1963: dconst_1\n    1964: dstore        18\n    1966: dload         18\n    1968: dload         18\n    1970: dmul\n    1971: dstore        18\n    1973: ldc2_w        #87                 // double 255.0d\n    1976: dload         18\n    1978: dmul\n    1979: d2i\n    1980: istore        20",
+      "draw_force_alpha": "    1982: iload         16\n    1984: ifeq          1992\n    1987: sipush        255\n    1990: istore        20",
+      "draw_rect": "    2027: aload_0\n    2028: iload         21\n    2030: iload         22\n    2032: iconst_1\n    2033: isub\n    2034: iload         21\n    2036: sipush        320\n    2039: iadd\n    2040: iload         22\n    2042: bipush        8\n    2044: iadd\n    2045: iload         20\n    2047: iconst_2\n    2048: idiv\n    2049: bipush        24\n    2051: ishl\n    2052: invokevirtual #203                // Method a:(IIIII)V",
+      "draw_text": "    2055: sipush        3042\n    2058: invokestatic  #183                // Method org/lwjgl/opengl/GL11.glEnable:(I)V\n    2061: aload         8\n    2063: aload         23\n    2065: iload         21\n    2067: iload         22\n    2069: ldc           #5                  // int 16777215\n    2071: iload         20\n    2073: bipush        24\n    2075: ishl\n    2076: iadd\n    2077: invokevirtual #194                // Method sj.a:(Ljava/lang/String;III)V"
+    },
+    "sw": {
+      "class_header": "public class sw {",
+      "text_field": "  public java.lang.String a;",
+      "age_field": "  public int b;",
+      "constructor": "  public sw(java.lang.String);\n    descriptor: (Ljava/lang/String;)V",
+      "constructor_code": "       0: aload_0\n       1: invokespecial #5                  // Method java/lang/Object.\"<init>\":()V\n       4: aload_0\n       5: aload_1\n       6: putfield      #3                  // Field a:Ljava/lang/String;\n       9: aload_0\n      10: iconst_0\n      11: putfield      #4                  // Field b:I\n      14: return"
+    },
+    "gc": {
+      "class_header": "public class gc extends da {",
+      "message_field": "  protected java.lang.String a;",
+      "counter_field": "  private int i;",
+      "key_method": "  protected void a(char, int);\n    descriptor: (CI)V",
+      "draw_method": "  public void a(int, int, float);\n    descriptor: (IIF)V",
+      "click_method": "  protected void a(int, int, int);\n    descriptor: (III)V",
+      "escape": "       0: iload_2\n       1: iconst_1\n       2: if_icmpne     14\n       5: aload_0\n       6: getfield      #18                 // Field b:Lnet/minecraft/client/Minecraft;\n       9: aconst_null\n      10: invokevirtual #42                 // Method net/minecraft/client/Minecraft.a:(Lda;)V\n      13: return",
+      "enter": "      14: iload_2\n      15: bipush        28\n      17: if_icmpne     77\n      20: aload_0\n      21: getfield      #17                 // Field a:Ljava/lang/String;\n      24: invokevirtual #37                 // Method java/lang/String.trim:()Ljava/lang/String;\n      27: astore_3\n      28: aload_3\n      29: invokevirtual #35                 // Method java/lang/String.length:()I\n      32: ifle          68\n      35: aload_0\n      36: getfield      #17                 // Field a:Ljava/lang/String;\n      39: invokevirtual #37                 // Method java/lang/String.trim:()Ljava/lang/String;\n      42: astore        4\n      44: aload_0\n      45: getfield      #18                 // Field b:Lnet/minecraft/client/Minecraft;\n      48: aload         4\n      50: invokevirtual #43                 // Method net/minecraft/client/Minecraft.b:(Ljava/lang/String;)Z\n      53: ifne          68\n      56: aload_0\n      57: getfield      #18                 // Field b:Lnet/minecraft/client/Minecraft;\n      60: getfield      #24                 // Field net/minecraft/client/Minecraft.h:Ldc;\n      63: aload         4\n      65: invokevirtual #30                 // Method dc.a:(Ljava/lang/String;)V\n      68: aload_0\n      69: getfield      #18                 // Field b:Lnet/minecraft/client/Minecraft;\n      72: aconst_null\n      73: invokevirtual #42                 // Method net/minecraft/client/Minecraft.a:(Lda;)V\n      76: return\n      77: iload_2\n      78: bipush        14\n      80: if_icmpne     114",
+      "backspace": "      77: iload_2\n      78: bipush        14\n      80: if_icmpne     114\n      83: aload_0\n      84: getfield      #17                 // Field a:Ljava/lang/String;\n      87: invokevirtual #35                 // Method java/lang/String.length:()I\n      90: ifle          114\n      93: aload_0\n      94: aload_0\n      95: getfield      #17                 // Field a:Ljava/lang/String;\n      98: iconst_0\n      99: aload_0\n     100: getfield      #17                 // Field a:Ljava/lang/String;\n     103: invokevirtual #35                 // Method java/lang/String.length:()I\n     106: iconst_1\n     107: isub\n     108: invokevirtual #36                 // Method java/lang/String.substring:(II)Ljava/lang/String;\n     111: putfield      #17                 // Field a:Ljava/lang/String;",
+      "append": "     114: getstatic     #23                 // Field j:Ljava/lang/String;\n     117: iload_1\n     118: invokevirtual #34                 // Method java/lang/String.indexOf:(I)I\n     121: iflt          161\n     124: aload_0\n     125: getfield      #17                 // Field a:Ljava/lang/String;\n     128: invokevirtual #35                 // Method java/lang/String.length:()I\n     131: bipush        100\n     133: if_icmpge     161\n     136: new           #12                 // class java/lang/StringBuilder\n     139: dup\n     140: invokespecial #38                 // Method java/lang/StringBuilder.\"<init>\":()V\n     143: aload_0\n     144: dup_x1\n     145: getfield      #17                 // Field a:Ljava/lang/String;\n     148: invokevirtual #40                 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;\n     151: iload_1\n     152: invokevirtual #39                 // Method java/lang/StringBuilder.append:(C)Ljava/lang/StringBuilder;\n     155: invokevirtual #41                 // Method java/lang/StringBuilder.toString:()Ljava/lang/String;\n     158: putfield      #17                 // Field a:Ljava/lang/String;\n     161: return",
+      "draw_rect": "       0: aload_0\n       1: iconst_2\n       2: aload_0\n       3: getfield      #20                 // Field d:I\n       6: bipush        14\n       8: isub\n       9: aload_0\n      10: getfield      #19                 // Field c:I\n      13: iconst_2\n      14: isub\n      15: aload_0\n      16: getfield      #20                 // Field d:I\n      19: iconst_2\n      20: isub\n      21: ldc           #1                  // int -2147483648\n      23: invokevirtual #31                 // Method a:(IIIII)V",
+      "draw_blink": "      26: aload_0\n      27: aload_0\n      28: getfield      #21                 // Field g:Lsj;\n      31: new           #12                 // class java/lang/StringBuilder\n      34: dup\n      35: invokespecial #38                 // Method java/lang/StringBuilder.\"<init>\":()V\n      38: ldc           #5                  // String >\n      40: invokevirtual #40                 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;\n      43: aload_0\n      44: getfield      #17                 // Field a:Ljava/lang/String;\n      47: invokevirtual #40                 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;\n      50: aload_0\n      51: getfield      #22                 // Field i:I\n      54: bipush        6\n      56: idiv\n      57: iconst_2\n      58: irem\n      59: ifne          67\n      62: ldc           #6                  // String _\n      64: goto          69\n      67: ldc           #3                  // String\n      69: invokevirtual #40                 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;",
+      "draw_text": "      72: invokevirtual #41                 // Method java/lang/StringBuilder.toString:()Ljava/lang/String;\n      75: iconst_4\n      76: aload_0\n      77: getfield      #20                 // Field d:I\n      80: bipush        12\n      82: isub\n      83: ldc           #2                  // int 14737632\n      85: invokevirtual #32                 // Method b:(Lsj;Ljava/lang/String;III)V",
+      "paste_clipboard": "       4: aload_0\n       5: getfield      #18                 // Field b:Lnet/minecraft/client/Minecraft;\n       8: getfield      #25                 // Field net/minecraft/client/Minecraft.v:Luq;\n      11: getfield      #26                 // Field uq.a:Ljava/lang/String;\n      14: ifnull        132\n      17: aload_0\n      18: getfield      #17                 // Field a:Ljava/lang/String;\n      21: invokevirtual #35                 // Method java/lang/String.length:()I\n      24: ifle          65\n      27: aload_0\n      28: getfield      #17                 // Field a:Ljava/lang/String;\n      31: ldc           #4                  // String\n      33: invokevirtual #33                 // Method java/lang/String.endsWith:(Ljava/lang/String;)Z\n      36: ifne          65\n      39: new           #12                 // class java/lang/StringBuilder\n      42: dup\n      43: invokespecial #38                 // Method java/lang/StringBuilder.\"<init>\":()V\n      46: aload_0\n      47: dup_x1\n      48: getfield      #17                 // Field a:Ljava/lang/String;\n      51: invokevirtual #40                 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;\n      54: ldc           #4                  // String\n      56: invokevirtual #40                 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;\n      59: invokevirtual #41                 // Method java/lang/StringBuilder.toString:()Ljava/lang/String;\n      62: putfield      #17                 // Field a:Ljava/lang/String;\n      65: new           #12                 // class java/lang/StringBuilder\n      68: dup\n      69: invokespecial #38                 // Method java/lang/StringBuilder.\"<init>\":()V\n      72: aload_0\n      73: dup_x1\n      74: getfield      #17                 // Field a:Ljava/lang/String;\n      77: invokevirtual #40                 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;\n      80: aload_0\n      81: getfield      #18                 // Field b:Lnet/minecraft/client/Minecraft;\n      84: getfield      #25                 // Field net/minecraft/client/Minecraft.v:Luq;\n      87: getfield      #26                 // Field uq.a:Ljava/lang/String;\n      90: invokevirtual #40                 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;\n      93: invokevirtual #41                 // Method java/lang/StringBuilder.toString:()Ljava/lang/String;\n      96: putfield      #17                 // Field a:Ljava/lang/String;\n      99: bipush        100\n     101: istore        4\n     103: aload_0\n     104: getfield      #17                 // Field a:Ljava/lang/String;\n     107: invokevirtual #35                 // Method java/lang/String.length:()I\n     110: iload         4\n     112: if_icmple     129\n     115: aload_0\n     116: aload_0\n     117: getfield      #17                 // Field a:Ljava/lang/String;\n     120: iconst_0\n     121: iload         4\n     123: invokevirtual #36                 // Method java/lang/String.substring:(II)Ljava/lang/String;\n     126: putfield      #17                 // Field a:Ljava/lang/String;\n     129: goto          139\n     132: aload_0"
+    },
+    "da": {
+      "class_header": "public class da extends ub {",
+      "width_field": "  public int c;",
+      "height_field": "  public int d;",
+      "font_field": "  protected sj g;"
+    },
+    "ub": {
+      "class_header": "public class ub {",
+      "rect_method": "  protected void a(int, int, int, int, int);\n    descriptor: (IIIII)V",
+      "rect_blend": "      91: sipush        3042\n      94: invokestatic  #19                 // Method org/lwjgl/opengl/GL11.glEnable:(I)V\n      97: sipush        3553\n     100: invokestatic  #18                 // Method org/lwjgl/opengl/GL11.glDisable:(I)V\n     103: sipush        770\n     106: sipush        771\n     109: invokestatic  #16                 // Method org/lwjgl/opengl/GL11.glBlendFunc:(II)V\n     112: fload         7\n     114: fload         8\n     116: fload         9\n     118: fload         6\n     120: invokestatic  #17                 // Method org/lwjgl/opengl/GL11.glColor4f:(FFFF)V",
+      "rect_quad": "     128: aload         10\n     130: iload_1\n     131: i2d\n     132: iload         4\n     134: i2d\n     135: dconst_0\n     136: invokevirtual #12                 // Method nw.a:(DDD)V\n     139: aload         10\n     141: iload_3\n     142: i2d\n     143: iload         4\n     145: i2d\n     146: dconst_0\n     147: invokevirtual #12                 // Method nw.a:(DDD)V\n     150: aload         10\n     152: iload_3\n     153: i2d\n     154: iload_2\n     155: i2d\n     156: dconst_0\n     157: invokevirtual #12                 // Method nw.a:(DDD)V\n     160: aload         10\n     162: iload_1\n     163: i2d\n     164: iload_2\n     165: i2d\n     166: dconst_0\n     167: invokevirtual #12                 // Method nw.a:(DDD)V\n     170: aload         10\n     172: invokevirtual #11                 // Method nw.a:()V\n     175: sipush        3553"
+    },
+    "sj": {
+      "class_header": "public class sj {",
+      "width_table_field": "  private int[] b;",
+      "width_method": "  public int a(java.lang.String);\n    descriptor: (Ljava/lang/String;)I",
+      "draw_method": "  public void a(java.lang.String, int, int, int);\n    descriptor: (Ljava/lang/String;III)V",
+      "draw_shadow_method": "  public void a(java.lang.String, int, int, int, boolean);\n    descriptor: (Ljava/lang/String;IIIZ)V",
+      "width_skip": "       0: aload_1\n       1: ifnonnull     6\n       4: iconst_0\n       5: ireturn\n       6: iconst_0\n       7: istore_2\n       8: iconst_0\n       9: istore_3\n      10: iload_3\n      11: aload_1\n      12: invokevirtual #42                 // Method java/lang/String.length:()I\n      15: if_icmpge     72\n      18: aload_1\n      19: iload_3\n      20: invokevirtual #40                 // Method java/lang/String.charAt:(I)C\n      23: sipush        167\n      26: if_icmpne     35\n      29: iinc          3, 1\n      32: goto          66",
+      "width_add": "      35: getstatic     #25                 // Field fp.a:Ljava/lang/String;\n      38: aload_1\n      39: iload_3\n      40: invokevirtual #40                 // Method java/lang/String.charAt:(I)C\n      43: invokevirtual #41                 // Method java/lang/String.indexOf:(I)I\n      46: istore        4\n      48: iload         4\n      50: iflt          66\n      53: iload_2\n      54: aload_0\n      55: getfield      #29                 // Field b:[I\n      58: iload         4\n      60: bipush        32\n      62: iadd\n      63: iaload\n      64: iadd\n      65: istore_2",
+      "shadow_constants": "       5: iload         5\n       7: ifeq          33\n      10: iload         4\n      12: ldc           #1                  // int -16777216\n      14: iand\n      15: istore        6\n      17: iload         4\n      19: ldc           #2                  // int 16579836\n      21: iand\n      22: iconst_2\n      23: ishr\n      24: istore        4\n      26: iload         4\n      28: iload         6\n      30: iadd\n      31: istore        4\n      33: sipush        3553",
+      "color_code_apply": "     152: aload_1\n     153: invokevirtual #42                 // Method java/lang/String.length:()I\n     156: iload         6\n     158: iconst_1\n     159: iadd\n     160: if_icmple     279\n     163: aload_1\n     164: iload         6\n     166: invokevirtual #40                 // Method java/lang/String.charAt:(I)C\n     169: sipush        167\n     172: if_icmpne     279\n     175: ldc           #8                  // String 0123456789abcdef\n     177: aload_1\n     178: invokevirtual #46                 // Method java/lang/String.toLowerCase:()Ljava/lang/String;\n     181: iload         6\n     183: iconst_1\n     184: iadd\n     185: invokevirtual #40                 // Method java/lang/String.charAt:(I)C\n     188: invokevirtual #41                 // Method java/lang/String.indexOf:(I)I\n     191: istore        7\n     193: iload         7\n     195: iflt          205\n     198: iload         7\n     200: bipush        15\n     202: if_icmple     209\n     205: bipush        15\n     207: istore        7\n     209: aload_0\n     210: getfield      #31                 // Field d:Ljava/nio/IntBuffer;\n     213: aload_0\n     214: getfield      #30                 // Field c:I\n     217: sipush        256\n     220: iadd\n     221: iload         7\n     223: iadd\n     224: iload         5\n     226: ifeq          234\n     229: bipush        16\n     231: goto          235\n     234: iconst_0\n     235: iadd\n     236: invokevirtual #53                 // Method java/nio/IntBuffer.put:(I)Ljava/nio/IntBuffer;\n     239: pop\n     240: aload_0\n     241: getfield      #31                 // Field d:Ljava/nio/IntBuffer;\n     244: invokevirtual #54                 // Method java/nio/IntBuffer.remaining:()I\n     247: ifne          273\n     250: aload_0\n     251: getfield      #31                 // Field d:Ljava/nio/IntBuffer;\n     254: invokevirtual #52                 // Method java/nio/IntBuffer.flip:()Ljava/nio/Buffer;\n     257: pop\n     258: aload_0\n     259: getfield      #31                 // Field d:Ljava/nio/IntBuffer;\n     262: invokestatic  #61                 // Method org/lwjgl/opengl/GL11.glCallLists:(Ljava/nio/IntBuffer;)V\n     265: aload_0\n     266: getfield      #31                 // Field d:Ljava/nio/IntBuffer;\n     269: invokevirtual #51                 // Method java/nio/IntBuffer.clear:()Ljava/nio/Buffer;\n     272: pop\n     273: iinc          6, 2\n     276: goto          152",
+      "color_base": "     489: iconst_0\n     490: istore        9\n     492: iload         9\n     494: bipush        32\n     496: if_icmpge     722\n     499: iload         9\n     501: iconst_3\n     502: ishr\n     503: iconst_1\n     504: iand\n     505: bipush        85\n     507: imul\n     508: istore        10\n     510: iload         9",
+      "color_formula": "     510: iload         9\n     512: iconst_2\n     513: ishr\n     514: iconst_1\n     515: iand\n     516: sipush        170\n     519: imul\n     520: iload         10\n     522: iadd\n     523: istore        11\n     525: iload         9\n     527: iconst_1\n     528: ishr\n     529: iconst_1\n     530: iand\n     531: sipush        170\n     534: imul\n     535: iload         10\n     537: iadd\n     538: istore        12\n     540: iload         9\n     542: iconst_0\n     543: ishr\n     544: iconst_1\n     545: iand\n     546: sipush        170\n     549: imul\n     550: iload         10\n     552: iadd\n     553: istore        13",
+      "color_shift": "     555: iload         9\n     557: bipush        6\n     559: if_icmpne     565\n     562: iinc          11, 85\n     565: iload         9\n     567: bipush        16\n     569: if_icmplt     576\n     572: iconst_1\n     573: goto          577\n     576: iconst_0\n     577: istore        14",
+      "color_shadow": "     652: iload         14\n     654: ifeq          675\n     657: iload         11\n     659: iconst_4\n     660: idiv\n     661: istore        11\n     663: iload         12\n     665: iconst_4\n     666: idiv\n     667: istore        12\n     669: iload         13\n     671: iconst_4\n     672: idiv\n     673: istore        13"
+    },
+    "fp": {
+      "class_header": "public class fp {",
+      "allowed_field": "  public static final java.lang.String a;"
+    },
+    "Minecraft": {
+      "class_header": "public abstract class net.minecraft.client.Minecraft implements java.lang.Runnable {",
+      "screen_field": "  public da r;",
+      "gui_field": "  public uq v;",
+      "display_screen": "  public void a(da);\n    descriptor: (Lda;)V",
+      "chat_command": "  public boolean b(java.lang.String);\n    descriptor: (Ljava/lang/String;)Z",
+      "chat_command_code": "       0: aload_1\n       1: ldc           #22                 // String /\n       3: invokevirtual #467                // Method java/lang/String.startsWith:(Ljava/lang/String;)Z\n       6: ifeq          9\n       9: iconst_0\n      10: ireturn",
+      "chat_open": "     822: invokestatic  #585                // Method org/lwjgl/input/Keyboard.getEventKey:()I\n     825: aload_0\n     826: getfield      #324                // Field z:Lkv;\n     829: getfield      #261                // Field kv.t:Lqb;\n     832: getfield      #336                // Field qb.b:I\n     835: if_icmpne     849\n     838: aload_0\n     839: new           #99                 // class gc\n     842: dup\n     843: invokespecial #419                // Method gc.\"<init>\":()V\n     846: invokevirtual #529                // Method a:(Lda;)V\n     849: iconst_0"
+    },
+    "dc": {
+      "class_header": "public class dc extends gs {",
+      "send_chat": "  public void a(java.lang.String);\n    descriptor: (Ljava/lang/String;)V",
+      "send_chat_code": "       0: return"
+    },
+    "kv": {
+      "class_header": "public class kv {",
+      "chat_key_field": "  public qb t;",
+      "chat_key_binding": "     171: aload_0\n     172: new           #99                 // class qb\n     175: dup\n     176: ldc           #32                 // String key.chat\n     178: bipush        20\n     180: invokespecial #199                // Method qb.\"<init>\":(Ljava/lang/String;I)V\n     183: putfield      #149                // Field t:Lqb;"
+    },
+    "qb": {
+      "class_header": "public class qb {",
+      "key_field": "  public int b;"
+    }
+  },
+  "instruction_order": {
+    "chat_draw": "1794: bipush 10\n1796: istore 15\n1798: iconst_0\n1799: istore 16\n1801: aload_0\n1802: getfield #129 // Field g:Lnet/minecraft/client/Minecraft;\n1805: getfield #118 // Field net/minecraft/client/Minecraft.r:Lda;\n1808: instanceof #45 // class gc\n1811: ifeq 1821\n1814: bipush 20\n1816: istore 15\n1818: iconst_1\n1819: istore 16\n1821: sipush 3042\n1824: invokestatic #183 // Method org/lwjgl/opengl/GL11.glEnable:(I)V\n1827: sipush 770\n1830: sipush 771\n1833: invokestatic #179 // Method org/lwjgl/opengl/GL11.glBlendFunc:(II)V\n1836: sipush 3008\n1839: invokestatic #182 // Method org/lwjgl/opengl/GL11.glDisable:(I)V\n1842: invokestatic #185 // Method org/lwjgl/opengl/GL11.glPushMatrix:()V\n1845: fconst_0\n1846: iload 7\n1848: bipush 48\n1850: isub\n1851: i2f\n1852: fconst_0\n1853: invokestatic #188 // Method org/lwjgl/opengl/GL11.glTranslatef:(FFF)V\n1856: iconst_0\n1857: istore 17\n1859: iload 17\n1861: aload_0\n1862: getfield #127 // Field e:Ljava/util/List;\n1865: invokeinterface #212, 1 // InterfaceMethod java/util/List.size:()I\n1870: if_icmpge 2086\n1873: iload 17\n1875: iload 15\n1877: if_icmpge 2086\n1880: aload_0\n1881: getfield #127 // Field e:Ljava/util/List;\n1884: iload 17\n1886: invokeinterface #210, 2 // InterfaceMethod java/util/List.get:(I)Ljava/lang/Object;\n1891: checkcast #68 // class sw\n1894: getfield #123 // Field sw.b:I\n1897: sipush 200\n1900: if_icmplt 1908\n1903: iload 16\n1905: ifeq 2080\n1908: aload_0\n1909: getfield #127 // Field e:Ljava/util/List;\n1912: iload 17\n1914: invokeinterface #210, 2 // InterfaceMethod java/util/List.get:(I)Ljava/lang/Object;\n1919: checkcast #68 // class sw\n1922: getfield #123 // Field sw.b:I\n1925: i2d\n1926: ldc2_w #85 // double 200.0d\n1929: ddiv\n1930: dstore 18\n1932: dconst_1\n1933: dload 18\n1935: dsub\n1936: dstore 18\n1938: dload 18\n1940: ldc2_w #83 // double 10.0d\n1943: dmul\n1944: dstore 18\n1946: dload 18\n1948: dconst_0\n1949: dcmpg\n1950: ifge 1956\n1953: dconst_0\n1954: dstore 18\n1956: dload 18\n1958: dconst_1\n1959: dcmpl\n1960: ifle 1966\n1963: dconst_1\n1964: dstore 18\n1966: dload 18\n1968: dload 18\n1970: dmul\n1971: dstore 18\n1973: ldc2_w #87 // double 255.0d\n1976: dload 18\n1978: dmul\n1979: d2i\n1980: istore 20\n1982: iload 16\n1984: ifeq 1992\n1987: sipush 255\n1990: istore 20\n1992: iload 20\n1994: ifle 2080\n1997: iconst_2\n1998: istore 21\n2000: iload 17\n2002: ineg\n2003: bipush 9\n2005: imul\n2006: istore 22\n2008: aload_0\n2009: getfield #127 // Field e:Ljava/util/List;\n2012: iload 17\n2014: invokeinterface #210, 2 // InterfaceMethod java/util/List.get:(I)Ljava/lang/Object;\n2019: checkcast #68 // class sw\n2022: getfield #122 // Field sw.a:Ljava/lang/String;\n2025: astore 23\n2027: aload_0\n2028: iload 21\n2030: iload 22\n2032: iconst_1\n2033: isub\n2034: iload 21\n2036: sipush 320\n2039: iadd\n2040: iload 22\n2042: bipush 8\n2044: iadd\n2045: iload 20\n2047: iconst_2\n2048: idiv\n2049: bipush 24\n2051: ishl\n2052: invokevirtual #203 // Method a:(IIIII)V\n2055: sipush 3042\n2058: invokestatic #183 // Method org/lwjgl/opengl/GL11.glEnable:(I)V\n2061: aload 8\n2063: aload 23\n2065: iload 21\n2067: iload 22\n2069: ldc #5 // int 16777215\n2071: iload 20\n2073: bipush 24\n2075: ishl\n2076: iadd\n2077: invokevirtual #194 // Method sj.a:(Ljava/lang/String;III)V\n2080: iinc 17, 1\n2083: goto 1859\n2086: invokestatic #184 // Method org/lwjgl/opengl/GL11.glPopMatrix:()V\n2089: sipush 3008\n2092: invokestatic #183 // Method org/lwjgl/opengl/GL11.glEnable:(I)V\n2095: sipush 3042\n2098: invokestatic #182 // Method org/lwjgl/opengl/GL11.glDisable:(I)V\n2101: return",
+    "chat_wrap": "0: aload_0\n1: getfield #129 // Field g:Lnet/minecraft/client/Minecraft;\n4: getfield #117 // Field net/minecraft/client/Minecraft.q:Lsj;\n7: aload_1\n8: invokevirtual #193 // Method sj.a:(Ljava/lang/String;)I\n11: sipush 320\n14: if_icmple 76\n17: iconst_1\n18: istore_2\n19: iload_2\n20: aload_1\n21: invokevirtual #153 // Method java/lang/String.length:()I\n24: if_icmpge 57\n27: aload_0\n28: getfield #129 // Field g:Lnet/minecraft/client/Minecraft;\n31: getfield #117 // Field net/minecraft/client/Minecraft.q:Lsj;\n34: aload_1\n35: iconst_0\n36: iload_2\n37: iconst_1\n38: iadd\n39: invokevirtual #155 // Method java/lang/String.substring:(II)Ljava/lang/String;\n42: invokevirtual #193 // Method sj.a:(Ljava/lang/String;)I\n45: sipush 320\n48: if_icmpgt 57\n51: iinc 2, 1\n54: goto 19\n57: aload_0\n58: aload_1\n59: iconst_0\n60: iload_2\n61: invokevirtual #155 // Method java/lang/String.substring:(II)Ljava/lang/String;\n64: invokevirtual #204 // Method a:(Ljava/lang/String;)V\n67: aload_1\n68: iload_2\n69: invokevirtual #154 // Method java/lang/String.substring:(I)Ljava/lang/String;\n72: astore_1\n73: goto 0\n76: aload_0\n77: getfield #127 // Field e:Ljava/util/List;\n80: iconst_0\n81: new #68 // class sw\n84: dup\n85: aload_1\n86: invokespecial #196 // Method sw.\"<init>\":(Ljava/lang/String;)V\n89: invokeinterface #208, 3 // InterfaceMethod java/util/List.add:(ILjava/lang/Object;)V\n94: aload_0\n95: getfield #127 // Field e:Ljava/util/List;\n98: invokeinterface #212, 1 // InterfaceMethod java/util/List.size:()I\n103: bipush 50\n105: if_icmple 132\n108: aload_0\n109: getfield #127 // Field e:Ljava/util/List;\n112: aload_0\n113: getfield #127 // Field e:Ljava/util/List;\n116: invokeinterface #212, 1 // InterfaceMethod java/util/List.size:()I\n121: iconst_1\n122: isub\n123: invokeinterface #211, 2 // InterfaceMethod java/util/List.remove:(I)Ljava/lang/Object;\n128: pop\n129: goto 94\n132: return",
+    "chat_input_key": "0: iload_2\n1: iconst_1\n2: if_icmpne 14\n5: aload_0\n6: getfield #18 // Field b:Lnet/minecraft/client/Minecraft;\n9: aconst_null\n10: invokevirtual #42 // Method net/minecraft/client/Minecraft.a:(Lda;)V\n13: return\n14: iload_2\n15: bipush 28\n17: if_icmpne 77\n20: aload_0\n21: getfield #17 // Field a:Ljava/lang/String;\n24: invokevirtual #37 // Method java/lang/String.trim:()Ljava/lang/String;\n27: astore_3\n28: aload_3\n29: invokevirtual #35 // Method java/lang/String.length:()I\n32: ifle 68\n35: aload_0\n36: getfield #17 // Field a:Ljava/lang/String;\n39: invokevirtual #37 // Method java/lang/String.trim:()Ljava/lang/String;\n42: astore 4\n44: aload_0\n45: getfield #18 // Field b:Lnet/minecraft/client/Minecraft;\n48: aload 4\n50: invokevirtual #43 // Method net/minecraft/client/Minecraft.b:(Ljava/lang/String;)Z\n53: ifne 68\n56: aload_0\n57: getfield #18 // Field b:Lnet/minecraft/client/Minecraft;\n60: getfield #24 // Field net/minecraft/client/Minecraft.h:Ldc;\n63: aload 4\n65: invokevirtual #30 // Method dc.a:(Ljava/lang/String;)V\n68: aload_0\n69: getfield #18 // Field b:Lnet/minecraft/client/Minecraft;\n72: aconst_null\n73: invokevirtual #42 // Method net/minecraft/client/Minecraft.a:(Lda;)V\n76: return\n77: iload_2\n78: bipush 14\n80: if_icmpne 114\n83: aload_0\n84: getfield #17 // Field a:Ljava/lang/String;\n87: invokevirtual #35 // Method java/lang/String.length:()I\n90: ifle 114\n93: aload_0\n94: aload_0\n95: getfield #17 // Field a:Ljava/lang/String;\n98: iconst_0\n99: aload_0\n100: getfield #17 // Field a:Ljava/lang/String;\n103: invokevirtual #35 // Method java/lang/String.length:()I\n106: iconst_1\n107: isub\n108: invokevirtual #36 // Method java/lang/String.substring:(II)Ljava/lang/String;\n111: putfield #17 // Field a:Ljava/lang/String;\n114: getstatic #23 // Field j:Ljava/lang/String;\n117: iload_1\n118: invokevirtual #34 // Method java/lang/String.indexOf:(I)I\n121: iflt 161\n124: aload_0\n125: getfield #17 // Field a:Ljava/lang/String;\n128: invokevirtual #35 // Method java/lang/String.length:()I\n131: bipush 100\n133: if_icmpge 161\n136: new #12 // class java/lang/StringBuilder\n139: dup\n140: invokespecial #38 // Method java/lang/StringBuilder.\"<init>\":()V\n143: aload_0\n144: dup_x1\n145: getfield #17 // Field a:Ljava/lang/String;\n148: invokevirtual #40 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;\n151: iload_1\n152: invokevirtual #39 // Method java/lang/StringBuilder.append:(C)Ljava/lang/StringBuilder;\n155: invokevirtual #41 // Method java/lang/StringBuilder.toString:()Ljava/lang/String;\n158: putfield #17 // Field a:Ljava/lang/String;\n161: return",
+    "chat_input_draw": "0: aload_0\n1: iconst_2\n2: aload_0\n3: getfield #20 // Field d:I\n6: bipush 14\n8: isub\n9: aload_0\n10: getfield #19 // Field c:I\n13: iconst_2\n14: isub\n15: aload_0\n16: getfield #20 // Field d:I\n19: iconst_2\n20: isub\n21: ldc #1 // int -2147483648\n23: invokevirtual #31 // Method a:(IIIII)V\n26: aload_0\n27: aload_0\n28: getfield #21 // Field g:Lsj;\n31: new #12 // class java/lang/StringBuilder\n34: dup\n35: invokespecial #38 // Method java/lang/StringBuilder.\"<init>\":()V\n38: ldc #5 // String >\n40: invokevirtual #40 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;\n43: aload_0\n44: getfield #17 // Field a:Ljava/lang/String;\n47: invokevirtual #40 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;\n50: aload_0\n51: getfield #22 // Field i:I\n54: bipush 6\n56: idiv\n57: iconst_2\n58: irem\n59: ifne 67\n62: ldc #6 // String _\n64: goto 69\n67: ldc #3 // String\n69: invokevirtual #40 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;\n72: invokevirtual #41 // Method java/lang/StringBuilder.toString:()Ljava/lang/String;\n75: iconst_4\n76: aload_0\n77: getfield #20 // Field d:I\n80: bipush 12\n82: isub\n83: ldc #2 // int 14737632\n85: invokevirtual #32 // Method b:(Lsj;Ljava/lang/String;III)V\n88: aload_0\n89: iload_1\n90: iload_2\n91: fload_3\n92: invokespecial #28 // Method da.a:(IIF)V\n95: return",
+    "font_width": "0: aload_1\n1: ifnonnull 6\n4: iconst_0\n5: ireturn\n6: iconst_0\n7: istore_2\n8: iconst_0\n9: istore_3\n10: iload_3\n11: aload_1\n12: invokevirtual #42 // Method java/lang/String.length:()I\n15: if_icmpge 72\n18: aload_1\n19: iload_3\n20: invokevirtual #40 // Method java/lang/String.charAt:(I)C\n23: sipush 167\n26: if_icmpne 35\n29: iinc 3, 1\n32: goto 66\n35: getstatic #25 // Field fp.a:Ljava/lang/String;\n38: aload_1\n39: iload_3\n40: invokevirtual #40 // Method java/lang/String.charAt:(I)C\n43: invokevirtual #41 // Method java/lang/String.indexOf:(I)I\n46: istore 4\n48: iload 4\n50: iflt 66\n53: iload_2\n54: aload_0\n55: getfield #29 // Field b:[I\n58: iload 4\n60: bipush 32\n62: iadd\n63: iaload\n64: iadd\n65: istore_2\n66: iinc 3, 1\n69: goto 10\n72: iload_2\n73: ireturn"
+  },
+  "capture": {
+    "native_execution": false,
+    "reason": "the chat overlay and the chat screen call GL11/Tessellator and the render engine and have no GL-free entry point; the tables are bytecode-derived and the font widths are scanned from the pinned font atlas, not a native numeric capture"
+  },
+  "scenarios": [
+    "classes",
+    "resources",
+    "bytecode_evidence",
+    "instruction_order",
+    "fade_table",
+    "history_layout",
+    "input_blink",
+    "color_codes",
+    "font_widths",
+    "wrap_table"
+  ],
+  "row_counts": {
+    "fade": 211,
+    "history_layout": 20,
+    "input": 13,
+    "colors": 16,
+    "font": 256,
+    "wrap": 14
+  },
+  "verifier": "python3 tools/oracle/chat_p4b_audit.py --jar ../.local/minecraft/client-b1.7.3.jar"
+}

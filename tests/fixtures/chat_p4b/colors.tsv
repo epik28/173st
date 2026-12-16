@@ -1,0 +1,19 @@
+#CHAT_P4B_COLORS 1 af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+#provenance bytecode-derived from sj constructor offsets 489..577 and shadow division 652..673: base=(code>>3&1)*85; r=(code>>2&1)*170+base; g=(code>>1&1)*170+base; b=(code&1)*170+base; if(code==6)r+=85; shadow=channel>>2; NOT a native execution
+#row code char r g b color shadow_color
+0	0	0	0	0	ff000000	ff000000
+1	1	0	0	170	ff0000aa	ff00002a
+2	2	0	170	0	ff00aa00	ff002a00
+3	3	0	170	170	ff00aaaa	ff002a2a
+4	4	170	0	0	ffaa0000	ff2a0000
+5	5	170	0	170	ffaa00aa	ff2a002a
+6	6	255	170	0	ffffaa00	ff3f2a00
+7	7	170	170	170	ffaaaaaa	ff2a2a2a
+8	8	85	85	85	ff555555	ff151515
+9	9	85	85	255	ff5555ff	ff15153f
+10	a	85	255	85	ff55ff55	ff153f15
+11	b	85	255	255	ff55ffff	ff153f3f
+12	c	255	85	85	ffff5555	ff3f1515
+13	d	255	85	255	ffff55ff	ff3f153f
+14	e	255	255	85	ffffff55	ff3f3f15
+15	f	255	255	255	ffffffff	ff3f3f3f
