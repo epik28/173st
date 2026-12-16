@@ -1,6 +1,6 @@
 use crate::*;
 impl App {
-    fn frame(&mut self) {
+    pub(crate) fn frame(&mut self) {
         let window = self.window.clone();
         self.update_aimed_target();
         let now = Instant::now();

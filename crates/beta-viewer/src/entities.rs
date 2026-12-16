@@ -1,13 +1,13 @@
 use crate::*;
 impl App {
-    fn spawn_supported_drop(&mut self, hit: BlockHit) {
+    pub(crate) fn spawn_supported_drop(&mut self, hit: BlockHit) {
         self.spawn_supported_drop_with_tool(
             hit,
             self.inventory.selected_stack().map(|stack| stack.id()),
         );
     }
 
-    fn spawn_supported_drop_with_tool(&mut self, hit: BlockHit, tool: Option<u16>) {
+    pub(crate) fn spawn_supported_drop_with_tool(&mut self, hit: BlockHit, tool: Option<u16>) {
         let mappings = &self.mappings;
         drop_runtime::spawn(
             &mut self.dropped_items,
@@ -20,7 +20,7 @@ impl App {
         );
     }
 
-    fn tick_dropped_items(&mut self) {
+    pub(crate) fn tick_dropped_items(&mut self) {
         self.dropped_items.pickup(
             &mut self.inventory,
             self.controller.state.bbox,
@@ -61,7 +61,7 @@ impl App {
         }
     }
 
-    fn dropped_item_vertices(
+    pub(crate) fn dropped_item_vertices(
         &self,
     ) -> (
         Vec<dropped_item_mesh::Vertex>,
@@ -135,7 +135,7 @@ impl App {
 
     /// One 20 Hz tick of the bounded mob runtime. AI decisions are counted and
     /// logged only; they never damage the player or kill/drop mobs.
-    fn tick_mobs(&mut self) {
+    pub(crate) fn tick_mobs(&mut self) {
         let (events, removed) = {
             let world = mob_runtime::ViewerWorld {
                 scene: &self.scene,
@@ -164,7 +164,7 @@ impl App {
     /// damage goes through the accepted survival path; when that path is
     /// disabled (unsupported saved armor) the damage is logged, never
     /// silently weakened.
-    fn tick_mob_combat(&mut self) {
+    pub(crate) fn tick_mob_combat(&mut self) {
         let poses: Vec<mob_combat_runtime::MobPose> = self
             .mobs
             .mobs()
@@ -219,7 +219,7 @@ impl App {
         }
     }
 
-    fn mob_brightness(&self, position: [f64; 3]) -> f32 {
+    pub(crate) fn mob_brightness(&self, position: [f64; 3]) -> f32 {
         self.block_scene
             .block(
                 position[0].floor() as i32,
@@ -242,7 +242,7 @@ impl App {
     }
 
     /// Textured opaque mob vertices grouped in `MobKind::ALL` order.
-    fn mob_vertices(&self) -> (Vec<[f32; 8]>, [u32; 4]) {
+    pub(crate) fn mob_vertices(&self) -> (Vec<[f32; 8]>, [u32; 4]) {
         let mut groups: [Vec<[f32; 8]>; 4] = std::array::from_fn(|_| Vec::new());
         for mob in self.mobs.mobs() {
             if self.mob_combat.is_dead(mob.kind) {
@@ -266,7 +266,7 @@ impl App {
 
     /// Native `px.a(float)` entity reach: block reach 5.0f shortened by the
     /// aimed block distance and capped at 3.0f (no creative controller here).
-    fn entity_attack_reach(&self) -> f32 {
+    pub(crate) fn entity_attack_reach(&self) -> f32 {
         let origin = self.camera.position;
         let direction = self.camera.forward();
         let start = beta_core::geometry::Vec3::new(
@@ -304,7 +304,7 @@ impl App {
     /// Attacks the nearest mob under the crosshair within reach. Returns true
     /// when a mob was targeted (the click is consumed even if the native hurt
     /// cooldown blocks the damage).
-    fn try_attack_mob(&mut self) -> bool {
+    pub(crate) fn try_attack_mob(&mut self) -> bool {
         let origin = self.camera.position;
         let direction = self.camera.forward();
         let Ok(ray) = beta_core::entities_combat::AttackRay::new(

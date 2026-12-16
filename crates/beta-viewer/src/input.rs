@@ -2,7 +2,7 @@ use crate::*;
 impl App {
     /// Events are forwarded by `Client`; `App` is no longer an
     /// `ApplicationHandler` of its own.
-    fn handle_window_event(&mut self, e: &ActiveEventLoop, event: WindowEvent) {
+    pub(crate) fn handle_window_event(&mut self, e: &ActiveEventLoop, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => e.exit(),
             WindowEvent::Focused(focused) => {
@@ -447,7 +447,7 @@ impl App {
             _ => {}
         }
     }
-    fn handle_device_event(&mut self, event: DeviceEvent) {
+    pub(crate) fn handle_device_event(&mut self, event: DeviceEvent) {
         if self.captured
             && let DeviceEvent::MouseMotion { delta } = event
         {
@@ -469,7 +469,7 @@ impl App {
             self.camera.pitch = -self.native_pitch_degrees.to_radians();
         }
     }
-    fn about_to_wait(&mut self) {
+    pub(crate) fn about_to_wait(&mut self) {
         if self.focused
             && let Some(w) = &self.window
         {
@@ -477,7 +477,7 @@ impl App {
         }
     }
 
-    fn screen_open(&self) -> bool {
+    pub(crate) fn screen_open(&self) -> bool {
         self.inventory_screen.is_open()
             || self.crafting_table.is_open()
             || self.furnace_screen.is_open()

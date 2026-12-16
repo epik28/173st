@@ -2,7 +2,7 @@ use crate::*;
 impl App {
     /// Creates the world GPU on the window already owned by `Client`. The
     /// window size is never changed here: menu and world share one window.
-    fn init(
+    pub(crate) fn init(
         &mut self,
         core: &GpuCore,
         w: Arc<Window>,

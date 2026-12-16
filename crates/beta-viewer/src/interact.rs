@@ -1,6 +1,6 @@
 use crate::*;
 impl App {
-    fn update_aimed_target(&mut self) {
+    pub(crate) fn update_aimed_target(&mut self) {
         let direction = self.camera.forward();
         let origin = self.camera.position;
         let start = beta_core::geometry::Vec3::new(
@@ -54,7 +54,7 @@ impl App {
         }
     }
 
-    fn mining_increment(&self, hit: BlockHit) -> Option<f32> {
+    pub(crate) fn mining_increment(&self, hit: BlockHit) -> Option<f32> {
         let item = self.inventory.selected_stack().map(|stack| stack.id());
         let props = beta_core::mining::properties(hit.id, item)?;
         let submerged = !self.controller.debug_flight
@@ -68,7 +68,10 @@ impl App {
         ))
     }
 
-    fn interact(&mut self, breaking: bool) -> Result<BlockEdit, Box<dyn std::error::Error>> {
+    pub(crate) fn interact(
+        &mut self,
+        breaking: bool,
+    ) -> Result<BlockEdit, Box<dyn std::error::Error>> {
         let trace = std::env::var_os("BETA_TRACE_EDIT_TIMING").is_some();
         let edit_start = trace.then(Instant::now);
         self.update_aimed_target();

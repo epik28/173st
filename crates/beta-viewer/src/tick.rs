@@ -3,7 +3,7 @@ impl App {
     /// One 20 Hz weather and world-clock tick. The accepted
     /// `WeatherState::tick` is driven from persisted level fields; a
     /// transition is logged once, and nothing is written to the save.
-    fn tick_weather(&mut self) {
+    pub(crate) fn tick_weather(&mut self) {
         let before = *self.weather_runtime.state();
         let after = self.weather_runtime.tick();
         let world_time = self.weather_runtime.world_time();
@@ -34,7 +34,7 @@ impl App {
     /// One client-player portal contact tick: native `timeInPortal`
     /// accumulation/decay, with `portal.trigger`/`portal.travel` logged as
     /// events. There is no dimension switch.
-    fn tick_portal_contact(&mut self) {
+    pub(crate) fn tick_portal_contact(&mut self) {
         let bbox = self.controller.state.bbox;
         let contact = {
             let block_scene = &self.block_scene;
@@ -67,7 +67,7 @@ impl App {
     /// edits; the untouched fluid loop keeps its earlier slot in the
     /// frame. A random pass whose active set is not fully loaded is
     /// skipped whole by the runtime and logged via `note_random_report`.
-    fn tick_world(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+    pub(crate) fn tick_world(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         let player_position = self.controller.state.position;
         let player_chunk = (
             split_block_coord(player_position[0].floor() as i32).0,
@@ -257,7 +257,7 @@ impl App {
         Ok(())
     }
 
-    fn publish_natural_block(
+    pub(crate) fn publish_natural_block(
         &mut self,
         position: (i32, i32, i32),
         id: u8,
@@ -332,7 +332,7 @@ impl App {
     /// pressure plates under the player, then publish the outcome.
     /// Called from `frame` after the fluid steps and before the unified
     /// grass/random tick.
-    fn tick_redstone(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+    pub(crate) fn tick_redstone(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         let outcome = self
             .redstone_runtime
             .tick(&self.block_scene, Some(self.controller.state.bbox))
@@ -366,7 +366,7 @@ impl App {
     /// required redstone torch 75<->76 toggle (emission 0 <-> 7) and
     /// repeater 93<->94 (emission 0 <-> 9). A transaction that changed
     /// no cell publishes nothing.
-    fn publish_redstone_outcome(
+    pub(crate) fn publish_redstone_outcome(
         &mut self,
         outcome: redstone_runtime::RedstoneOutcome,
     ) -> Result<(), Box<dyn std::error::Error>> {
@@ -424,7 +424,7 @@ impl App {
     /// Publish one handled activation click (lever/button/repeater/
     /// dispenser/door) as a `BlockEdit`. A click that changed no cell
     /// — the iron door no-op — reports handled without a rebuild.
-    fn redstone_click_edit(
+    pub(crate) fn redstone_click_edit(
         &mut self,
         hit: BlockHit,
         outcome: redstone_runtime::RedstoneOutcome,
@@ -467,7 +467,7 @@ impl App {
         Ok(edit)
     }
 
-    fn fluid_step_cells(&self) -> BTreeMap<FluidPos, FluidCell> {
+    pub(crate) fn fluid_step_cells(&self) -> BTreeMap<FluidPos, FluidCell> {
         let next_time = self.fluid_runtime.world_time().saturating_add(1);
         let mut positions = std::collections::BTreeSet::new();
         for tick in self.fluid_runtime.queue() {
@@ -497,7 +497,7 @@ impl App {
             .collect()
     }
 
-    fn fluid_seed_cells(
+    pub(crate) fn fluid_seed_cells(
         &self,
         action: CapturedFluidSeedAction,
     ) -> Result<BTreeMap<FluidPos, FluidCell>, beta_core::fluids::FluidError> {
@@ -551,7 +551,7 @@ impl App {
             .collect())
     }
 
-    fn tick_fluid(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+    pub(crate) fn tick_fluid(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         let cells = self.fluid_step_cells();
         let mut next_runtime = self.fluid_runtime.clone();
         let result = next_runtime.step(cells.clone())?;
@@ -566,7 +566,7 @@ impl App {
         Ok(())
     }
 
-    fn publish_fluid_result(
+    pub(crate) fn publish_fluid_result(
         &mut self,
         result: &FluidTickResult,
         changed: &std::collections::BTreeSet<FluidPos>,
@@ -676,5 +676,67 @@ impl App {
         self.rebuild_dirty_chunks(&dirty, next_block_scene, next_scene_chunks)?;
         self.aimed_hit = None;
         Ok(())
+    }
+
+    /// Log a skipped random pass once per skip streak (the 20 Hz loop
+    /// would otherwise repeat the same warning every tick) and reset the
+    /// streak when a full pass runs.
+    pub(crate) fn note_random_report(&mut self, report: &tick_runtime::TickReport) {
+        match report.random {
+            tick_runtime::RandomReport::SkippedUnloaded { chunk_x, chunk_z }
+                if !self.tick_random_skip_logged =>
+            {
+                log_warn!(
+                    "viewer.ticks",
+                    "random tick pass skipped: active chunk ({chunk_x},{chunk_z}) is not loaded; scheduled pump still ran"
+                );
+                self.tick_random_skip_logged = true;
+            }
+            tick_runtime::RandomReport::Completed { .. } => {
+                self.tick_random_skip_logged = false;
+            }
+            _ => {}
+        }
+    }
+
+    /// Native neighbour scheduling for sand/gravel after a player edit:
+    /// schedule a changed sand/gravel cell itself and any sand/gravel
+    /// directly above a changed cell (the cell whose support may have
+    /// moved). Runs after the edit has been published; queue errors are
+    /// logged and never fail the already-applied edit.
+    pub(crate) fn schedule_sand_after_edit(&mut self, changed: &[(i32, i32, i32)]) {
+        let delay = i32::from(beta_core::sand_fall::native_schedule_delay());
+        let mut targets = BTreeSet::new();
+        for &(x, y, z) in changed {
+            if let Ok(Some(block)) = self.block_scene.block(x, y, z)
+                && matches!(block.id, 12 | 13)
+            {
+                targets.insert(((x, y, z), block.id));
+            }
+            if let Some(above_y) = y.checked_add(1)
+                && let Ok(Some(block)) = self.block_scene.block(x, above_y, z)
+                && matches!(block.id, 12 | 13)
+            {
+                targets.insert(((x, above_y, z), block.id));
+            }
+        }
+        for (position, id) in targets {
+            let area_loaded = scene_area_loaded(&self.block_scene, position, 8);
+            let world_block = self
+                .block_scene
+                .block(position.0, position.1, position.2)
+                .ok()
+                .flatten()
+                .map_or(0, |block| block.id);
+            if let Err(error) =
+                self.tick_runtime
+                    .schedule(position, id, delay, area_loaded, world_block)
+            {
+                log_warn!(
+                    "viewer.ticks",
+                    "sand schedule after edit at {position:?} rejected: {error}"
+                );
+            }
+        }
     }
 }
