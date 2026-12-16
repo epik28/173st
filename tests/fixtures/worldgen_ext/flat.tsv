@@ -1,0 +1,9 @@
+WORLDGEN_EXT_FLAT	1	af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c	supported=false
+WORLD_TYPE	-1	wd	xa.a(-1)	nether
+WORLD_TYPE	0	rh	xa.a(0)	normal
+WORLD_TYPE	1	ay	xa.a(1)	large_biomes
+WORLD_TYPE	2	-	xa.a(2)	absent
+PROVIDER	-1	wd	qn	wd.b()
+PROVIDER	0	rh	yf	xa.b()
+PROVIDER	1	ay	jd	ay.b()
+CLASS_SHA256	qn	aeb19db6852f0c77ce3593242ca056296350bc0949aeee8450de389a295202fc
