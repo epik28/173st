@@ -1,14 +1,14 @@
 //! Bounded relight engine and native light propagation.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    chunk::split_block_coord,
+    chunk::{BlockData, split_block_coord},
     light_queue_model::{Queue, Region},
 };
 
 use super::raycast::chunk_neighbor_offsets;
-use super::{BlockScene, MAX_RELIGHT_CELLS, RelightError, RelightResult};
+use super::{BlockError, BlockScene, MAX_RELIGHT_CELLS, RelightError, RelightResult};
 
 impl BlockScene {
     /// Recomputes bounded block and sky light in the already loaded scene by
@@ -49,11 +49,11 @@ impl BlockScene {
                 queue: Queue::default(),
                 written: BTreeSet::new(),
                 unloaded: Vec::new(),
-                changed,
+                changed_cells: BTreeSet::from([changed]),
                 visited: 0,
                 max_visited: max_visited_cells,
             };
-            engine.submit_edit()?;
+            engine.submit_edit(changed)?;
             engine.drain()?;
             (engine.written, engine.unloaded)
         };
@@ -93,6 +93,155 @@ impl BlockScene {
             unloaded_neighbors: unloaded,
         })
     }
+
+    /// Applies a whole packet of block-state edits and relights once.
+    ///
+    /// Each edit is `((x, y, z), id, metadata)`; the light nibbles already
+    /// stored at the edited cell are preserved, exactly as a caller doing
+    /// `apply_block_states` with a value derived from the current cell would.
+    /// All edits are validated and applied to a single candidate clone, the
+    /// native light queue is then seeded from every edited cell (in input
+    /// order) and drained once, and the candidate is published only on
+    /// success. Any error -- an invalid queue limit, an empty packet, a
+    /// duplicate or unloaded coordinate, an exhausted revision, an invalid
+    /// material, or an exceeded cell/queue budget -- leaves this scene,
+    /// including its revision, unchanged.
+    ///
+    /// `max_visited_cells` is the budget for the whole packet and must lie
+    /// in `1..=MAX_RELIGHT_CELLS`, as for [`BlockScene::relight`]. The
+    /// returned [`RelightResult`] reports the first edited cell in
+    /// `changed`, the net light changes against the pre-packet scene in
+    /// `light_updates`, and the union of the edited chunks with every chunk
+    /// a net-changed light cell can be sampled by in `dirty_chunks` (the
+    /// single-edit [`BlockScene::relight`] formula, generalized). A packet
+    /// that changes at least one block advances the revision by exactly one;
+    /// a packet of already-current states relights without advancing it,
+    /// mirroring `apply_block_states` followed by `relight`.
+    pub fn apply_edits_and_relight<F>(
+        &mut self,
+        edits: &[((i32, i32, i32), u8, u8)],
+        max_visited_cells: usize,
+        material: F,
+    ) -> Result<RelightResult, RelightError>
+    where
+        F: Fn(u8, u8) -> (u8, u8),
+    {
+        if !(1..=MAX_RELIGHT_CELLS).contains(&max_visited_cells) {
+            return Err(RelightError::InvalidQueueLimit);
+        }
+        if edits.is_empty() {
+            return Err(RelightError::InvalidCoordinate);
+        }
+        let next_revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(RelightError::from(BlockError::RevisionExhausted))?;
+        // Validate every edit against the pre-packet scene and resolve the
+        // full BlockData (preserving stored light nibbles) before cloning,
+        // mirroring the validation order of `apply_block_states`.
+        let mut seen = BTreeSet::new();
+        let mut updates: Vec<((i32, i32, i32), BlockData)> = Vec::with_capacity(edits.len());
+        for &((x, y, z), id, metadata) in edits {
+            if !seen.insert((x, y, z)) {
+                return Err(BlockError::DuplicateBlockUpdate { x, y, z }.into());
+            }
+            let current = self
+                .block(x, y, z)?
+                .ok_or(BlockError::TargetUnloaded { x, y, z })?;
+            let mut value = current;
+            value.id = id;
+            value.metadata = metadata;
+            updates.push(((x, y, z), value));
+        }
+        // The one candidate clone for the whole packet. `self` stays intact
+        // until publication and serves as the pre-packet snapshot for the
+        // net light diff, so no second snapshot clone is needed.
+        let mut next = self.clone();
+        let mut any_changed = false;
+        for &((x, y, z), value) in &updates {
+            let current = next
+                .block(x, y, z)?
+                .ok_or(BlockError::TargetUnloaded { x, y, z })?;
+            if current == value {
+                continue;
+            }
+            next.revision = self.revision;
+            next.set_block(x, y, z, value)?;
+            any_changed = true;
+        }
+        next.revision = if any_changed {
+            next_revision
+        } else {
+            self.revision
+        };
+        let changed_cells: Vec<(i32, i32, i32)> = edits.iter().map(|edit| edit.0).collect();
+        let (written, unloaded) = {
+            let mut engine = RelightEngine {
+                scene: &mut next,
+                material: &material,
+                heights: std::collections::HashMap::new(),
+                queue: Queue::default(),
+                written: BTreeSet::new(),
+                unloaded: Vec::new(),
+                changed_cells: changed_cells.iter().copied().collect(),
+                visited: 0,
+                max_visited: max_visited_cells,
+            };
+            // Seed each edit exactly as a single relight would, except that
+            // the wide 3x3-column base sweep is submitted only for footprint
+            // columns no earlier edit in this packet has covered yet:
+            // overlapping packets (the population case) would otherwise
+            // re-sweep the same columns once per edit. The union of swept
+            // columns is unchanged; the per-edit height, point and
+            // neighbourhood submissions below are not deduplicated.
+            let mut covered_columns: BTreeSet<(i32, i32)> = BTreeSet::new();
+            for &changed in &changed_cells {
+                engine.submit_fresh_base(changed, &mut covered_columns)?;
+                engine.submit_edit_rest(changed)?;
+            }
+            engine.drain()?;
+            (engine.written, engine.unloaded)
+        };
+        let mut light_updates = Vec::new();
+        for &(x, y, z) in &written {
+            let before = self.block(x, y, z)?;
+            let after = next.block(x, y, z)?;
+            if let (Some(before), Some(after)) = (before, after)
+                && (before.block_light, before.sky_light) != (after.block_light, after.sky_light)
+            {
+                light_updates.push(((x, y, z), after.block_light, after.sky_light));
+            }
+        }
+        let mut dirty: Vec<(i32, i32)> = changed_cells
+            .iter()
+            .map(|&(x, _, z)| (x >> 4, z >> 4))
+            .collect();
+        for &((x, _, z), _, _) in &light_updates {
+            let (cx, lx) = split_block_coord(x);
+            let (cz, lz) = split_block_coord(z);
+            for dx in chunk_neighbor_offsets(lx) {
+                for dz in chunk_neighbor_offsets(lz) {
+                    let key = (cx + dx, cz + dz);
+                    if next.chunks.contains_key(&key) {
+                        dirty.push(key);
+                    }
+                }
+            }
+        }
+        dirty.sort_unstable();
+        dirty.dedup();
+        let mut unloaded = unloaded;
+        unloaded.sort_unstable();
+        unloaded.dedup();
+        let changed = changed_cells[0];
+        *self = next;
+        Ok(RelightResult {
+            changed,
+            light_updates,
+            dirty_chunks: dirty,
+            unloaded_neighbors: unloaded,
+        })
+    }
 }
 
 /// Native `fd.C`/`fd.j` queue limit: the original clears the list above one
@@ -123,7 +272,9 @@ struct RelightEngine<'a, F> {
     /// Cells whose nibble was written; the final diff filters no-ops.
     written: BTreeSet<(i32, i32, i32)>,
     unloaded: Vec<(i32, i32, i32)>,
-    changed: (i32, i32, i32),
+    /// Every cell submitted to this drain; side-neighbour reporting for
+    /// skipped unloaded columns is relative to any of them.
+    changed_cells: BTreeSet<(i32, i32, i32)>,
     visited: usize,
     max_visited: usize,
 }
@@ -301,16 +452,87 @@ where
     /// The enqueue/st.a side of one native block change, reconstructed from
     /// the edited scene: `lm.a` height-map update, point regions, `lm.c`
     /// neighbour height refresh and the capture driver's 3x3x3 settle region.
-    fn submit_edit(&mut self) -> Result<(), RelightError> {
-        let (x, y, z) = self.changed;
-        // The probes submit a wide 3x3 column region for the no-edit sparse
-        // case; keep that region as the base of every native edit as well.
+    fn submit_edit(&mut self, changed: (i32, i32, i32)) -> Result<(), RelightError> {
+        self.submit_base(changed)?;
+        self.submit_edit_rest(changed)
+    }
+
+    /// The wide 3x3 column base region every native edit starts from. The
+    /// probes submit it for the no-edit sparse case as well, so it is kept
+    /// as the base of every edit.
+    fn submit_base(&mut self, changed: (i32, i32, i32)) -> Result<(), RelightError> {
+        let (x, _, z) = changed;
         self.enqueue(
             true,
             [x.wrapping_sub(1), 0, z.wrapping_sub(1)],
             [x.wrapping_add(1), 127, z.wrapping_add(1)],
             true,
-        )?;
+        )
+    }
+
+    /// Batched variant of [`RelightEngine::submit_base`]: enqueue base
+    /// regions only for the footprint columns of `changed` that no earlier
+    /// edit of the packet has covered, grouping each row of fresh columns
+    /// into one region. The middle column of a fresh run can fall into an
+    /// unloaded chunk (where `enqueue` would silently drop the run), so
+    /// such a run falls back to the full per-edit base region, whose middle
+    /// is the edited -- always loaded -- cell.
+    fn submit_fresh_base(
+        &mut self,
+        changed: (i32, i32, i32),
+        covered_columns: &mut BTreeSet<(i32, i32)>,
+    ) -> Result<(), RelightError> {
+        let (x, _, z) = changed;
+        let mut fresh_by_row: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
+        for dz in [-1, 0, 1] {
+            for dx in [-1, 0, 1] {
+                let column = (x.wrapping_add(dx), z.wrapping_add(dz));
+                if covered_columns.insert(column) {
+                    fresh_by_row.entry(column.1).or_default().push(column.0);
+                }
+            }
+        }
+        let mut needs_fallback = false;
+        for (row_z, mut xs) in fresh_by_row {
+            xs.sort_unstable();
+            let mut run_start = xs[0];
+            let mut previous = xs[0];
+            for &column_x in &xs[1..] {
+                if column_x == previous.wrapping_add(1) {
+                    previous = column_x;
+                    continue;
+                }
+                if !self.enqueue_base_run(run_start, previous, row_z)? {
+                    needs_fallback = true;
+                }
+                run_start = column_x;
+                previous = column_x;
+            }
+            if !self.enqueue_base_run(run_start, previous, row_z)? {
+                needs_fallback = true;
+            }
+        }
+        if needs_fallback {
+            self.submit_base(changed)?;
+        }
+        Ok(())
+    }
+
+    /// Enqueues one fresh base run; returns false when the run's middle
+    /// column is in an unloaded chunk and the native queue would drop it.
+    fn enqueue_base_run(&mut self, min_x: i32, max_x: i32, z: i32) -> Result<bool, RelightError> {
+        let middle_x = min_x.wrapping_add(max_x) / 2;
+        if !self.chunk_loaded(middle_x >> 4, z >> 4) {
+            return Ok(false);
+        }
+        self.enqueue(true, [min_x, 0, z], [max_x, 127, z], true)?;
+        Ok(true)
+    }
+
+    /// Everything [`RelightEngine::submit_edit`] submits after the base
+    /// region, shared by the single and batched paths.
+    fn submit_edit_rest(&mut self, changed: (i32, i32, i32)) -> Result<(), RelightError> {
+        let (x, y, z) = changed;
         let block = self
             .scene
             .block(x, y, z)
@@ -514,10 +736,18 @@ where
     }
 
     fn is_changed_side_neighbor(&self, x: i32, y: i32, z: i32) -> bool {
-        let dx = i64::from(x) - i64::from(self.changed.0);
-        let dy = i64::from(y) - i64::from(self.changed.1);
-        let dz = i64::from(z) - i64::from(self.changed.2);
-        dx.abs() + dz.abs() == 1 && dy.abs() <= 1
+        // A changed cell sits one step away in x or z and at most one step
+        // away in y; enumerating those candidates keeps this independent of
+        // how many cells were submitted to the drain.
+        let side_neighbors = [
+            (x.wrapping_sub(1), z),
+            (x.wrapping_add(1), z),
+            (x, z.wrapping_sub(1)),
+            (x, z.wrapping_add(1)),
+        ];
+        side_neighbors
+            .into_iter()
+            .any(|(cx, cz)| (y - 1..=y + 1).any(|cy| self.changed_cells.contains(&(cx, cy, cz))))
     }
 
     fn process_cell(
