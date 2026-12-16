@@ -9086,6 +9086,39 @@ cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
   (см. ниже).
 - `crates/beta-view/src/view/mod.rs` — одна строка `pub mod block_registry;`
   и `pub use block_registry::*;`.
+## PRESENT-008-C01/A01 — F3 debug overlay (эта сессия)
+
+- Задача: `PRESENT-008` (C01 audit + A01 реализация; C02 не выполнялся). Worktree
+  `/home/andrew/173st/present008-a01`, ветка `agents/present008-a01`, база
+  `64a3aac`. Модель SubQ Savant 1.4 Free (opencode), без делегирования. Чужие
+  worktree/refs/status не трогались; `docs/tasks/status/agy.json` не менялся.
+  `config/local.toml` присутствует; JAR только читался (`javap`/`unzip` во
+  временный каталог), ничего из него не скопировано в Git.
+- **SHA коммита с кодом/тестами: `9e425816a540c6f00888f480a825efd7982ea78f`**
+  (`PRESENT-008-C01/A01: F3 debug overlay audit and native render model`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится из HEAD.
+- Прочитаны: `docs/tasks/PRESENT-008.md`, `docs/tasks/PRESENT-001.md` (P4c там
+  нет), `docs/tasks/PRESENT-004.md` §P4c (факты на самом деле там),
+  `AGENTS.md`, `docs/workflow.md`, `docs/parity-testing.md`,
+  `docs/handoffs/agy.md`, `hud_overlay.rs`/`hud_p4d_audit.py` как образец
+  oracle-стиля, `client_ui_audit.py`-конвенции не переоткрывались.
+
+### Файлы
+
+- `tools/oracle/f3_p4c_audit.py` (новый) — верификатор: JAR SHA/размер,
+  15 class-хешей, 2 font-ресурса, точные javap-evidence и полный порядок 235
+  инструкций блока `uq.a(FZII)V` offsets 1135..1645, строгий разбор таблиц,
+  JVM-проба форматирования, PNG-декодер font/default.png, `--write`.
+- `tests/fixtures/f3_p4c/{lines.tsv,values.tsv,facing.tsv,formats.tsv,font.tsv,audit.json,provenance.md}`
+  (новые) — только хеши и числовые трассы.
+- `tests/python/test_f3_p4c_audit.py` (новый) — 38 mutation/guard-тестов.
+- `crates/beta-viewer/src/debug_overlay.rs` (новый) — модель нативного экрана,
+  Java-форматирование, facing, font metrics, вершины текста, F3-состояние,
+  19 unit-тестов.
+- `crates/beta-viewer/src/main.rs` — одна строка `mod debug_overlay;`.
+- `crates/beta-viewer/src/input.rs` — F3-toggle после экранных веток.
+- `crates/beta-viewer/src/frame.rs` — минимальная проводка отрисовки.
+- `crates/beta-viewer/src/gpu.rs`/`init.rs` — см. «Отступление о владении».
 - этот handoff.
 
 ### Отступление о владении
@@ -9161,6 +9194,74 @@ cargo test --locked --offline -p beta-view -p beta-viewer --all-targets
     beta-viewer lib 182; bin 338 passed / 3 ignored; все integration targets ok,
     0 failed
 cargo clippy --locked --offline -p beta-view -p beta-viewer --all-targets -- -D warnings
+Карточка называет `main.rs`/`frame.rs`, но в текущем модульном дереве GPU-буферы
+объявляются в `gpu.rs` и создаются в `init.rs`. Отрисовка текста требует своего
+буфера: существующие `count_*` малы (768 вершин против до ~16K у debug), а
+переиспользование чужих буферов после их draw в том же command encoder
+повредило бы уже закодированные вызовы. Поэтому добавлен один буфер
+`debug_text_vertex` (`MAX_VERTICES = 16384` × 28 байт): две аддитивные правки в
+`gpu.rs`/`init.rs`. Всё остальное — только назначенные файлы.
+
+Состояние F3 (включён/выключен, fps-счётчик) живёт в thread-local
+`debug_overlay`, как принятое `chunk_window`: это однопоточный event loop, и
+так не приходится добавлять поле в `App` и трогать `scene_loader.rs` (чужой).
+
+### Что сделано (C01)
+
+- `uq.a(FZII)V` подтверждён javap: gate `kv.B:Z`, `glPushMatrix`, ветка
+  `Minecraft.H > 0 → glTranslatef(0,32,0)`, 11 строк, `glPopMatrix` на 1645.
+  `Minecraft.H` в закреплённом JAR только инициализируется нулём.
+- Таблицы: `lines.tsv` (порядок, колонка, y, x, цвет, shadow, шаблон),
+  `values.tsv` (14 placeholder'ов с владельцем/выражением/типом),
+  `facing.tsv` (18 yaw-битов), `formats.tsv` (40 строк int/long/double),
+  `font.tsv` (256 нативных ширин + allowed).
+- Точный порядок: белые строки `y=2,12,22,32,42` x=2; memory
+  `y=2,12` x=`qq.a()-sj.a(text)-2`; `x/y/z/f` `y=64,72,80,88` x=2. Цвета
+  `0xFFFFFF` и `0xE0E0E0`; shadow есть у всех строк (смещение +1,+1, цвет
+  `(c&0xFF000000)|((c&0xFCFCFC)>>2)`).
+- `f:` = `in.b((double)(yaw*4.0F/360.0F)+0.5D)&3` с f32-промежуточным; `d2i`
+  сатурация, `i-1` с int-wrap: NaN→0, +Inf→3, -Inf→3.
+- `K` = `fps + " fps, " + dk.b + " chunk updates"` (Minecraft.run, раз в 1000 мс);
+  memory-арифметика `long` с точным порядком `used*100/max`,
+  `used/1024/1024`, `max/1024/1024`, `total*100/max`, `total/1024/1024`.
+- Ресурсы: `font/default.png` и `font.txt` с SHA-256/размерами; char widths
+  выводятся из пикселей нативно.
+- Guard-тесты: мутации каждой таблицы, class/evidence/instruction-order
+  мутации, стабильность JVM-пробы.
+
+### Что сделано (A01)
+
+- `DebugState`/`DebugValue`: известное значение или явный `Unavailable`
+  с причиной; рендерится как `?`, никогда не подменяется константой.
+- `DebugOverlay`: по умолчанию выключен (`kv.B` стартует false), F3
+  переключает; в `input.rs` toggle стоит после экранных веток, как нативно
+  (`Minecraft.k()` при открытом экране не обрабатывает F-клавиши).
+- Реальные значения в viewer: fps (счётчик раз в 1000 мс), `x/y/z` из
+  `controller.state.position` через Java-совместимый `Double.toString`,
+  `facing` из yaw, `ChunkCache:<loaded_chunks>`, memory из `/proc`
+  (см. ограничения).
+- Недоступные значения документированы: chunk updates, renderer-счётчики,
+  profiler, entity count. Строк biome/light/time/chunk-координат в b1.7.3 нет
+  вовсе (`audit.json` `absent_values`), поэтому они не выдуманы.
+- Отрисовка: тень и текст на строку, 28-байтные вершины `vs_hud_cube`
+  (position/uv/color) через `hud_cube_pipeline` + `font_bind`; цвет тени
+  нативный; глифы 7.99×7.99 нативной display list, advance = char width.
+- Невалидное состояние отклоняется до построения строк: пустая причина,
+  `maxMemory() <= 0` (нативное деление на ноль), отрицательные total/free,
+  `free > total`; при ошибке ничего не публикуется.
+
+### Команды и результаты (все в `/home/andrew/173st/present008-a01`)
+
+```text
+python3 tools/oracle/f3_p4c_audit.py --jar ../.local/minecraft/client-b1.7.3.jar
+  → PASS, exit 0 (15 class hashes, 2 font resources, debug evidence+order,
+    11 lines, 14 values, 18 facing rows, 40 Java format rows, 256 font rows)
+python3 -m unittest tests.python.test_f3_p4c_audit -v
+  → PASS, exit 0 (Ran 38 tests, OK)
+cargo test --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0 (39 targets, 684 passed, 0 failed, 3 ignored benchmarks;
+    debug_overlay: 19 тестов)
+cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
   → PASS, exit 0
 cargo fmt --all -- --check
   → PASS, exit 0
@@ -9391,6 +9492,35 @@ redstone-моделей, чтобы расширить домен без изм�
   `gc` только дописывает в конец и удаляет последний unit.
 - История чата — синглтон UI-потока, а не поле `App` (см. выше); сетевой чат
   в HUD не подключён.
+### Что доказано и что нет
+
+- Доказано из закреплённого JAR: хеши JAR/классов/ресурсов, дескрипторы и
+  полный порядок инструкций debug-блока, тексты/шаблоны строк, позиции, цвета,
+  shadow, выравнивание вправо, facing-выражение, memory-арифметика, обновление `K`.
+- `lines.tsv`/`values.tsv`/`facing.tsv`/`formats.tsv`/`font.tsv` —
+  bytecode-derived таблицы, **не** native numeric capture: блок рисует через
+  font display lists и читает `Runtime`, GL-free точки входа нет. Единственный
+  исполняемый эталон — закреплённый JDK для `javap` и формата чисел.
+- Rust-тесты сверяют модель с фикстурами побитово (Java-строки, facing,
+  шаблоны строк, x правой колонки по width, геометрию глифов).
+
+### Ограничения
+
+- Нет pixel parity и нет GPU-снимка debug-текста; проверка численная (state и
+  text bits). Xvfb smoke не запускался (C02).
+- JDK 17 `Double.toString` не всегда самый короткий (`4.9E-324`, часть
+  больших magnitude): Rust-форматтер следует спецификации `Double.toString`,
+  а закреплённый корпус избегает известных расходящихся значений. Позиции
+  игрока никогда не субнормальны.
+- Memory-строки: JVM heap-счётчиков в native-процессе не существует; viewer
+  подставляет реальное состояние процесса (`MemTotal` как max, RSS как total,
+  free=0) — это документированное отображение, а не JVM-семантика.
+- Строки renderer/profiler/entity count/chunk updates показываются как `?`:
+  viewer не моделирует эти подсистемы; биом/свет/время в b1.7.3 не выводятся.
+- F3 игнорирует auto-repeat (в LWJGL 2 нативное удержание переключало бы
+  многократно); при открытом экране F3 не переключает, как нативно.
+- Debug-текст рисуется поверх экранов контейнеров (у viewer один HUD-pass;
+  нативно экран рисуется позже). Только GUI scale из закреплённой настройки.
 - Проверялся только закреплённый client JAR, Linux/amd64, JDK 17.
 
 ### Следующий шаг
@@ -9400,3 +9530,11 @@ handoff, прогнать обе Python-команды, `cargo test/clippy/fmt` 
 --check`, сверить неизменность принятых HUD/menu/inventory фикстур. Отдельной
 карточкой при желании: собственный chat-pipeline с RGBA-вершиной, чтобы
 рисовать fade-alpha и фон; сейчас это только числовая модель.
+C02: принять `9e425816a540c6f00888f480a825efd7982ea78f` и этот handoff,
+прогнать `python3 tools/oracle/f3_p4c_audit.py --jar ...`,
+`python3 -m unittest tests.python.test_f3_p4c_audit -v`,
+`cargo test --locked --offline -p beta-viewer --all-targets`,
+clippy `-D warnings`, `cargo fmt --check`, `git diff --check` и Xvfb smoke
+с нажатием F3 (строки видны, F3 выключает). Возможная отдельная карточка:
+вынести F3-состояние из thread-local в поле `App` и добавить недостающие
+счётчики (chunk updates, entity count), чтобы убрать `?`-строки.
