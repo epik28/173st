@@ -1,5 +1,146 @@
 # Отчёт Gemini / agy
 
+## REDSTONE-RENDER-002-A01 (C01+A01) — neighbour-корпус redstone и проводка в реестр (эта сессия)
+
+- Задача: `REDSTONE-RENDER-002` целиком (C01 oracle + A01 Rust; C02 не выполнялся).
+  Worktree `/home/andrew/173st/redstone-render-a02`, ветка
+  `agents/redstone-render-a02`, база `0529a9d`. Модель SubQ Savant 1.4 Free
+  (opencode), без делегирования. Чужие worktree/refs/status не трогались;
+  `docs/tasks/status/agy.json` не менялся (вне владения). `config/local.toml`
+  присутствует; JAR только читался.
+- **SHA коммита с кодом/тестами: `698f6057445a97f6b5190adc9ccba0e9d16aa941`**
+  (`REDSTONE-RENDER-002: neighbour-rich corpus and redstone registry routes`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится из HEAD.
+- Прочитаны полностью: `docs/tasks/REDSTONE-RENDER-002.md`,
+  `docs/tasks/REDSTONE-RENDER-001.md`, `AGENTS.md`, `docs/workflow.md`,
+  `docs/parity-testing.md`, `docs/handoffs/agy.md`.
+
+### Файлы
+
+- `tools/oracle/src/RedstoneRender002Oracle.java` (новый) — v2-захват
+  `cv.b(uu,int,int,int)` на synthetic `xp`-proxy; сцены читаются из
+  `input.tsv`; полные raw `nw.g` записи.
+- `tests/fixtures/redstone_render_002/{input.tsv,native.tsv,audit.json,provenance.md}`
+  — 232 сцены, 10212 вершин, два идентичных JVM-прогона в audit.
+- `tools/oracle/redstone_render_corpus.py` (новый) — offline-проверка v1
+  (через замороженный `tests/python/test_redstone_render_corpus.py`) и v2
+  (`--v2`), live-захват `--v2 --live --write` с обязательным совпадением
+  двух прогонов.
+- `tests/python/test_redstone_render_002_corpus.py` (новый) — 14 тестов:
+  строгий разбор, pins, мутации, live-тест под env.
+- `crates/beta-view/src/redstone.rs` (аддитивно) — `NeighborBlock`,
+  `RedstoneNeighbors`, `wire_connections`, `render_with_neighbors`,
+  `WIRE_SOFT[16]`, delay-сдвиг повторителя, culling граничных квадов.
+- `crates/beta-view/src/view/block_registry.rs` — metadata-домены/маршруты
+  Redstone для 29/33/34/36/54/55/69/77/93/94; `MetadataDomain::from_mask`/
+  `union`.
+- `crates/beta-view/src/view/scene.rs` — только построение 6-осевого контекста
+  соседей для Redstone-модели и вызов `render_with_neighbors`.
+- `crates/beta-view/src/view/tests/registry.rs` —
+  обновлённые домены + scene-тест контекста провода.
+- `crates/beta-view/tests/redstone_002.rs` (новый) — побитовое воспроизведение
+  всего v2-корпуса, mask-логика, неполный контекст, атомарные отказы.
+
+### Отступление о владении (RedstoneRenderOracle.java)
+
+`RedstoneRenderOracle.java` **не изменён**: принятый корпус
+`redstone_render` пинит SHA этого исходника в `audit.json`
+(`oracle_source_sha256`), поэтому любая правка файла нарушила бы требование
+«accepted corpus must not change». v2-захват вынесен в отдельный
+`RedstoneRender002Oracle.java` с тем же механизмом; v1-корпус и его оракул
+побайтово прежние (проверено `git status`/`git diff`).
+
+### Что сделано (C01)
+
+- `input.tsv` — авторитетный список сцен: `name`, block, metadata и явные
+  клетки соседей `SIDE=id:meta` (`N,E,S,W,U,D`; отсутствующая сторона = воздух;
+  пол всегда задан явно `D=1:0`). Покрыто: провод 55 (все 16 soft-масок, все
+  16 масок непрозрачных соседей, смешанные, повторители по/против направления,
+  стекло, цвета по мете); lever 69 и button 77 (meta 0..6 и по одному
+  непрозрачному соседу на каждую из 6 сторон для 1..6); повторители 93/94
+  (meta 0..15 — направление и задержка, плюс непрозрачные соседи); поршни
+  33/29 (0..5,8..13 и culling на все стороны для трёх ориентаций), головы
+  34/36, сундук 54 (0..3, изоляция).
+- Два независимых JVM-прогона совпали побайтово; JAR/19 классов закреплены
+  SHA-256 в заголовке и audit.
+- Провод: геометрия зависит только от soft-маски (сосед-провод или
+  повторитель, смотрящий в эту сторону); непрозрачные соединения меняют
+  только логическую маску `sm.e`, но не вершины. Это доказано всеми 16×2
+  сценами и смешанными.
+
+### Что сделано (A01)
+
+- Маска провода вычисляется детерминированно: север/восток/юг/запад, для
+  каждой стороны — провод 55, непрозрачный куб или повторитель 93/94 с
+  `jj.b[meta & 3] == side` (нативные номера сторон: south 0, west 1, north 2,
+  east 3).
+- `render_with_neighbors` воспроизводит корпус: провод по `WIRE_SOFT[16]`
+  с цветом `WIRE_COLORS[meta]` и белым overlay; повторители 93/94 по
+  направлению `meta & 3` с delay-сдвигом `meta >> 2` (квады 4..8, 0.125 на
+  шаг) и v-сдвигом для 94; culling граничных квадов против непрозрачного
+  соседа для lever/button/piston/head (сундук, повторитель, провод и пустой
+  moving piston 36 сохраняют снятую геометрию).
+- `Scene::mesh` собирает контекст из загруженных чанков; незагруженный сосед
+  = воздух (`Scene::block` уже так делает), паники нет.
+- Реестр: 55/93/94 — `ALL`, 69/77 — `0..=6`, 34/36 — `0..=5`, 29/33 — `0..5 ∪
+  8..13`, 54 остаётся `0..3`. Вне домена блок атомарно `Unsupported`
+  (существующий guard до модели). Сундук 54 и moving piston 36 остаются
+  подключёнными.
+
+### Команды и результаты (все в `/home/andrew/173st/redstone-render-a02`)
+
+```text
+python3 tools/oracle/redstone_render_corpus.py --v2
+  → PASS: 232 cases, 10212 vertices, native_sha256 7f027bbd…f06a8f2e
+python3 tools/oracle/redstone_render_corpus.py        # v1 не изменился
+  → PASS: 188 cases, 4362 vertices, native_sha256 de3ce33a…f5c76ecc
+python3 -m unittest tests.python.test_redstone_render_002_corpus -v
+  → OK (14 tests, 1 skipped: live-тест под env)
+cargo test --locked --offline -p beta-view -p beta-viewer --all-targets
+  → PASS, exit 0 (все targets ok, 0 failed; tests/redstone_002.rs 4 passed;
+    tests/redstone.rs 3 passed; lib beta-view 101 passed; beta-viewer 366 passed
+    / 3 ignored)
+cargo clippy --locked --offline -p beta-view -p beta-viewer --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+git diff --check
+  → PASS, exit 0
+```
+
+`python3 tools/check.py` запускался до коммита: единственная ошибка
+`test_crafting_runner…` — «comparison is not bound to a clean committed Rust
+revision» из-за грязного дерева; после коммита повторён на чистом дереве (см.
+итог ниже).
+
+### Что доказано
+
+- Все 232 сцены v2 воспроизводятся Rust-моделью побитово (позиции, UV,
+  цвет): 10212 вершин, 0 расхождений.
+- v1-корпус не изменился и по-прежнему проходит.
+- Маска провода и culling проверены сценами с реальными соседями, а не только
+  изолированным блоком.
+- Metadata-домены реестра совпадают с доказанными состояниями; вне домена —
+  атомарно `Unsupported`.
+
+### Ограничения
+
+- Только геометрия/атрибуты вершин: без GPU/pixel parity, redstone-динамики,
+  питания, звука и item-иконок.
+- Сцены v2 — один блок в origin с явными соседями; произвольные комбинации вне
+  корпуса не заявлены (недоказанные состояния остаются `Unsupported`).
+- Culling сундука против непрозрачных соседей не моделируется: нативный
+  chest-renderer при отсечении фронтальной/боковых граней сдвигает UV
+  остальных, корпус это не пинит; сундук остаётся на принятой изоляции.
+- Один origin, fixed brightness 1.0, Linux/amd64, JDK 17.
+
+### Следующий шаг
+
+C02: принять `698f6057445a97f6b5190adc9ccba0e9d16aa941` и этот handoff,
+повторить `--v2`, unittest, `cargo test -p beta-view -p beta-viewer
+--all-targets`, clippy, fmt, `python3 tools/check.py`, `git diff --check` на
+чистом дереве и сверить неизменность v1-корпуса.
+
 ## WORLDGEN-EXT-001-A01 — LargeBiomes (`ay`/`jd`) в beta-core и ext-режим probe (эта сессия)
 
 - Задача: `WORLDGEN-EXT-001-A01` только (C02 не выполнялся). Worktree
