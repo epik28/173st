@@ -8700,3 +8700,137 @@ C02: `python3 tools/oracle/nether_corpus.py --live --write`,
 `python3 tools/check.py`, `cargo build --workspace --all-targets --locked --offline`
 плюс Xvfb smoke viewer. Координатору: принять
 `4eb571050cf40e31b2f390b09871224ab9c038d0` и этот handoff.
+
+## PRESENT-006-A01 — нативные HUD P4d оверлеи: портал, оттенок сна, popup предмета (эта сессия)
+
+- Задача: `PRESENT-006-A01` только (C02 не выполнялся). Worktree
+  `/home/andrew/173st/present006-a01`, ветка `agents/present006-a01`, база
+  `5659afe`. Модель SubQ Savant 1.4 Free (opencode), без делегирования. Чужие
+  worktree/refs/status не трогались; `docs/tasks/status/agy.json` не менялся.
+  `config/local.toml` присутствует; JAR только читался.
+- Предпосылка `PRESENT-006-C01` принята и не переоткрывалась: в этой ветке
+  лежат `404418d` (audit/fixtures/guard-тесты) и `1dce303` (handoff). Фикстуры
+  не изменялись, SHA-256 до и после работы:
+  `portal.tsv 60c41aa4d7016fd529999b147e33dffb0a3f71a7331b8e59c9c796db103ce5e8`,
+  `damage.tsv 3929e67f5f63d10e566338da476ffe90d25652e43ee46d9bd25e42d5e0069bb7`,
+  `item_name.tsv 8a7aa1ebf37d7a6d22cbb99ab477b8184891c03132a21fda49f27a7aed956b0a`,
+  `audit.json 1b1850cc2966865c43a4e6e3d7b3118461942b4dc0807ed7ad8c1060e257de7c`,
+  `provenance.md b35a12d8bf9a7ebe995eb37547f98174eaa7e7c1191bfd997132fe2c6eb019a2`.
+- **SHA коммита с кодом/тестами: `4e77eacae9af5e4c1c4843098a116c095e4878e6`**
+  (`PRESENT-006-A01: native HUD P4d overlay state and portal draw wiring`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится из HEAD.
+- Прочитаны полностью: `docs/tasks/PRESENT-006.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/parity-testing.md`, handoff `PRESENT-006-C01` в
+  `docs/handoffs/codex.md`, `tests/fixtures/hud_p4d/*`,
+  `tools/oracle/hud_p4d_audit.py`, `tests/python/test_hud_p4d_audit.py`,
+  `crates/beta-viewer/src/{hud_overlay,frame,main,init,gpu,render,hud,
+  inventory_screen,portal_runtime,scene_loader,lib}.rs`,
+  `crates/beta-view/src/portal.rs`; байткод `uq bb dc gs iz ix sn ls` сверялся
+  `javap -p -s -c` из закреплённого JAR.
+
+### Файлы
+
+- `crates/beta-viewer/src/hud_overlay.rs` (аддитивно) — P4d-модель:
+  `PortalOverlay`, `portal_alpha`, `TerrainUv`, `SleepTint`/`sleep_tint`,
+  `ItemNamePopup`/`item_name_popup`/`item_name_anchor`, `HotbarPopup`,
+  `P4dVertex`, `HudOverlayError` и raw-bits тесты против C01-таблиц.
+- `crates/beta-viewer/src/frame.rs` (минимальная проводка) — `p4d_portal_vertices`
+  и один draw портала в нативном порядке (после pumpkin blur, до hotbar);
+  два теста helper'а.
+- этот handoff. `main.rs` не изменялся (владелец другой пакет); `Cargo.toml`,
+  `Cargo.lock`, `shader.wgsl`, фикстуры и Python-инструменты не трогались.
+
+### Что сделано
+
+- `portal_alpha`: точный порядок `uq.b(FII)V` 0..21 в f32
+  (`f*=f; f*=f; f=f*0.8f+0.2f` при `f<1`, иначе `f`); константы 0.8f/0.2f
+  заданы битами (`3f4ccccd`/`3e4ccccd`).
+- `PortalOverlay { previous, current }` = `dc.C`/`dc.B`: `tick(in_portal)`
+  повторяет `dc.o()V` (`C=B`, затем `+0.0125f` с капом 1 либо `-0.05f` с
+  клампом 0), `interpolated_time(partial)` = `C+(B-C)*partial` в f32,
+  `alpha(partial)` = гейт `f>0` плюс `portal_alpha`, `vertices(...)` даёт
+  6 `P4dVertex` с цветом `(1,1,1,f)` и UV из `TerrainUv::from_tile`.
+- `TerrainUv::from_tile`: `u0=(bm%16)/16.0f`, `v0=(bm/16)/16.0f`,
+  `u1=(bm%16+1)/16.0f`, `v1=(bm/16+1)/16.0f`; тайл вне 16x16 отклоняется.
+- `SleepTint`/`sleep_tint`: точный `uq.a(FZII)V` 1069..1109
+  (`f=t/100.0f; if(f>1)f=1.0f-(t-100)/10.0f; alpha=(int)(220.0f*f);
+  color=(alpha<<24)|1052704`), Java f2i = Rust `as i32` в проверенном
+  диапазоне, `visible()` = нативный гейт `dc.P()>0`, `color_rgba()` = разбор
+  `ub.a`. Таймер ограничен достижимыми `0..=110`; отрицательный или больший
+  отклоняется до создания значения.
+- `ItemNamePopup`/`item_name_popup`: точный `uq.a(IIIF)V`
+  (`anim=(float)iz.b-partial`, `factor=1.0f+anim/5.0f`,
+  `scale=(1.0f/factor,(factor+1.0f)/2.0f)`, якорь `(x+8,y+12)` при
+  `x=width/2-90+20*slot+2`, `y=height-19`, целочисленное деление как в Java),
+  `transform`/`icon_rect`; `HotbarPopup` моделирует `iz.b` (40 при смене слота,
+  −1 за тик). `time` ограничен `0..=40`, partial — `[0,1]`, слот `0..=8`.
+- `P4dVertex` (32 байта, RGBA) — точная CPU-модель нативной вершины;
+  `OverlayVertex` (28 байт, RGB) не менялся.
+- Проводка: `p4d_portal_vertices` берёт `PortalRuntime::time_in_portal()`
+  (`dc.B`; `dc.C` runtime не хранит, поэтому `f=B`, то есть `partial=1`),
+  считает нативную alpha и рисует quad только при `alpha == 1.0` через
+  существующий `hud_cube_pipeline` + terrain bind. Это единственный
+  бит-точный случай: 28-байтная HUD-вершина не несёт alpha.
+
+### Сравнение с C01-таблицами (raw bits, без допусков)
+
+- `portal.tsv`: **6/6 строк** — `f` (текст = `to_bits`), `alpha_bits`,
+  `z_bits` (`PORTAL_QUAD_Z=-90.0d` = `c056800000000000`).
+- `damage.tsv`: **111/111 строк** `0..=110` — `factor_bits`, `alpha`,
+  `color_bits`; гейт `visible()` проверяется отдельно (строка 0 закрыта,
+  110 открыта при alpha 0).
+- `item_name.tsv`: **5/5 строк** — `partial_bits` (0), `anim_bits`, `pushed`,
+  `factor/scale_x/scale_y` bits (`-` при pushed=0), `anchor_x/anchor_y` bits.
+- Мутационный тест: младший бит каждой закреплённой alpha/scale должен
+  расходиться с таблицей. Ни одно значение фикстуры не ослаблено.
+
+### Команды и результаты (все в `/home/andrew/173st/present006-a01`)
+
+```text
+cargo test --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0 (lib 201 passed, 0 failed; bin 340 passed / 0 failed /
+    3 ignored; все integration/example targets ok, 0 failed; в lib
+    30 hud_overlay-тестов, из них 20 новых P4d)
+cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+git diff --check
+  → PASS, exit 0
+python3 tools/oracle/hud_p4d_audit.py --jar ../.local/minecraft/client-b1.7.3.jar
+  → PASS, exit 0 (pinned JAR, 8 P4d + 3 supporting class hashes, bytecode
+    evidence/instruction order, 6 portal + 111 sleep-tint + 5 item-name rows)
+python3 -m unittest tests.python.test_hud_p4d_audit -v
+  → PASS: Ran 36 tests ... OK
+```
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением).
+
+### Ограничения
+
+- GPU-проводка портала ограничена `alpha == 1.0`: фиксированные HUD-пайплайны
+  не имеют per-vertex alpha, а `init.rs`/`gpu.rs` вне владения карточки.
+  Плавное появление/затухание не рисуется (native рисует при `f>0`).
+- Оттенок сна не проведён: в `App` нет `SleepTimer` (нет модели сна, а
+  `main.rs` трогать запрещено), и нет solid-ARGB пайплайна с alpha-blend.
+  Реализованы и побитово проверены только state/вершины.
+- Popup предмета не проведён: у `Inventory`/`ItemStack` нет счётчика `iz.b`,
+  а новое поле `App` в этой карточке невозможно. При `anim=0` нативный путь
+  уже покрыт существующими hotbar icon/count/durability draw; `HotbarPopup`
+  и масштабный transform готовы для будущей проводки.
+- `dc.C` не хранится, поэтому интерполяция портала берётся при `partial=1`.
+- `P4dVertex` (RGBA) никуда не загружается: это CPU-модель нативной вершины.
+- Нет pixel parity: текстуры, blend-результат и глифы не сравнивались;
+  таблицы bytecode-derived, не native-замер. Диапазон вне `0..=110` для сна и
+  вне `0..=40` для popup отклоняется, а не воспроизводит Java overflow.
+- Только закреплённый client JAR, Linux/amd64, JDK 17.
+
+### Следующий шаг
+
+C02: принять `4e77eacae9af5e4c1c4843098a116c095e4878e6` и этот handoff, прогнать
+`cargo test --locked --offline -p beta-viewer --all-targets`, clippy
+`-D warnings`, `cargo fmt --check`, `git diff --check`, audit verifier и
+`python3 -m unittest tests.python.test_hud_p4d_audit -v`, подтвердить
+неизменность фикстур. Отдельная будущая карточка — per-vertex-alpha HUD
+пайплайн и поля `App` для SleepTimer/`iz.b`, после чего оттенок сна и popup
+подключаются без изменения уже проверенной математики.
