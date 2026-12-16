@@ -65,6 +65,70 @@ cargo test --locked --offline -p beta-view --all-targets
   → PASS, exit 0 (lib 83 passed / 0 failed; mob_model_probe 3 passed;
     остальные targets 0 passed; fluid-тесты: 5 passed, включая
     lava_native_fixture_all_vertices)
+## REDSTONE-RENDER-001-A01 — геометрия redstone-блоков в beta-view и probe корпуса (эта сессия)
+
+- Задача: `REDSTONE-RENDER-001-A01` только (C02 и регистрация parity-группы не
+  выполнялись; A02-проводка в viewer не делалась). Worktree
+  `/home/andrew/173st/redstone-render-a01`, ветка `agents/redstone-render-a01`.
+  Модель SubQ Savant 1.4 Free (opencode), без делегирования. Чужие
+  worktree/refs/status не трогались; `docs/tasks/status/agy.json` не менялся.
+  `config/local.toml` присутствует, JAR только читался через `javap`/`unzip`
+  во временный каталог.
+- Предпосылка `REDSTONE-RENDER-001-C01` принята и не переоткрывалась: handoff
+  Codex `c30fa16603afadfac54500931de709be5c9107b1`. Фикстуры не изменялись:
+  `native.tsv` `de3ce33a655164b58c55cce55e802f23e68c616255d465e876204a07e5c76ecc`,
+  `audit.json` `819d1f3b...`, `input.tsv` `c8656252...`; все три совпали с
+  пинами C01 до и после работы.
+- **SHA коммита с кодом/тестами: `d45862fcf48dc02ed1205f2f500e105fe87de619`**
+  (`REDSTONE-RENDER-001-A01: native redstone geometry module and corpus probe`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится из HEAD.
+
+### Файлы
+
+- `crates/beta-view/src/redstone.rs` (новый) — публичный `redstone`-модуль:
+  `render`/`render_at` (origin), `RedstoneMesh { rendered, vertices }`,
+  `RedstoneVertex`, `WireConnections`, `RedstoneError`.
+- `crates/beta-view/src/lib.rs` — ровно одна строка `pub mod redstone;`.
+- `crates/beta-view/examples/redstone_render_probe.rs` (новый) — probe:
+  читает `input.tsv` (тот же suite-протокол, что у C01-oracle'а), печатает
+  `case`/`vertex` записи в формате `native.tsv`.
+- `crates/beta-view/tests/redstone.rs` (новый) — побитовая сверка всех 188
+  кейсов с фрозен-фикстурой + negative-тесты.
+- этот handoff.
+
+### Что сделано
+
+- Модель каждого состояния — список native-квадов `A,B,C,D` (4 угла + UV на
+  угол + ARGB), которые native Tessellator разворачивает в 6 вершин
+  `A,B,C,A,C,D`. Все 727 квадов корпуса имеют ровно эту структуру (проверено
+  по всем 4362 вершинам), а последние два слова каждой вершины в корпусе
+  нулевые, поэтому probe печатает их как `00000000`.
+- Таблицы квадов взяты из замороженного C01-захвата и зафиксированы как
+  исходные 32-битные слова (`f32::from_bits`), без десятичных литералов:
+  wire 55 (формула: фиксированные углы, UV по маске соединений, 16 native
+  цветов по мете), torch 75/76 (76 = 75 со сдвигом v на одну текстурную
+  строку), lever 69 (meta 1..6), button 77 (1..6), repeater 93/94 (94 =
+  сдвиг v на строках факелов), piston 33/29 (meta 0..5,8..13), piston head
+  34 (0..5), dispenser 23 (0..5), chest 54 (0..3). Позиции хранятся
+  относительно origin блока.
+- `head-36-*`: native render type -1, `cv.b` возвращает `false` и не рисует
+  ни одной вершины; модуль возвращает `rendered: false` и пустой список для
+  meta 0..5, как закреплено в фикстуре.
+- Неподдержанное состояние — явная ошибка, не выдуманный куб:
+  `UnsupportedBlock(id)`, `InvalidMetadata { block, metadata }`,
+  `UnsupportedWireConnections(mask)`. Для wire поддержаны только
+  закреплённые маски `0, N, E, S, W, all` (0,1,2,4,8,15).
+- Probe парсит suite-строку (`ids=`, `wire=`, `torch=`, `lever=`, `button=`,
+  `repeater=`, `piston=`, `head=`, `dispenser=`, `chest=`) и генерирует кейсы
+  в том же порядке, что C01-oracle. Вывод буферизуется целиком: при поздней
+  ошибке stdout пуст, exit 2.
+
+### Команды и результаты (все в `/home/andrew/173st/redstone-render-a01`)
+
+```text
+cargo test --locked --offline -p beta-view --all-targets
+  → PASS, exit 0 (lib 89 passed; tests/redstone.rs 3 passed;
+    examples/mob_model_probe 3 passed; все targets ok, 0 failed)
 cargo clippy --locked --offline -p beta-view --all-targets -- -D warnings
   → PASS, exit 0
 cargo fmt --all -- --check
@@ -115,6 +179,52 @@ handoff, зарегистрировать группу `lava` в parity runner, 
 `cargo test --locked --offline -p beta-view -p beta-viewer --all-targets`,
 `python3 tools/check.py` и light/lava-регрессии. При необходимости подключить
 lava к `fluid_mesh` в `view/scene.rs` отдельной карточкой.
+cargo run --quiet --locked --offline -p beta-view --example redstone_render_probe -- \
+  tests/fixtures/redstone_render/input.tsv
+  → exit 0; 188 cases, 4362 vertices, 4550 case/vertex строк
+grep -v '^#' probe.tsv | cmp - <(grep -v '^#' native.tsv)
+  → RECORDS BYTE-IDENTICAL (4550/4550 строк, case и vertex вместе)
+```
+
+### Побайтовое сравнение
+
+- Все `case` и `vertex` строки probe'а побайтово равны строкам `native.tsv`:
+  188 заголовков кейсов (id, meta, rendered, count) и 4362 вершины по 8 слов.
+  Это же проверяет интеграционный тест `every_native_corpus_vertex_is_reproduced`
+  (плюс счётчики 188/4362).
+- Полный файл probe'а не равен `native.tsv` и не заявляется равным: probe не
+  печатает native header с пинами классов, `#bootstrap` и `#world_call`
+  счётчики прокси-мира (их Rust не исполняет и не должен выдумывать);
+  вместо `#native_calls` он печатает честный `#probe_calls
+  redstone::render_at=188 gl_draw=0 gl_flush=0 world_native_loads=0`.
+  Различаются только эти строки, начинающиеся с `#`.
+
+### Ограничения
+
+- Это native-captured таблицы закреплённого рендерера, а не независимая
+  реконструкция `RenderBlocks`; доказательство корректности — корпус C01 и
+  побитовый тест, а не понимание всех ветвей renderer'а.
+- Сцена корпуса: один блок, воздух вокруг, каменный пол снизу. Поэтому
+  neighbor-dependent culling стандартного куба (сундук, кнопка, диспенсер,
+  поршень, голова) зафиксирован только для этой сцены; в реальном мире
+  соседние сплошные блоки могут отсекать грани иначе. Wire-соединения
+  поддержаны только для закреплённых масок.
+- Яркость фиксирована значением корпуса (1.0); world-light/погода и
+  redstone-динамика не моделируются.
+- Модуль не подключён к `render.rs`/block-mapping viewer'а и не заменяет
+  существующую ветку `torch::append` для 75/76 в `scene.rs` — это A02.
+- Проверялся только закреплённый client JAR и Linux/amd64, JDK 17.
+
+### Следующий шаг
+
+A02: подключить `redstone` к `crates/beta-viewer/src/render.rs` и
+block-mapping только для доказанных состояний, при необходимости расширить
+набор соседних конфигураций новым C01-корпусом. C02: принять
+`d45862fcf48dc02ed1205f2f500e105fe87de619` и этот handoff, прогнать
+`cargo test --locked --offline -p beta-view -p beta-viewer --all-targets`,
+clippy `-D warnings`, `cargo fmt --check`, `git diff --check` и
+`python3 -m unittest tests.python.test_redstone_render_corpus -v`;
+координатор регистрирует parity-группу.
 
 ## NET-003-A01 — viewer network runtime (эта сессия)
 
