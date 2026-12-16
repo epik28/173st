@@ -808,3 +808,16 @@ impl App {
         g.queue.present(frame);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn options_select_native_default_and_peaceful_difficulty() {
+        use beta_viewer::settings::Options;
+        assert_eq!(Options::parse("music:1.0\n").settings.difficulty, 2);
+        assert_eq!(Options::parse("difficulty:0\n").settings.difficulty, 0);
+        assert_eq!(Options::parse("difficulty:3\n").settings.difficulty, 3);
+        assert_eq!(Options::parse("difficulty:4\n").settings.difficulty, 3);
+        assert_eq!(Options::parse("difficulty:bad\n").settings.difficulty, 2);
+    }
+}

@@ -763,3 +763,64 @@ impl App {
         Ok(edit)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use beta_core::block::{BlockScene, BlockSceneBounds, BlockSceneChunk};
+    use beta_core::chunk::{BlockData, ChunkData};
+
+    fn block_scene_with(states: &[(i32, i32, i32, u8)]) -> BlockScene {
+        let mut data = ChunkData::new();
+        for &(x, y, z, id) in states {
+            data.set(
+                x as u8,
+                y as u8,
+                z as u8,
+                BlockData {
+                    id,
+                    ..BlockData::default()
+                },
+            )
+            .unwrap();
+        }
+        BlockScene::new(
+            BlockSceneBounds::new(0, 0, 1, 1).unwrap(),
+            vec![BlockSceneChunk { x: 0, z: 0, data }],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn ore_blocks_place_on_all_native_supported_faces() {
+        let offsets = [
+            (0, -1, 0),
+            (0, 1, 0),
+            (0, 0, -1),
+            (0, 0, 1),
+            (-1, 0, 0),
+            (1, 0, 0),
+        ];
+        for id in [14, 15] {
+            for (face, &(dx, dy, dz)) in offsets.iter().enumerate() {
+                let mut scene = block_scene_with(&[(8, 64, 8, 1)]);
+                let hit = beta_core::block::BlockHit {
+                    x: 8,
+                    y: 64,
+                    z: 8,
+                    face: face as u8,
+                    position: beta_core::geometry::Vec3::new(8.5, 64.5, 8.5),
+                    kind: beta_core::block::BlockHitKind::FullCube,
+                    id: 1,
+                    metadata: 0,
+                };
+                scene
+                    .place_block(hit, id, 0, &|id, meta| {
+                        matches!(id, 1 | 14 | 15) && meta == 0
+                    })
+                    .unwrap();
+                let placed = scene.block(8 + dx, 64 + dy, 8 + dz).unwrap().unwrap();
+                assert_eq!((placed.id, placed.metadata), (id, 0));
+            }
+        }
+    }
+}

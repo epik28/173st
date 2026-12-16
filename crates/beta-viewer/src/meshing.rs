@@ -230,3 +230,121 @@ impl App {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use beta_core::chunk::{BlockData, ChunkData};
+    use beta_view::{BlockMapping, BlockStateKey, SceneChunk};
+
+    #[test]
+    #[ignore = "manual release-mode chunk versus section mesh benchmark"]
+    fn benchmark_full_chunk_and_single_section_mesh_builds() {
+        use std::{hint::black_box, time::Instant};
+
+        let mut data = ChunkData::new();
+        for x in 0..16_u8 {
+            for z in 0..16_u8 {
+                for y in 0..128_u8 {
+                    if (x + y + z) % 2 == 0 {
+                        data.set(
+                            x,
+                            y,
+                            z,
+                            BlockData {
+                                id: 1,
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+        }
+        let mapping = BlockMapping {
+            key: BlockStateKey {
+                id: 1,
+                metadata: 0,
+                above_id: None,
+            },
+            render_type: 0,
+            opaque: true,
+            full_cube: true,
+            alpha_opaque_faces: [true; 6],
+            tiles: [1; 6],
+            supported: true,
+        };
+        let scene = beta_view::Scene::new(
+            beta_view::SceneBounds::new(0, 0, 1, 1).unwrap(),
+            vec![SceneChunk { x: 0, z: 0, data }],
+            vec![mapping],
+        )
+        .unwrap();
+        let limits = beta_view::MeshLimits::default();
+        let selected = [(0, 0)];
+        for _ in 0..3 {
+            black_box(
+                scene
+                    .mesh_chunks_with_tint_and_emission(
+                        limits,
+                        &selected,
+                        |_, _, _, _| 0x00ff_ffff,
+                        |_| 0,
+                    )
+                    .unwrap(),
+            );
+            black_box(
+                scene
+                    .mesh_section_with_tint_and_emission(
+                        limits,
+                        (0, 0),
+                        4,
+                        |_, _, _, _| 0x00ff_ffff,
+                        |_| 0,
+                    )
+                    .unwrap(),
+            );
+        }
+        let rounds = 40;
+        let start = Instant::now();
+        let mut full_vertices = 0_usize;
+        for _ in 0..rounds {
+            full_vertices += black_box(
+                scene
+                    .mesh_chunks_with_tint_and_emission(
+                        limits,
+                        &selected,
+                        |_, _, _, _| 0x00ff_ffff,
+                        |_| 0,
+                    )
+                    .unwrap(),
+            )
+            .vertices
+            .len();
+        }
+        let full_time = start.elapsed();
+        let start = Instant::now();
+        let mut section_vertices = 0_usize;
+        for _ in 0..rounds {
+            section_vertices += black_box(
+                scene
+                    .mesh_section_with_tint_and_emission(
+                        limits,
+                        (0, 0),
+                        4,
+                        |_, _, _, _| 0x00ff_ffff,
+                        |_| 0,
+                    )
+                    .unwrap(),
+            )
+            .vertices
+            .len();
+        }
+        let section_time = start.elapsed();
+        assert!(full_vertices > section_vertices);
+        eprintln!(
+            "section mesh benchmark: rounds={rounds} full_ms={:.3} single_section_ms={:.3} full_vertices={full_vertices} section_vertices={section_vertices}",
+            full_time.as_secs_f64() * 1_000.0,
+            section_time.as_secs_f64() * 1_000.0,
+        );
+    }
+}

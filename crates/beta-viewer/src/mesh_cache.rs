@@ -422,3 +422,415 @@ pub(crate) fn prepare_fluid_gpu_buffers(
     });
     Ok((vertex_buffer, index_buffer, vertex_count))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use beta_core::chunk::{BlockData, ChunkData};
+    use beta_view::Vertex;
+
+    #[test]
+    fn fluid_upload_is_skipped_only_for_identical_chunk_meshes() {
+        let vertex = beta_view::fluid::Vertex {
+            position: [0.0, 1.0, 2.0],
+            uv: [0.25, 0.5],
+            color: 0x12345678,
+        };
+        let original = super::FluidMesh {
+            vertices: vec![vertex],
+        };
+        let cache = BTreeMap::from([((0, 0), original.clone())]);
+        assert!(!super::fluid_cache_changed(
+            &cache,
+            &[((0, 0), Some(original.clone())), ((1, 0), None)]
+        ));
+        assert!(super::fluid_cache_changed(&cache, &[((0, 0), None)]));
+        let mut changed = original.clone();
+        changed.vertices[0].color ^= 1;
+        assert!(super::fluid_cache_changed(
+            &cache,
+            &[((0, 0), Some(changed))]
+        ));
+        let mut signed_zero = original;
+        signed_zero.vertices[0].position[0] = -0.0;
+        assert!(super::fluid_cache_changed(
+            &cache,
+            &[((0, 0), Some(signed_zero))]
+        ));
+    }
+
+    fn scene_chunks_at(coords: &[(i32, i32)]) -> Vec<SceneChunk> {
+        coords
+            .iter()
+            .map(|&(x, z)| SceneChunk {
+                x,
+                z,
+                data: ChunkData::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn section_dirty_diff_tracks_ids_metadata_and_both_light_nibbles() {
+        for state in [
+            BlockData {
+                id: 1,
+                ..Default::default()
+            },
+            BlockData {
+                metadata: 1,
+                ..Default::default()
+            },
+            BlockData {
+                block_light: 1,
+                ..Default::default()
+            },
+            BlockData {
+                sky_light: 1,
+                ..Default::default()
+            },
+        ] {
+            let before = scene_chunks_at(&[(0, 0)]);
+            let mut after = before.clone();
+            after[0].data.set(5, 40, 7, state).unwrap();
+            assert_eq!(
+                super::dirty_sections_between(&before, &after).unwrap(),
+                std::collections::BTreeSet::from([(0, 0, 2)])
+            );
+        }
+    }
+
+    #[test]
+    fn section_dirty_diff_expands_across_all_chunk_faces_at_a_corner() {
+        let keys = [(-1, 1), (-1, 2), (0, 1), (0, 2)];
+        let before = scene_chunks_at(&keys);
+        let mut after = before.clone();
+        let edited_chunk = after
+            .iter_mut()
+            .find(|chunk| (chunk.x, chunk.z) == (-1, 1))
+            .unwrap();
+        edited_chunk
+            .data
+            .set(
+                15,
+                15,
+                15,
+                BlockData {
+                    id: 1,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let dirty = super::dirty_sections_between(&before, &after).unwrap();
+        assert_eq!(dirty.len(), 8);
+        for (x, z) in [(-1, 1), (-1, 2), (0, 1), (0, 2)] {
+            assert!(dirty.contains(&(x, z, 0)));
+            assert!(dirty.contains(&(x, z, 1)));
+        }
+    }
+
+    #[test]
+    fn section_cache_stats_and_limits_sum_without_joining_meshes() {
+        let vertex = Vertex {
+            position: [0.0; 3],
+            uv: [0.0; 2],
+            block_light: 0,
+            sky_light: 0,
+            minimum_light: 0,
+            shade: 1.0,
+            tint: [1.0; 3],
+            tint_after_light: false,
+        };
+        let section = Mesh {
+            vertices: vec![vertex; 4],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            visible_faces: 1,
+            unsupported_blocks: 2,
+        };
+        let sections = SectionMeshCache::from([
+            ((0, 0, 0), section.clone()),
+            ((0, 0, 1), section.clone()),
+            ((1, 0, 0), section),
+        ]);
+        assert_eq!(super::section_mesh_stats(&sections), (3, 6));
+        assert_eq!(super::section_mesh_vertex_count(&sections), 12);
+        assert_eq!(
+            super::section_mesh_vertex_count_for_chunks(&sections, &[(0, 0)]),
+            8
+        );
+        let chunks = std::collections::BTreeSet::from([(0, 0)]);
+        let limits = beta_view::MeshLimits {
+            max_vertices: 7,
+            max_indices: 11,
+        };
+        assert!(
+            super::validate_section_mesh_limits(
+                &sections,
+                &super::SectionMeshReplacements::new(),
+                &chunks,
+                limits,
+            )
+            .is_err()
+        );
+        assert!(
+            super::validate_section_mesh_limits(
+                &sections,
+                &super::SectionMeshReplacements::from([((0, 0, 1), None)]),
+                &chunks,
+                limits,
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn section_gpu_key_order_matches_chunk_then_section_draw_order() {
+        let sections = BTreeMap::from([
+            ((1, -1, 2), ()),
+            ((-2, 3, 4), ()),
+            ((1, -1, 0), ()),
+            ((-2, 3, 1), ()),
+            ((1, 2, 0), ()),
+        ]);
+        assert_eq!(
+            sections.keys().copied().collect::<Vec<_>>(),
+            vec![(-2, 3, 1), (-2, 3, 4), (1, -1, 0), (1, -1, 2), (1, 2, 0)]
+        );
+    }
+
+    #[test]
+    fn fluid_cache_updates_match_full_join_order_and_removals() {
+        let vertex = |x| beta_view::fluid::Vertex {
+            position: [x, 0.0, 0.0],
+            uv: [0.0, 0.0],
+            color: 0,
+        };
+        let cache: ChunkFluidMeshCache = BTreeMap::from([
+            (
+                (0, 0),
+                FluidMesh {
+                    vertices: vec![vertex(1.0)],
+                },
+            ),
+            (
+                (1, 0),
+                FluidMesh {
+                    vertices: vec![vertex(2.0), vertex(3.0)],
+                },
+            ),
+            (
+                (0, 1),
+                FluidMesh {
+                    vertices: vec![vertex(4.0)],
+                },
+            ),
+        ]);
+        let replacements = [
+            (
+                (1, 0),
+                Some(FluidMesh {
+                    vertices: vec![vertex(5.0)],
+                }),
+            ),
+            ((0, 1), None),
+            (
+                (2, 0),
+                Some(FluidMesh {
+                    vertices: vec![vertex(6.0)],
+                }),
+            ),
+        ];
+        let result =
+            super::join_fluid_cache_with_updates(&cache, &[(1, 0), (0, 1), (2, 0)], &replacements);
+        assert_eq!(
+            result
+                .vertices
+                .iter()
+                .map(|v| v.position[0])
+                .collect::<Vec<_>>(),
+            [1.0, 5.0, 6.0]
+        );
+        assert_eq!(
+            super::join_fluid_cache(&cache)
+                .vertices
+                .iter()
+                .map(|v| v.position[0])
+                .collect::<Vec<_>>(),
+            [1.0, 2.0, 3.0, 4.0]
+        );
+    }
+
+    #[test]
+    #[ignore = "manual CPU benchmark for fluid cache update strategy"]
+    fn benchmark_fluid_cache_update_strategy() {
+        use std::time::Instant;
+
+        let vertices: Vec<_> = (0..8192)
+            .map(|i| beta_view::fluid::Vertex {
+                position: [i as f32, 0.0, 0.0],
+                uv: [0.0, 0.0],
+                color: 0,
+            })
+            .collect();
+        let cache: ChunkFluidMeshCache = (0..25)
+            .map(|i| {
+                (
+                    (i % 5, i / 5),
+                    FluidMesh {
+                        vertices: vertices.clone(),
+                    },
+                )
+            })
+            .collect();
+        let replacement = vec![vertex_for_benchmark(9000.0); 8192];
+        let updates = [(
+            (2, 2),
+            Some(FluidMesh {
+                vertices: replacement,
+            }),
+        )];
+        let dirty = [(2, 2)];
+        let rounds = 100;
+        let start = Instant::now();
+        let mut baseline_count = 0;
+        for _ in 0..rounds {
+            let mut cloned = cache.clone();
+            cloned.insert((2, 2), updates[0].1.as_ref().unwrap().clone());
+            baseline_count += super::join_fluid_cache(&cloned).vertices.len();
+        }
+        let baseline = start.elapsed();
+        let start = Instant::now();
+        let mut updated_count = 0;
+        for _ in 0..rounds {
+            updated_count += super::join_fluid_cache_with_updates(&cache, &dirty, &updates)
+                .vertices
+                .len();
+        }
+        let optimized = start.elapsed();
+        assert_eq!(baseline_count, updated_count);
+        eprintln!(
+            "fluid cache benchmark: baseline={baseline:?}, updated={optimized:?}, rounds={rounds}, vertices/round={}",
+            baseline_count / rounds
+        );
+    }
+
+    fn vertex_for_benchmark(x: f32) -> beta_view::fluid::Vertex {
+        beta_view::fluid::Vertex {
+            position: [x, 0.0, 0.0],
+            uv: [0.0, 0.0],
+            color: 0,
+        }
+    }
+
+    #[test]
+    fn transparent_water_quad_indices_sort_groups_without_reordering_triangles() {
+        let quad = |x: f32| {
+            let points = [[x, 0.0, 0.0], [x, 1.0, 0.0], [x, 1.0, 1.0], [x, 0.0, 1.0]];
+            [0, 1, 2, 0, 2, 3].map(|index| beta_view::fluid::Vertex {
+                position: points[index],
+                uv: [index as f32, 0.0],
+                color: index as u32,
+            })
+        };
+        let mut submitted = Vec::new();
+        submitted.extend(quad(1.0));
+        submitted.extend(quad(2.0));
+        submitted.extend(quad(3.0));
+        let indices = sort_fluid_quad_indices(&submitted, [0.0, 0.0, 0.0]).unwrap();
+        assert_eq!(
+            indices,
+            (12..18).chain(6..12).chain(0..6).collect::<Vec<_>>()
+        );
+        assert_eq!(indices.len(), submitted.len());
+        assert_eq!(
+            indices.chunks_exact(6).next().unwrap(),
+            &(12..18).collect::<Vec<_>>()
+        );
+        assert_eq!(submitted[indices[0] as usize].uv[0], 0.0);
+        assert_eq!(submitted[indices[1] as usize].uv[0], 1.0);
+        assert_eq!(submitted[indices[2] as usize].uv[0], 2.0);
+    }
+
+    #[test]
+    fn transparent_water_index_order_preserves_equal_depth_submission_order() {
+        let make_quad = |x: f32| {
+            [0, 0, 0, 0, 0, 0].map(|_| beta_view::fluid::Vertex {
+                position: [x, 0.0, 0.0],
+                uv: [x, 0.0],
+                color: 0,
+            })
+        };
+        let submitted: Vec<_> = [make_quad(-2.0), make_quad(2.0), make_quad(1.0)]
+            .into_iter()
+            .flatten()
+            .collect();
+        let indices = sort_fluid_quad_indices(&submitted, [0.0, 0.0, 0.0]).unwrap();
+        assert_eq!(indices, (0..18).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn transparent_water_overlapping_depths_keep_farther_quad_first() {
+        let quad = |depths: [f32; 4]| {
+            let points = [
+                [0.0, 0.0, depths[0]],
+                [0.0, 1.0, depths[1]],
+                [1.0, 1.0, depths[2]],
+                [1.0, 0.0, depths[3]],
+            ];
+            [0, 1, 2, 0, 2, 3].map(|corner| beta_view::fluid::Vertex {
+                position: points[corner],
+                uv: [corner as f32, depths[corner]],
+                color: 0,
+            })
+        };
+        // These quads cover the same projected square and their depth ranges
+        // overlap ([4, 6] and [4.3, 5.3]). Their weighted six-vertex centers are
+        // at z=5 and z=4.8, so the first quad is unambiguously farther away.
+        let submitted: Vec<_> = [quad([4.0, 6.0, 6.0, 4.0]), quad([4.3, 5.3, 5.3, 4.3])]
+            .into_iter()
+            .flatten()
+            .collect();
+        let indices = sort_fluid_quad_indices(&submitted, [0.0; 3]).unwrap();
+        assert_eq!(indices, (0..6).chain(6..12).collect::<Vec<_>>());
+        assert_eq!(
+            indices
+                .iter()
+                .map(|&index| submitted[index as usize].position)
+                .collect::<Vec<_>>(),
+            submitted
+                .iter()
+                .map(|vertex| vertex.position)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn fluid_frame_upload_accounting_excludes_static_vertices() {
+        let bytes = fluid_frame_upload_bytes(6 * 257).unwrap();
+        assert_eq!(bytes.vertex, 0);
+        assert_eq!(bytes.indices, 6 * 257 * std::mem::size_of::<u32>());
+        assert_eq!(bytes.indices, 6 * 257 * 4);
+        assert!(fluid_frame_upload_bytes(usize::MAX).is_none());
+    }
+
+    #[test]
+    fn fluid_index_sort_rejects_incomplete_quad() {
+        let vertex = beta_view::fluid::Vertex {
+            position: [0.0; 3],
+            uv: [0.0; 2],
+            color: 0,
+        };
+        assert_eq!(
+            sort_fluid_quad_indices(&[vertex], [0.0; 3]),
+            Err("fluid mesh vertex count is not a whole number of quads")
+        );
+    }
+
+    #[test]
+    fn fluid_gpu_layout_checks_byte_sizes_and_draw_count() {
+        assert_eq!(super::fluid_gpu_layout(12).unwrap(), (384, 48, 12));
+        assert!(super::fluid_gpu_layout(1).is_err());
+        let aligned_huge = usize::MAX - usize::MAX % 6;
+        assert!(super::fluid_gpu_layout(aligned_huge).is_err());
+    }
+}

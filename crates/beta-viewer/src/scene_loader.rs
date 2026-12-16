@@ -567,3 +567,109 @@ pub(crate) fn local_world_manifest_path(
         .join("artifacts")
         .join("user-world-postplay.sha256"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_climate_tints_match_fresh_sampling_and_reuse_coordinates() {
+        let colors = beta_viewer::colors::ColorMaps {
+            grass: (0..65_536_u32)
+                .collect::<Vec<_>>()
+                .into_boxed_slice()
+                .try_into()
+                .unwrap(),
+            foliage: (0..65_536_u32)
+                .map(|v| v ^ 0x1234)
+                .collect::<Vec<_>>()
+                .into_boxed_slice()
+                .try_into()
+                .unwrap(),
+        };
+        let mut cache = super::ClimateTintCache::new(42);
+        assert_eq!(cache.tint(&colors, 1, 0, 7, -9), 0x00ff_ffff);
+        assert!(cache.cells.is_empty());
+        for (x, z) in [(7, -9), (-100, 100), (7, -9)] {
+            let mut fresh = beta_core::biome::ClimateSampler::new(42);
+            let climate = fresh.sample(x, z);
+            assert_eq!(
+                cache.tint(&colors, 2, 0, x, z),
+                beta_core::biome::grass_color(&colors.grass, climate).unwrap()
+            );
+            assert_eq!(
+                cache.tint(&colors, 18, 0, x, z),
+                beta_core::biome::foliage_color(&colors.foliage, climate, 0).unwrap()
+            );
+        }
+        assert_eq!(cache.cells.len(), 2);
+    }
+
+    #[test]
+    #[ignore = "manual release-mode climate cache benchmark"]
+    fn benchmark_climate_cache_on_repeated_chunk_rebuild() {
+        use std::{hint::black_box, time::Instant};
+        let colors = beta_viewer::colors::ColorMaps {
+            grass: (0..65_536_u32)
+                .collect::<Vec<_>>()
+                .into_boxed_slice()
+                .try_into()
+                .unwrap(),
+            foliage: (0..65_536_u32)
+                .map(|v| v ^ 0x1234)
+                .collect::<Vec<_>>()
+                .into_boxed_slice()
+                .try_into()
+                .unwrap(),
+        };
+        let rounds = 60;
+        let mut warm = super::ClimateTintCache::new(42);
+        for x in 0..16 {
+            for z in 0..16 {
+                black_box(warm.tint(&colors, 2, 0, x, z));
+            }
+        }
+        let start = Instant::now();
+        let mut old_sum = 0_u64;
+        for _ in 0..rounds {
+            let mut cold = super::ClimateTintCache::new(42);
+            for x in 0..16 {
+                for z in 0..16 {
+                    old_sum =
+                        old_sum.wrapping_add(u64::from(black_box(cold.tint(&colors, 2, 0, x, z))));
+                }
+            }
+        }
+        let cold = start.elapsed();
+        let start = Instant::now();
+        let mut new_sum = 0_u64;
+        for _ in 0..rounds {
+            for x in 0..16 {
+                for z in 0..16 {
+                    new_sum =
+                        new_sum.wrapping_add(u64::from(black_box(warm.tint(&colors, 2, 0, x, z))));
+                }
+            }
+        }
+        let cached = start.elapsed();
+        assert_eq!(old_sum, new_sum);
+        eprintln!(
+            "climate cache benchmark: rounds={rounds} cold_ms={:.3} cached_ms={:.3}",
+            cold.as_secs_f64() * 1_000.0,
+            cached.as_secs_f64() * 1_000.0
+        );
+    }
+
+    #[test]
+    fn local_world_manifest_is_shared_by_sibling_worktrees() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../");
+        let canonical_root = root.canonicalize().unwrap();
+        assert_eq!(
+            local_world_manifest_path(&root).unwrap(),
+            canonical_root
+                .parent()
+                .unwrap()
+                .join("artifacts/user-world-postplay.sha256")
+        );
+    }
+}

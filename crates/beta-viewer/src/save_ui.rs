@@ -324,3 +324,52 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn player_state_uses_saved_eye_point_and_clamps_scalars() {
+        let state =
+            viewer_player_save_state([-9.0, 65.0, -5.0], 17, 40_000, -40_000, &Inventory::new());
+        assert_eq!(state.position[1].to_bits(), 0x4050_a7ae_1480_0000);
+        assert_eq!(state.position[0], -9.0);
+        assert_eq!(state.health, 17);
+        assert_eq!(state.air, i16::MAX);
+        assert_eq!(state.fire, i16::MIN);
+    }
+
+    #[test]
+    fn verify_source_pins_accepts_matching_world_and_rejects_changes() {
+        use sha2::Digest as _;
+        let root = std::env::temp_dir().join(format!(
+            "beta-viewer-save-pins-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let region_dir = root.join("region");
+        fs::create_dir_all(&region_dir).unwrap();
+        let level = b"level-bytes".to_vec();
+        let region = b"region-bytes".to_vec();
+        fs::write(root.join("level.dat"), &level).unwrap();
+        fs::write(region_dir.join("r.0.0.mcr"), &region).unwrap();
+        let pin = |name: &str, bytes: &[u8]| loader::PreviewSourcePin {
+            name: name.to_owned(),
+            size: bytes.len(),
+            sha256: format!("{:x}", sha2::Sha256::digest(bytes)),
+        };
+        let pins = vec![pin("level.dat", &level), pin("r.0.0.mcr", &region)];
+        assert_eq!(parse_region_coords("r.-1.0.mcr"), Some((-1, 0)));
+        assert_eq!(parse_region_coords("r.0.0.mcr"), Some((0, 0)));
+        assert_eq!(parse_region_coords("level.dat"), None);
+        assert!(verify_source_pins(&root, &pins).is_ok());
+        fs::write(region_dir.join("r.0.0.mcr"), b"tampered-region").unwrap();
+        assert!(verify_source_pins(&root, &pins).is_err());
+        let _ = fs::remove_dir_all(&root);
+        assert!(verify_source_pins(&root, &pins).is_err());
+    }
+}

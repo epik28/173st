@@ -326,3 +326,223 @@ pub(crate) fn build_atlas_mips(base: &image::RgbaImage) -> Vec<image::RgbaImage>
     }
     levels
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn atlas_mips_preserve_tile_colors_without_neighbor_bleed() {
+        let mut atlas = image::RgbaImage::new(256, 256);
+        for tile_y in 0..16_u32 {
+            for tile_x in 0..16_u32 {
+                let color = image::Rgba([(tile_x + tile_y * 16) as u8, 80, 160, 255]);
+                for y in tile_y * 16..tile_y * 16 + 16 {
+                    for x in tile_x * 16..tile_x * 16 + 16 {
+                        atlas.put_pixel(x, y, color);
+                    }
+                }
+            }
+        }
+
+        let levels = build_atlas_mips(&atlas);
+        assert_eq!(levels.len(), 5);
+        for (level, mip) in levels.iter().enumerate() {
+            let tile_size = 16_u32 >> level;
+            assert_eq!(mip.dimensions(), (256 >> level, 256 >> level));
+            for tile_y in 0..16_u32 {
+                for tile_x in 0..16_u32 {
+                    let expected = image::Rgba([(tile_x + tile_y * 16) as u8, 80, 160, 255]);
+                    for y in tile_y * tile_size..tile_y * tile_size + tile_size {
+                        for x in tile_x * tile_size..tile_x * tile_size + tile_size {
+                            assert_eq!(*mip.get_pixel(x, y), expected);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn padded_atlas_geometry_matches_beta_view_constants() {
+        assert_eq!(PADDED_ATLAS_DIMENSION as f32, beta_view::TERRAIN_ATLAS_SIZE);
+        assert_eq!(PADDED_TILE_PITCH as f32, beta_view::TERRAIN_TILE_PITCH);
+        assert_eq!(PADDED_TILE_GUTTER as f32, beta_view::TERRAIN_TILE_GUTTER);
+        assert_eq!(ATLAS_MIP_LEVELS, beta_view::TERRAIN_MIP_LEVELS);
+        assert_eq!(PADDED_ATLAS_DIMENSION, 16 * PADDED_TILE_PITCH);
+        assert_eq!(PADDED_TILE_PITCH, 16 + 2 * PADDED_TILE_GUTTER);
+    }
+
+    fn native_test_atlas() -> image::RgbaImage {
+        let mut atlas = image::RgbaImage::new(256, 256);
+        for tile_y in 0..16_u32 {
+            for tile_x in 0..16_u32 {
+                let color = image::Rgba([(tile_x + tile_y * 16) as u8, 80, 160, 255]);
+                for y in 0..16 {
+                    for x in 0..16 {
+                        atlas.put_pixel(tile_x * 16 + x, tile_y * 16 + y, color);
+                    }
+                }
+            }
+        }
+        atlas
+    }
+
+    #[test]
+    fn padded_atlas_centers_are_native_tiles_and_gutters_clone_edges() {
+        let native = native_test_atlas();
+        let padded = PaddedAtlas::from_native(&native);
+        let base = &padded.levels[0];
+        assert_eq!(base.dimensions(), (512, 512));
+        for tile_y in 0..16_u32 {
+            for tile_x in 0..16_u32 {
+                for y in 0..32_u32 {
+                    for x in 0..32_u32 {
+                        // The 16x16 native tile sits at local 8..24; every
+                        // gutter texel repeats the nearest tile edge.
+                        let sx = x.saturating_sub(8).min(NATIVE_TILE_SIZE - 1);
+                        let sy = y.saturating_sub(8).min(NATIVE_TILE_SIZE - 1);
+                        assert_eq!(
+                            *base.get_pixel(tile_x * 32 + x, tile_y * 32 + y),
+                            *native.get_pixel(tile_x * 16 + sx, tile_y * 16 + sy),
+                            "cell ({tile_x},{tile_y}) local ({x},{y})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn padded_atlas_mips_never_mix_neighbouring_tiles() {
+        let padded = PaddedAtlas::from_native(&native_test_atlas());
+        assert_eq!(padded.levels.len(), ATLAS_MIP_LEVELS as usize);
+        for (level, mip) in padded.levels.iter().enumerate() {
+            let pitch = PADDED_TILE_PITCH >> level as u32;
+            assert_eq!(mip.dimensions(), (512 >> level, 512 >> level));
+            for tile_y in 0..16_u32 {
+                for tile_x in 0..16_u32 {
+                    let expected = image::Rgba([(tile_x + tile_y * 16) as u8, 80, 160, 255]);
+                    for y in 0..pitch {
+                        for x in 0..pitch {
+                            assert_eq!(
+                                *mip.get_pixel(tile_x * pitch + x, tile_y * pitch + y),
+                                expected,
+                                "level {level} cell ({tile_x},{tile_y}) local ({x},{y})"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn padded_atlas_animation_rebuilds_one_cell_and_leaves_others_identical() {
+        let mut padded = PaddedAtlas::from_native(&native_test_atlas());
+        let before = padded.levels.clone();
+        let image: [u8; 1024] = std::array::from_fn(|index| (index % 251) as u8);
+        let writes = padded.update_tile(3, 7, &image);
+        assert_eq!(writes.len(), ATLAS_MIP_LEVELS as usize);
+        for (level, write) in writes.iter().enumerate() {
+            assert_eq!(write.level, level as u32);
+            assert_eq!(write.x, 3 * (PADDED_TILE_PITCH >> level as u32));
+            assert_eq!(write.y, 7 * (PADDED_TILE_PITCH >> level as u32));
+            assert_eq!(write.size, PADDED_TILE_PITCH >> level as u32);
+        }
+        // The whole cell, gutters included, is the animated image.
+        for y in 0..PADDED_TILE_PITCH {
+            for x in 0..PADDED_TILE_PITCH {
+                let sx = x
+                    .saturating_sub(PADDED_TILE_GUTTER)
+                    .min(NATIVE_TILE_SIZE - 1);
+                let sy = y
+                    .saturating_sub(PADDED_TILE_GUTTER)
+                    .min(NATIVE_TILE_SIZE - 1);
+                let index = ((sy * 16 + sx) * 4) as usize;
+                assert_eq!(
+                    padded.levels[0].get_pixel(3 * 32 + x, 7 * 32 + y).0,
+                    [
+                        image[index],
+                        image[index + 1],
+                        image[index + 2],
+                        image[index + 3]
+                    ]
+                );
+            }
+        }
+        // Every level outside that cell is byte-identical after the tick.
+        for (level, mip) in padded.levels.iter().enumerate() {
+            let pitch = PADDED_TILE_PITCH >> level as u32;
+            let (cell_x, cell_y) = (3 * pitch, 7 * pitch);
+            for y in 0..mip.height() {
+                for x in 0..mip.width() {
+                    if (cell_x..cell_x + pitch).contains(&x)
+                        && (cell_y..cell_y + pitch).contains(&y)
+                    {
+                        continue;
+                    }
+                    assert_eq!(
+                        *mip.get_pixel(x, y),
+                        *before[level].get_pixel(x, y),
+                        "level {level} at ({x},{y})"
+                    );
+                }
+            }
+        }
+        // Incremental updates equal a full rebuild from the updated base.
+        let mut rebuilt = vec![padded.levels[0].clone()];
+        for _ in 1..ATLAS_MIP_LEVELS {
+            rebuilt.push(downsample_half(rebuilt.last().expect("previous level")));
+        }
+        assert_eq!(padded.levels, rebuilt);
+    }
+
+    #[test]
+    fn native_atlas_animation_rebuilds_one_tile_and_leaves_others_identical() {
+        let mut mips = NativeAtlasMips::from_base(&native_test_atlas());
+        let before = mips.levels.clone();
+        let image: [u8; 1024] = std::array::from_fn(|index| (index % 251) as u8);
+        let writes = mips.update_tile(3, 7, &image);
+        assert_eq!(writes.len(), 5);
+        for (level, write) in writes.iter().enumerate() {
+            let size = 16_u32 >> level as u32;
+            assert_eq!(write.level, level as u32);
+            assert_eq!((write.x, write.y, write.size), (3 * size, 7 * size, size));
+        }
+        for y in 0..16_u32 {
+            for x in 0..16_u32 {
+                let index = ((y * 16 + x) * 4) as usize;
+                assert_eq!(
+                    mips.levels[0].get_pixel(3 * 16 + x, 7 * 16 + y).0,
+                    [
+                        image[index],
+                        image[index + 1],
+                        image[index + 2],
+                        image[index + 3]
+                    ]
+                );
+            }
+        }
+        // Every level outside that tile is byte-identical after the tick.
+        for (level, mip) in mips.levels.iter().enumerate() {
+            let size = 16_u32 >> level as u32;
+            let (tile_x, tile_y) = (3 * size, 7 * size);
+            for y in 0..mip.height() {
+                for x in 0..mip.width() {
+                    if (tile_x..tile_x + size).contains(&x) && (tile_y..tile_y + size).contains(&y)
+                    {
+                        continue;
+                    }
+                    assert_eq!(
+                        *mip.get_pixel(x, y),
+                        *before[level].get_pixel(x, y),
+                        "level {level} at ({x},{y})"
+                    );
+                }
+            }
+        }
+        // Incremental updates equal a full tile-isolated rebuild.
+        assert_eq!(mips.levels, build_atlas_mips(&mips.levels[0]));
+    }
+}

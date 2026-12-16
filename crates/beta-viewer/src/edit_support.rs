@@ -279,3 +279,490 @@ pub(crate) fn scene_area_loaded(
     }
     true
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use beta_core::block::{BlockSceneBounds, BlockSceneChunk};
+    use beta_core::chunk::ChunkData;
+    use beta_view::BlockStateKey;
+    use beta_viewer::water_runtime::{CapturedSeedAction, WaterRuntime};
+
+    fn block_scene_with(states: &[(i32, i32, i32, u8)]) -> BlockScene {
+        let mut data = ChunkData::new();
+        for &(x, y, z, id) in states {
+            data.set(
+                x as u8,
+                y as u8,
+                z as u8,
+                BlockData {
+                    id,
+                    ..BlockData::default()
+                },
+            )
+            .unwrap();
+        }
+        BlockScene::new(
+            BlockSceneBounds::new(0, 0, 1, 1).unwrap(),
+            vec![BlockSceneChunk { x: 0, z: 0, data }],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn sapling_support_loss_only_uses_observed_loaded_transitions() {
+        let mut before = block_scene_with(&[(1, 63, 1, 3), (1, 64, 1, 6)]);
+        let mut sapling = before.block(1, 64, 1).unwrap().unwrap();
+        sapling.metadata = 10;
+        before.apply_block_states(&[((1, 64, 1), sapling)]).unwrap();
+        let mut after = before.clone();
+        let mut support = after.block(1, 63, 1).unwrap().unwrap();
+        support.id = 0;
+        after.apply_block_states(&[((1, 63, 1), support)]).unwrap();
+        assert_eq!(
+            super::saplings_losing_support(&before, &after, &[(1, 63, 1), (1, 63, 1)]).unwrap(),
+            vec![((1, 64, 1), 10)]
+        );
+        support.id = 255;
+        after.apply_block_states(&[((1, 63, 1), support)]).unwrap();
+        assert!(
+            super::saplings_losing_support(&before, &after, &[(1, 63, 1)])
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            super::saplings_losing_support(&before, &after, &[(15, 63, 15)])
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn wheat_support_loss_requires_observed_loaded_transition() {
+        let mut before = block_scene_with(&[(1, 63, 1, 60), (1, 64, 1, 59)]);
+        let mut crop = before.block(1, 64, 1).unwrap().unwrap();
+        crop.metadata = 7;
+        before.apply_block_states(&[((1, 64, 1), crop)]).unwrap();
+        let mut after = before.clone();
+        let mut support = after.block(1, 63, 1).unwrap().unwrap();
+        support.id = 0;
+        after.apply_block_states(&[((1, 63, 1), support)]).unwrap();
+        assert_eq!(
+            super::crops_losing_support(&before, &after, &[(1, 63, 1), (1, 63, 1)]).unwrap(),
+            vec![((1, 64, 1), 7)]
+        );
+        support.id = 255;
+        after.apply_block_states(&[((1, 63, 1), support)]).unwrap();
+        assert!(
+            super::crops_losing_support(&before, &after, &[(1, 63, 1)])
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn farmland_can_be_broken_and_wheat_support_loss_is_detected() {
+        let before = block_scene_with(&[(1, 63, 1, 60), (1, 64, 1, 59)]);
+        assert_eq!(interaction_shape(&[], 60, 0), RayShape::Farmland);
+        let hit = beta_core::block::BlockHit {
+            x: 1,
+            y: 63,
+            z: 1,
+            face: 1,
+            position: beta_core::geometry::Vec3::new(1.5, 63.9375, 1.5),
+            kind: beta_core::block::BlockHitKind::Farmland,
+            id: 60,
+            metadata: 0,
+        };
+        let mut after = before.clone();
+        after.break_block(hit, &|_, _| false).unwrap();
+        assert_eq!(
+            super::crops_losing_support(&before, &after, &[(1, 63, 1)]).unwrap(),
+            vec![((1, 64, 1), 0)]
+        );
+        let mut drops = beta_core::item_entities::ItemEntities::default();
+        let (mut rng, mut visual_rng) = (
+            beta_core::java_random::JavaRandom::new(0),
+            beta_core::java_random::JavaRandom::new(1),
+        );
+        crate::drop_runtime::spawn(
+            &mut drops,
+            [1, 63, 1],
+            (60, 0),
+            None,
+            &mut rng,
+            &mut visual_rng,
+            |id, data| id == 3 && data == 0,
+        );
+        assert_eq!(
+            drops.items()[0].stack,
+            beta_core::items::ItemStack::new(3, 1, 0).unwrap()
+        );
+    }
+
+    #[test]
+    fn sapling_selection_and_drop_are_connected_to_viewer_paths() {
+        assert_eq!(interaction_shape(&[], 6, 3), RayShape::Sapling);
+        assert_eq!(interaction_shape(&[], 6, 16), RayShape::Unsupported);
+        let (metadata, remaining) = beta_viewer::sapling_placement::placement_result(
+            beta_core::items::ItemStack::new(6, 2, 3).unwrap(),
+            0,
+            2,
+        )
+        .unwrap();
+        assert_eq!(metadata, 3);
+        assert_eq!(remaining.unwrap().count(), 1);
+        let mut scene = block_scene_with(&[(1, 63, 1, 2)]);
+        let mut sapling = scene.block(1, 64, 1).unwrap().unwrap();
+        sapling.id = 6;
+        sapling.metadata = metadata;
+        scene
+            .apply_block_states(&[((1, 64, 1), sapling)])
+            .unwrap()
+            .unwrap();
+        let hit = beta_core::block::BlockHit {
+            x: 1,
+            y: 64,
+            z: 1,
+            face: 1,
+            position: beta_core::geometry::Vec3::new(1.5, 64.8, 1.5),
+            kind: beta_core::block::BlockHitKind::Sapling,
+            id: 6,
+            metadata,
+        };
+        scene.break_block(hit, &|_, _| false).unwrap();
+        let mut drops = beta_core::item_entities::ItemEntities::default();
+        let (mut rng, mut visual_rng) = (
+            beta_core::java_random::JavaRandom::new(0),
+            beta_core::java_random::JavaRandom::new(1),
+        );
+        crate::drop_runtime::spawn(
+            &mut drops,
+            [1, 64, 1],
+            (6, metadata),
+            None,
+            &mut rng,
+            &mut visual_rng,
+            |id, data| crate::render::drop_item_is_renderable(&[], id, data),
+        );
+        assert_eq!(
+            drops.items()[0].stack,
+            beta_core::items::ItemStack::new(6, 1, 3).unwrap()
+        );
+    }
+
+    #[test]
+    fn wheat_selection_and_drops_use_viewer_paths() {
+        assert_eq!(interaction_shape(&[], 59, 7), RayShape::Wheat);
+        assert_eq!(interaction_shape(&[], 59, 16), RayShape::Unsupported);
+        for id in [295, 296] {
+            assert!(crate::render::drop_item_is_renderable(&[], id, 0));
+            assert!(!crate::render::dropped_sprite_uses_terrain(id));
+        }
+    }
+
+    #[test]
+    fn leaves_can_be_targeted_and_broken_despite_transparency() {
+        assert_eq!(interaction_shape(&[], 18, 2), RayShape::Leaves);
+        assert_eq!(interaction_shape(&[], 18, 16), RayShape::Unsupported);
+        let mut scene = block_scene_with(&[(8, 64, 8, 18)]);
+        let hit = beta_core::block::BlockHit {
+            x: 8,
+            y: 64,
+            z: 8,
+            face: 1,
+            position: beta_core::geometry::Vec3::new(8.5, 65.0, 8.5),
+            kind: beta_core::block::BlockHitKind::Leaves,
+            id: 18,
+            metadata: 0,
+        };
+        scene.break_block(hit, &|_, _| false).unwrap();
+        assert_eq!(scene.block(8, 64, 8).unwrap().unwrap().id, 0);
+        assert!(crate::render::drop_item_is_renderable(&[], 6, 0));
+        assert!(crate::render::drop_item_is_renderable(&[], 18, 0));
+    }
+
+    #[test]
+    fn horizontal_water_edit_finds_one_supported_source_in_each_direction() {
+        for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+            for breaking in [false, true] {
+                let (wx, wz) = (8 + dx, 8 + dz);
+                let before = block_scene_with(&[
+                    (wx, 63, wz, 1),
+                    (wx, 64, wz, 9),
+                    (8, 64, 8, u8::from(breaking)),
+                ]);
+                let mut after = before.clone();
+                let edit = after
+                    .apply_block_states(&[(
+                        (8, 64, 8),
+                        BlockData {
+                            id: u8::from(!breaking),
+                            ..BlockData::default()
+                        },
+                    )])
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    captured_horizontal_water_edit(&before, &after, breaking, &edit),
+                    Some((wx, 64, wz))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn block_edit_seed_hook_runs_only_the_two_captured_neighbor_orientations() {
+        let before_place = block_scene_with(&[(0, 63, 0, 1), (0, 64, 0, 9)]);
+        let mut after_place = before_place.clone();
+        let place_edit = after_place
+            .apply_block_states(&[(
+                (1, 64, 0),
+                BlockData {
+                    id: 1,
+                    ..BlockData::default()
+                },
+            )])
+            .unwrap()
+            .unwrap();
+        let action =
+            captured_seed_action_for_edit(&before_place, &after_place, false, 1, &place_edit);
+        assert_eq!(
+            action,
+            Some(CapturedSeedAction::PlaceAdjacentSolidAndNotify((1, 64, 0)))
+        );
+        let mut runtime = WaterRuntime::default();
+        let seed = runtime
+            .apply_captured_seed(
+                std::collections::BTreeMap::from([
+                    (
+                        (1, 64, 0),
+                        beta_core::water::WaterCell::Loaded(beta_core::water::WaterBlock {
+                            id: 0,
+                            metadata: 0,
+                        }),
+                    ),
+                    (
+                        (0, 64, 0),
+                        beta_core::water::WaterCell::Loaded(beta_core::water::WaterBlock {
+                            id: 9,
+                            metadata: 0,
+                        }),
+                    ),
+                    (
+                        (0, 63, 0),
+                        beta_core::water::WaterCell::Loaded(beta_core::water::WaterBlock {
+                            id: 1,
+                            metadata: 0,
+                        }),
+                    ),
+                ]),
+                action.unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            seed.cells[&(0, 64, 0)],
+            beta_core::water::WaterCell::Loaded(beta_core::water::WaterBlock {
+                id: 8,
+                metadata: 0
+            })
+        );
+        assert_eq!(runtime.queue().len(), 1);
+
+        // The opposite horizontal face is not in the frozen corpus and must
+        // not be assigned the captured east-neighbor operation.
+        let opposite = block_scene_with(&[(2, 63, 0, 1), (2, 64, 0, 9)]);
+        let mut opposite_after = opposite.clone();
+        let opposite_edit = opposite_after
+            .apply_block_states(&[(
+                (1, 64, 0),
+                BlockData {
+                    id: 1,
+                    ..BlockData::default()
+                },
+            )])
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            captured_seed_action_for_edit(&opposite, &opposite_after, false, 1, &opposite_edit),
+            None
+        );
+
+        let before_break = block_scene_with(&[(0, 63, 0, 1), (0, 64, 0, 9)]);
+        let mut after_break = before_break.clone();
+        let break_edit = after_break
+            .apply_block_states(&[((0, 63, 0), BlockData::default())])
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            captured_seed_action_for_edit(&before_break, &after_break, true, 1, &break_edit),
+            Some(CapturedSeedAction::RemoveSourceSupportAndNotify((0, 63, 0)))
+        );
+        let mut break_runtime = WaterRuntime::default();
+        let break_seed = break_runtime
+            .apply_captured_seed(
+                std::collections::BTreeMap::from([
+                    (
+                        (0, 63, 0),
+                        beta_core::water::WaterCell::Loaded(beta_core::water::WaterBlock {
+                            id: 1,
+                            metadata: 0,
+                        }),
+                    ),
+                    (
+                        (0, 64, 0),
+                        beta_core::water::WaterCell::Loaded(beta_core::water::WaterBlock {
+                            id: 9,
+                            metadata: 0,
+                        }),
+                    ),
+                ]),
+                CapturedSeedAction::RemoveSourceSupportAndNotify((0, 63, 0)),
+            )
+            .unwrap();
+        assert_eq!(
+            break_seed.cells[&(0, 64, 0)],
+            beta_core::water::WaterCell::Loaded(beta_core::water::WaterBlock {
+                id: 8,
+                metadata: 0
+            })
+        );
+        assert_eq!(break_runtime.queue().len(), 1);
+
+        let irrelevant = BlockEdit {
+            changed: (0, 127, 0),
+            additional_changed: Vec::new(),
+            dirty_chunks: Vec::new(),
+            revision: 1,
+        };
+        let top = block_scene_with(&[(0, 127, 0, 1)]);
+        let mut top_after_break = top.clone();
+        top_after_break
+            .apply_block_states(&[((0, 127, 0), BlockData::default())])
+            .unwrap();
+        assert_eq!(
+            captured_seed_action_for_edit(&top, &top_after_break, true, 1, &irrelevant),
+            None
+        );
+        assert_eq!(top_after_break.block(0, 127, 0).unwrap().unwrap().id, 0);
+
+        let top_place_before = block_scene_with(&[(0, 126, 0, 1), (0, 127, 0, 0)]);
+        let mut top_place_after = top_place_before.clone();
+        let top_place_edit = top_place_after
+            .apply_block_states(&[(
+                (0, 127, 0),
+                BlockData {
+                    id: 1,
+                    ..BlockData::default()
+                },
+            )])
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            captured_seed_action_for_edit(
+                &top_place_before,
+                &top_place_after,
+                false,
+                1,
+                &top_place_edit,
+            ),
+            None
+        );
+        assert_eq!(top_place_after.block(0, 127, 0).unwrap().unwrap().id, 1);
+    }
+
+    #[test]
+    fn edited_block_sync_copies_primary_and_additional_cells_to_render_scene() {
+        let mut data = ChunkData::new();
+        data.set(
+            0,
+            10,
+            0,
+            BlockData {
+                id: 0,
+                metadata: 0,
+                block_light: 2,
+                sky_light: 3,
+            },
+        )
+        .unwrap();
+        data.set(
+            0,
+            9,
+            0,
+            BlockData {
+                id: 1,
+                metadata: 0,
+                block_light: 0,
+                sky_light: 0,
+            },
+        )
+        .unwrap();
+        let block_scene = BlockScene::new(
+            BlockSceneBounds::new(0, 0, 1, 1).unwrap(),
+            vec![BlockSceneChunk { x: 0, z: 0, data }],
+        )
+        .unwrap();
+        let mut stale_render_data = ChunkData::new();
+        stale_render_data
+            .set(
+                0,
+                10,
+                0,
+                BlockData {
+                    id: 31,
+                    ..BlockData::default()
+                },
+            )
+            .unwrap();
+        let mut scene_chunks = vec![SceneChunk {
+            x: 0,
+            z: 0,
+            data: stale_render_data,
+        }];
+
+        sync_edited_blocks(&block_scene, &mut scene_chunks, &[(0, 9, 0), (0, 10, 0)]).unwrap();
+
+        assert_eq!(scene_chunks[0].data.get(0, 9, 0).unwrap().id, 1);
+        assert_eq!(scene_chunks[0].data.get(0, 10, 0).unwrap().id, 0);
+        assert_eq!(scene_chunks[0].data.get(0, 10, 0).unwrap().sky_light, 3);
+    }
+
+    #[test]
+    fn dirty_chunk_union_keeps_edit_corner_and_relight_neighbors() {
+        assert_eq!(
+            super::dirty_chunk_union(&[(1, 1), (0, 0), (1, 1)], &[(2, 1), (0, 0), (-1, 0)]),
+            vec![(-1, 0), (0, 0), (1, 1), (2, 1)]
+        );
+    }
+
+    #[test]
+    fn targeting_uses_only_verified_full_cubes_slab_liquid_and_unknown_is_explicit() {
+        let mapping = BlockMapping {
+            key: BlockStateKey {
+                id: 1,
+                metadata: 0,
+                above_id: None,
+            },
+            render_type: 0,
+            opaque: true,
+            full_cube: true,
+            alpha_opaque_faces: [true; 6],
+            tiles: [1; 6],
+            supported: true,
+        };
+        let mappings = [mapping];
+        assert_eq!(interaction_shape(&mappings, 1, 0), RayShape::FullCube);
+        assert_eq!(interaction_shape(&mappings, 44, 0), RayShape::LowerSlab);
+        assert_eq!(interaction_shape(&mappings, 8, 0), RayShape::Liquid);
+        assert_eq!(interaction_shape(&mappings, 31, 0), RayShape::TallGrass);
+        assert_eq!(interaction_shape(&mappings, 31, 1), RayShape::TallGrass);
+        assert_eq!(interaction_shape(&mappings, 31, 2), RayShape::TallGrass);
+        assert_eq!(interaction_shape(&mappings, 31, 3), RayShape::Unsupported);
+        assert_eq!(interaction_shape(&mappings, 44, 1), RayShape::Unsupported);
+        assert_eq!(interaction_shape(&mappings, 3, 0), RayShape::Unsupported);
+        assert_eq!(interaction_shape(&mappings, 50, 0), RayShape::Torch);
+        assert_eq!(interaction_shape(&mappings, 50, 15), RayShape::Torch);
+        assert_eq!(interaction_shape(&mappings, 50, 16), RayShape::Unsupported);
+    }
+}
