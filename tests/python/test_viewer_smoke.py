@@ -175,6 +175,20 @@ class IngameProfileTest(unittest.TestCase):
         self.assertNotEqual(gui1["gui_scale"], 1)
         self.assertEqual((gui1["scaled_width"], gui1["scaled_height"]), (427, 240))
 
+    def test_ingame_profile_uses_pinned_gui_setting(self):
+        # The setting is an upper bound (native qq), not a forced scale.
+        gui1 = viewer_smoke.ingame_profile(854, 480, 1)
+        self.assertEqual(gui1["gui_scale"], 1)
+        self.assertEqual(gui1["gui_scale_setting"], 1)
+        self.assertEqual((gui1["scaled_width"], gui1["scaled_height"]), (854, 480))
+        gui3 = viewer_smoke.ingame_profile(1280, 720, 3)
+        self.assertEqual(gui3["gui_scale"], 3)
+        self.assertEqual((gui3["scaled_width"], gui3["scaled_height"]), (427, 240))
+        capped = viewer_smoke.ingame_profile(854, 480, 3)
+        self.assertEqual(capped["gui_scale"], 2)
+        # Setting 0 keeps the auto path used before A01.
+        self.assertEqual(viewer_smoke.ingame_profile(854, 480, 0)["gui_scale"], 2)
+
     def test_hotbar_rect_matches_hud_layout(self):
         profile = viewer_smoke.ingame_profile(1280, 720)
         self.assertEqual(viewer_smoke.hotbar_rect(profile), (366, 654, 546, 66))

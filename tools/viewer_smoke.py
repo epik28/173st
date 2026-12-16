@@ -295,9 +295,9 @@ def parse_window_size(value):
     return size
 
 
-def ingame_profile(width, height):
-    """The in-game logical profile; scale is hud::gui_scale (auto) until A01."""
-    scale = gui_scale(width, height, 0)
+def ingame_profile(width, height, setting=0):
+    """The in-game logical profile from native qq; setting 0 keeps auto scale."""
+    scale = gui_scale(width, height, setting)
     scaled_width = (width + scale - 1) // scale
     scaled_height = (height + scale - 1) // scale
     return {
@@ -305,6 +305,7 @@ def ingame_profile(width, height):
         "width": width,
         "height": height,
         "gui_scale": scale,
+        "gui_scale_setting": setting,
         "scale_factor": scale,
         "scaled_width": scaled_width,
         "scaled_height": scaled_height,
@@ -411,7 +412,7 @@ def capture_inventory_screen(display, window, output, report, gui_setting,
         display.resize(window, *requested)
         time.sleep(0.5)
     geometry = display.geometry(window)
-    profile = ingame_profile(geometry["Width"], geometry["Height"])
+    profile = ingame_profile(geometry["Width"], geometry["Height"], gui_setting)
 
     def shot(name):
         path = output / f"{name}.png"
@@ -491,8 +492,8 @@ def capture_inventory_screen(display, window, output, report, gui_setting,
     report["game_window_size"] = {"width": geometry["Width"], "height": geometry["Height"]}
     report["ingame_gui_scale"] = profile["gui_scale"]
     report["ingame_gui_scale_source"] = (
-        "auto hud::gui_scale(width, height); the in-game guiScale setting is not "
-        "wired until UI-PIXEL-PARITY-001-A01")
+        "native qq(width, height, guiScale setting) from BETA_MENU_GUI_SCALE "
+        "(upper bound, 0 = auto hud::gui_scale)")
     report["logical_size"] = [profile["scaled_width"], profile["scaled_height"]]
     report["menu_gui_scale_setting"] = gui_setting
     report["atlases"] = atlases
