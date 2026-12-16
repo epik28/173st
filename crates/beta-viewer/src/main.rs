@@ -8,6 +8,7 @@ mod atlas;
 mod backend;
 mod block_wear_runtime;
 mod bonemeal_crop_runtime;
+mod chest_screen;
 mod client;
 mod crafting_table_screen;
 mod create_world_screen;
@@ -280,6 +281,9 @@ struct App {
     inventory_atlas: image::RgbaImage,
     crafting_atlas: image::RgbaImage,
     furnace_atlas: image::RgbaImage,
+    /// `/gui/container.png` for the chest screen; `gui/trap.png` stays for the
+    /// dispenser follow-up.
+    container_atlas: image::RgbaImage,
     items_atlas: image::RgbaImage,
     font_atlas: image::RgbaImage,
     window: Option<Arc<Window>>,
@@ -332,6 +336,8 @@ struct App {
     crafting_table: crafting_table_screen::CraftingTableScreen,
     furnace_screen: furnace_screen::FurnaceScreen,
     furnace_runtime: furnace_runtime::FurnaceRuntime,
+    chest_screen: chest_screen::ChestScreen,
+    chest_runtime: beta_viewer::chest_runtime::ChestRuntime,
     inventory_resume_capture: bool,
     cursor_position: Option<(f32, f32)>,
     /// Original Prism world directory or viewer-created world directory. The

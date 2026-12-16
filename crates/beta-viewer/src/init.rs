@@ -619,6 +619,7 @@ impl App {
         let inventory_view = create_hud_view("Beta gui/inventory.png", &self.inventory_atlas);
         let crafting_view = create_hud_view("Beta gui/crafting.png", &self.crafting_atlas);
         let furnace_view = create_hud_view("Beta gui/furnace.png", &self.furnace_atlas);
+        let container_view = create_hud_view("Beta gui/container.png", &self.container_atlas);
         let items_view = create_hud_view("Beta gui/items.png", &self.items_atlas);
         let font_view = create_hud_view("Beta font/default.png", &self.font_atlas);
         let make_hud_bind = |label, texture_view: &wgpu::TextureView| {
@@ -646,6 +647,7 @@ impl App {
         let inventory_bind = make_hud_bind("native inventory atlas bind", &inventory_view);
         let crafting_bind = make_hud_bind("native crafting atlas bind", &crafting_view);
         let furnace_bind = make_hud_bind("native furnace atlas bind", &furnace_view);
+        let chest_bind = make_hud_bind("native chest atlas bind", &container_view);
         let items_bind = make_hud_bind("native items atlas bind", &items_view);
         let font_bind = make_hud_bind("native font atlas bind", &font_view);
         let mob_views: [wgpu::TextureView; 4] = std::array::from_fn(|index| {
@@ -707,19 +709,20 @@ impl App {
         });
         let inventory_terrain_cubes_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native inventory terrain cube vertices"),
-            size: 46 * 36 * 28,
+            // 63 chest slots + cursor; the player inventory screen needs 46.
+            size: 64 * 36 * 28,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let inventory_terrain_icons_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native inventory terrain item vertices"),
-            size: 46 * 6 * 16,
+            size: 64 * 6 * 16,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let inventory_icons_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native inventory item screen-space vertices"),
-            size: 46 * 6 * 16,
+            size: 64 * 6 * 16,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -759,22 +762,22 @@ impl App {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        // 36 inventory stacks, four armor slots and the cursor.
+        // 63 chest slots plus the cursor; the player inventory needs 41.
         let durability_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native durability overlay vertices"),
-            size: 41 * 3 * 6 * 20,
+            size: 64 * 3 * 6 * 20,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let count_shadow_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native item count shadow vertices"),
-            size: 47 * 12 * 16,
+            size: 64 * 12 * 16,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let count_foreground_vertex = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native item count foreground vertices"),
-            size: 47 * 12 * 16,
+            size: 64 * 12 * 16,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -961,6 +964,7 @@ impl App {
             inventory_bind,
             crafting_bind,
             furnace_bind,
+            chest_bind,
             items_bind,
             hud_gui_vertex,
             hud_icons_vertex,

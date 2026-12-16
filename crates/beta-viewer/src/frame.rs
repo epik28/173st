@@ -14,7 +14,8 @@ impl App {
                     self.controls,
                     self.inventory_screen.is_open()
                         || self.crafting_table.is_open()
-                        || self.furnace_screen.is_open(),
+                        || self.furnace_screen.is_open()
+                        || self.chest_screen.is_open(),
                 ),
                 i32::from(self.saved_health),
             );
@@ -74,6 +75,7 @@ impl App {
                     && !self.inventory_screen.is_open()
                     && !self.crafting_table.is_open()
                     && !self.furnace_screen.is_open()
+                    && !self.chest_screen.is_open()
                 {
                     self.update_aimed_target();
                     if let Some(hit) = self.aimed_hit
@@ -234,6 +236,7 @@ impl App {
             && !self.inventory_screen.is_open()
             && !self.crafting_table.is_open()
             && !self.furnace_screen.is_open()
+            && !self.chest_screen.is_open()
         {
             self.aimed_hit
                 .filter(|hit| hit.kind == beta_core::block::BlockHitKind::FullCube)
@@ -369,8 +372,11 @@ impl App {
             )
         }
         let furnace_open = self.furnace_screen.is_open();
-        let show_hud =
-            !self.inventory_screen.is_open() && !self.crafting_table.is_open() && !furnace_open;
+        let chest_open = self.chest_screen.is_open();
+        let show_hud = !self.inventory_screen.is_open()
+            && !self.crafting_table.is_open()
+            && !furnace_open
+            && !chest_open;
         // Native full-screen overlays: `uq.c` is updated once per rendered
         // frame (not per game tick) and only while the HUD is drawn. The
         // brightness input is a bounded approximation of `sn.a(F)F`: the
@@ -473,11 +479,14 @@ impl App {
         g.queue
             .write_buffer(&g.hud_icons_vertex, 0, bytemuck::cast_slice(&hud_icons));
         let table_open = self.crafting_table.is_open();
-        let inventory_open = self.inventory_screen.is_open() || table_open || furnace_open;
+        let inventory_open =
+            self.inventory_screen.is_open() || table_open || furnace_open || chest_open;
         let cursor_stack = if table_open {
             self.crafting_table.cursor_stack()
         } else if furnace_open {
             self.furnace_screen.cursor_stack()
+        } else if chest_open {
+            self.chest_screen.cursor_stack()
         } else {
             self.inventory_screen.cursor_stack()
         };
@@ -550,111 +559,170 @@ impl App {
                     },
                 )
             };
-        let mut inventory_panel_count = 0_u32;
-        let (inventory_cube_count, inventory_terrain_count, inventory_icon_count) =
-            if inventory_open {
-                match inventory_screen::native_vertices(
+        let (chest_cubes, chest_terrain, chest_items, chest_counts) =
+            if chest_open && let Some(view) = self.chest_screen.view() {
+                let scale =
+                    hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting);
+                let items = chest_screen::item_vertices(
+                    view,
                     &self.inventory,
                     g.config.width,
                     g.config.height,
-                    hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting),
-                ) {
-                    Ok(mut vertices) => {
-                        vertices.terrain_cubes.extend(craft_cubes);
-                        vertices.terrain_items.extend(craft_terrain);
-                        vertices.items.extend(craft_items);
-                        vertices.terrain_cubes.extend(furnace_cubes);
-                        vertices.terrain_items.extend(furnace_terrain);
-                        vertices.items.extend(furnace_items);
-                        if furnace_open && let Some(state) = furnace_state {
-                            let gui = furnace_screen::gui_vertices(
-                                state,
-                                g.config.width,
-                                g.config.height,
-                                hud::gui_scale_with_setting(
-                                    g.config.width,
-                                    g.config.height,
-                                    gui_scale_setting,
-                                ),
-                            );
-                            vertices.panel = gui.panel;
-                            vertices.panel.extend(gui.indicators);
-                        }
-                        inventory_panel_count = vertices.panel.len() as u32;
-                        if !table_open
-                            && !furnace_open
-                            && let Some(armor) = self.fall_health.as_ref()
-                        {
-                            let scale = hud::gui_scale_with_setting(
+                    scale,
+                );
+                if items.unsupported_chest > 0 {
+                    log_warn!(
+                        "viewer.chest",
+                        "{} unsupported chest stack(s) stay undrawn",
+                        items.unsupported_chest
+                    );
+                }
+                (items.cubes, items.terrain, items.items, items.counts)
+            } else {
+                (
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    inventory_screen::CountVertices {
+                        shadow: Vec::new(),
+                        foreground: Vec::new(),
+                    },
+                )
+            };
+        let mut inventory_panel_count = 0_u32;
+        let (inventory_cube_count, inventory_terrain_count, inventory_icon_count) = if chest_open {
+            let scale =
+                hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting);
+            let gui = chest_screen::gui_vertices(g.config.width, g.config.height, scale);
+            g.queue
+                .write_buffer(&g.inventory_vertex, 0, bytemuck::cast_slice(&gui.panel));
+            inventory_panel_count = gui.panel.len() as u32;
+            if !chest_cubes.is_empty() {
+                g.queue.write_buffer(
+                    &g.inventory_terrain_cubes_vertex,
+                    0,
+                    bytemuck::cast_slice(&chest_cubes),
+                );
+            }
+            if !chest_terrain.is_empty() {
+                g.queue.write_buffer(
+                    &g.inventory_terrain_icons_vertex,
+                    0,
+                    bytemuck::cast_slice(&chest_terrain),
+                );
+            }
+            if !chest_items.is_empty() {
+                g.queue.write_buffer(
+                    &g.inventory_icons_vertex,
+                    0,
+                    bytemuck::cast_slice(&chest_items),
+                );
+            }
+            (
+                chest_cubes.len() as u32,
+                chest_terrain.len() as u32,
+                chest_items.len() as u32,
+            )
+        } else if inventory_open {
+            match inventory_screen::native_vertices(
+                &self.inventory,
+                g.config.width,
+                g.config.height,
+                hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting),
+            ) {
+                Ok(mut vertices) => {
+                    vertices.terrain_cubes.extend(craft_cubes);
+                    vertices.terrain_items.extend(craft_terrain);
+                    vertices.items.extend(craft_items);
+                    vertices.terrain_cubes.extend(furnace_cubes);
+                    vertices.terrain_items.extend(furnace_terrain);
+                    vertices.items.extend(furnace_items);
+                    if furnace_open && let Some(state) = furnace_state {
+                        let gui = furnace_screen::gui_vertices(
+                            state,
+                            g.config.width,
+                            g.config.height,
+                            hud::gui_scale_with_setting(
                                 g.config.width,
                                 g.config.height,
                                 gui_scale_setting,
-                            );
-                            let layout = inventory_screen::armor_layout(
-                                g.config.width,
-                                g.config.height,
-                                scale,
-                            );
-                            let stacks =
-                                armor
-                                    .slots
-                                    .iter()
-                                    .rev()
-                                    .enumerate()
-                                    .filter_map(|(row, piece)| {
-                                        let stack = inventory_screen::armor_piece_stack((*piece)?)?;
-                                        Some((layout[row], stack))
-                                    });
-                            let (cubes, terrain, items, _) = inventory_screen::stack_vertices(
-                                stacks,
-                                g.config.width,
-                                g.config.height,
-                                scale,
-                            );
-                            vertices.terrain_cubes.extend(cubes);
-                            vertices.terrain_items.extend(terrain);
-                            vertices.items.extend(items);
-                        }
-                        g.queue.write_buffer(
-                            &g.inventory_vertex,
-                            0,
-                            bytemuck::cast_slice(&vertices.panel),
+                            ),
                         );
-                        if !vertices.terrain_cubes.is_empty() {
-                            g.queue.write_buffer(
-                                &g.inventory_terrain_cubes_vertex,
-                                0,
-                                bytemuck::cast_slice(&vertices.terrain_cubes),
-                            );
-                        }
-                        if !vertices.items.is_empty() {
-                            g.queue.write_buffer(
-                                &g.inventory_icons_vertex,
-                                0,
-                                bytemuck::cast_slice(&vertices.items),
-                            );
-                        }
-                        if !vertices.terrain_items.is_empty() {
-                            g.queue.write_buffer(
-                                &g.inventory_terrain_icons_vertex,
-                                0,
-                                bytemuck::cast_slice(&vertices.terrain_items),
-                            );
-                        }
-                        (
-                            vertices.terrain_cubes.len() as u32,
-                            vertices.terrain_items.len() as u32,
-                            vertices.items.len() as u32,
-                        )
+                        vertices.panel = gui.panel;
+                        vertices.panel.extend(gui.indicators);
                     }
-                    Err(error) => {
-                        eprintln!("beta-viewer inventory render rejected: {error}");
-                        (0, 0, 0)
+                    inventory_panel_count = vertices.panel.len() as u32;
+                    if !table_open
+                        && !furnace_open
+                        && let Some(armor) = self.fall_health.as_ref()
+                    {
+                        let scale = hud::gui_scale_with_setting(
+                            g.config.width,
+                            g.config.height,
+                            gui_scale_setting,
+                        );
+                        let layout =
+                            inventory_screen::armor_layout(g.config.width, g.config.height, scale);
+                        let stacks =
+                            armor
+                                .slots
+                                .iter()
+                                .rev()
+                                .enumerate()
+                                .filter_map(|(row, piece)| {
+                                    let stack = inventory_screen::armor_piece_stack((*piece)?)?;
+                                    Some((layout[row], stack))
+                                });
+                        let (cubes, terrain, items, _) = inventory_screen::stack_vertices(
+                            stacks,
+                            g.config.width,
+                            g.config.height,
+                            scale,
+                        );
+                        vertices.terrain_cubes.extend(cubes);
+                        vertices.terrain_items.extend(terrain);
+                        vertices.items.extend(items);
                     }
+                    g.queue.write_buffer(
+                        &g.inventory_vertex,
+                        0,
+                        bytemuck::cast_slice(&vertices.panel),
+                    );
+                    if !vertices.terrain_cubes.is_empty() {
+                        g.queue.write_buffer(
+                            &g.inventory_terrain_cubes_vertex,
+                            0,
+                            bytemuck::cast_slice(&vertices.terrain_cubes),
+                        );
+                    }
+                    if !vertices.items.is_empty() {
+                        g.queue.write_buffer(
+                            &g.inventory_icons_vertex,
+                            0,
+                            bytemuck::cast_slice(&vertices.items),
+                        );
+                    }
+                    if !vertices.terrain_items.is_empty() {
+                        g.queue.write_buffer(
+                            &g.inventory_terrain_icons_vertex,
+                            0,
+                            bytemuck::cast_slice(&vertices.terrain_items),
+                        );
+                    }
+                    (
+                        vertices.terrain_cubes.len() as u32,
+                        vertices.terrain_items.len() as u32,
+                        vertices.items.len() as u32,
+                    )
                 }
-            } else {
-                (0, 0, 0)
-            };
+                Err(error) => {
+                    eprintln!("beta-viewer inventory render rejected: {error}");
+                    (0, 0, 0)
+                }
+            }
+        } else {
+            (0, 0, 0)
+        };
         let (hotbar_cube_count, hotbar_terrain_count, hotbar_items_count) = if show_hud {
             let (terrain, items) = inventory_screen::hotbar_vertices(
                 &self.inventory,
@@ -699,18 +767,32 @@ impl App {
                             gui_scale_setting,
                         ),
                     );
-                    let (terrain, items, counts) = inventory_screen::cursor_vertices(
-                        cursor_stack,
-                        g.config.width,
-                        g.config.height,
-                        hud::gui_scale_with_setting(
+                    let (terrain, items, counts) = if chest_open {
+                        chest_screen::cursor_vertices(
+                            self.chest_screen.view(),
                             g.config.width,
                             g.config.height,
-                            gui_scale_setting,
-                        ),
-                        mouse,
-                        (layout.panel.x, layout.panel.y),
-                    );
+                            hud::gui_scale_with_setting(
+                                g.config.width,
+                                g.config.height,
+                                gui_scale_setting,
+                            ),
+                            mouse,
+                        )
+                    } else {
+                        inventory_screen::cursor_vertices(
+                            cursor_stack,
+                            g.config.width,
+                            g.config.height,
+                            hud::gui_scale_with_setting(
+                                g.config.width,
+                                g.config.height,
+                                gui_scale_setting,
+                            ),
+                            mouse,
+                            (layout.panel.x, layout.panel.y),
+                        )
+                    };
                     if !terrain.is_empty() {
                         g.queue.write_buffer(
                             &g.cursor_terrain_vertex,
@@ -771,7 +853,17 @@ impl App {
                     },
                 )
             };
-        let mut durability = if inventory_open || show_hud {
+        let mut durability = if chest_open {
+            self.chest_screen.view().map_or_else(Vec::new, |view| {
+                chest_screen::durability_vertices(
+                    view,
+                    &self.inventory,
+                    g.config.width,
+                    g.config.height,
+                    hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting),
+                )
+            })
+        } else if inventory_open || show_hud {
             inventory_screen::durability_vertices(
                 &self.inventory,
                 g.config.width,
@@ -835,19 +927,26 @@ impl App {
             );
         }
         let durability_count = durability.len() as u32;
-        assert!(durability.len() <= 41 * 3 * 6);
+        assert!(durability.len() <= 64 * 3 * 6);
         if !durability.is_empty() {
             g.queue
                 .write_buffer(&g.durability_vertex, 0, bytemuck::cast_slice(&durability));
         }
         let count_pass = if inventory_open || show_hud {
-            let counts = inventory_screen::count_vertices(
-                &self.inventory,
-                g.config.width,
-                g.config.height,
-                hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting),
-                !inventory_open,
-            );
+            let counts = if chest_open {
+                inventory_screen::CountVertices {
+                    shadow: Vec::new(),
+                    foreground: Vec::new(),
+                }
+            } else {
+                inventory_screen::count_vertices(
+                    &self.inventory,
+                    g.config.width,
+                    g.config.height,
+                    hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting),
+                    !inventory_open,
+                )
+            };
             if !counts.shadow.is_empty() {
                 g.queue.write_buffer(
                     &g.count_shadow_vertex,
@@ -867,6 +966,8 @@ impl App {
             counts.foreground.extend(craft_counts.foreground);
             counts.shadow.extend(furnace_counts.shadow);
             counts.foreground.extend(furnace_counts.foreground);
+            counts.shadow.extend(chest_counts.shadow);
+            counts.foreground.extend(chest_counts.foreground);
             counts.shadow.extend(cursor_counts.shadow);
             counts.foreground.extend(cursor_counts.foreground);
             if !counts.shadow.is_empty() {
@@ -992,6 +1093,8 @@ impl App {
                                 &g.crafting_bind
                             } else if furnace_open {
                                 &g.furnace_bind
+                            } else if chest_open {
+                                &g.chest_bind
                             } else {
                                 &g.inventory_bind
                             },
