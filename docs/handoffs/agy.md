@@ -47,6 +47,85 @@
     M2-atlas/M2-render/M2-tickworld); своего тестового блока не добавлялось.
   - Логика не менялась.
 - Точные команды и результаты (все в `/home/andrew/173st/m2-save`):
+## MODULARIZE-001-M2-edit (2026-12-16)
+
+- Задача: MODULARIZE-001-M2-edit (M2-cleanup волны MODULARIZE-001),
+  исполнитель M2 только для `edit_support.rs`. Worktree
+  `/home/andrew/173st/m2-edit`, ветка `agents/m2-edit`, база `04b7431`
+  (после M1/M1b-разрезов и принятых M2 handoff). Модель Muse Ember 1.1 Free
+  (opencode), без делегирования. Чужие worktree/refs/status не трогались;
+  `config/local.toml` присутствует. Прочитаны полностью
+  `docs/tasks/MODULARIZE-001.md`, `AGENTS.md`, `docs/workflow.md`.
+- **SHA коммита с кодом: `67484c36f16b76ab4b65017b10fb61bcb8629332`**
+  (`MODULARIZE-001-M2-edit: explicit imports in edit_support.rs`). Этот
+  handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Владение: только `crates/beta-viewer/src/edit_support.rs` плюс эта запись.
+  `main.rs`, другие модули, фикстуры и docs не менялись.
+- Что изменено (move-only, поведение не менялось; diff только import-блок
+  и одна строка видимости, +8/−2 строки):
+  - `use crate::*;` заменён явными импортами ровно того, что модуль
+    использует: `crate::{CapturedSeedAction, RayShape, crop_support}`,
+    `beta_core::block::{BlockEdit, BlockScene}`,
+    `beta_core::chunk::{BlockData, split_block_coord}`,
+    `beta_core::fluids::FluidPos`, `beta_view::{BlockMapping, SceneChunk}`,
+    `beta_viewer::fluid_runtime::CapturedFluidSeedAction`,
+    `std::collections::BTreeMap`. Остальные пути уже были полными
+    (`beta_viewer::sapling_support::support_loss_drop`,
+    `beta_core::fluids::WATER_FLOW`) и не менялись. Прямой импорт
+    `RayShape` из `beta_core::block` и `CapturedSeedAction` из
+    `beta_viewer::water_runtime` проверялся первым: он дал ровно два
+    `unused_imports` warning в `main.rs:74` и `main.rs:89` (non-test код
+    `main.rs` эти имена не использует, они нужны только wildcard-импорту
+    этого модуля; тот же приём, что `Vertex` в принятом M2-render), поэтому
+    эти два имени идут через корень крейта. Остальные прямые импорты
+    импортов `main.rs` не осиротили (их wildcard-потребители в
+    `tick.rs`/`interact.rs` остались; проверено clippy).
+  - Видимость: все 10 `pub(crate)` элементов проверены по одному
+    временно-приватной пробой (`cargo check --locked --offline
+    -p beta-viewer --all-targets`, файл после каждой пробы
+    восстанавливался побайтово, сверено по sha256). 9 функций
+    (`saplings_losing_support`, `crops_losing_support`, `interaction_shape`,
+    `dirty_chunk_union`, `fluid_seed_action`,
+    `captured_seed_action_for_edit`, `captured_horizontal_water_edit`,
+    `sync_edited_blocks`, `scene_area_loaded`) каждая дали exit 101
+    (E0603; у `scene_area_loaded` — 2 ошибки: `tick.rs` и
+    `tick_world.rs`). Потребители: non-test `interact.rs` (все, кроме
+    `sync_edited_blocks`/`scene_area_loaded`), `tick.rs`
+    (`sync_edited_blocks`, `scene_area_loaded`), `tick_world.rs`
+    (`scene_area_loaded` напрямую через `crate::edit_support::`), плюс
+    тесты `main.rs`. Единственное сужение: тип-алиас `PlantSupportDrop`
+    `pub(crate)` → private — проба дала exit 0 и на `cargo check`, и на
+    `cargo clippy … -- -D warnings` (alias на кортеж примитивов,
+    потребители имя типа не используют, `private_interfaces` не
+    срабатывает).
+  - Мёртвых импортов после замены нет (clippy `-D warnings` чист).
+    Дублирующихся локальных helpers нет: каждая `fn` определена в этом
+    модуле ровно один раз во всём кройте (grep по `crates/**`);
+    тела `saplings_losing_support`/`crops_losing_support` близки, но не
+    байт-идентичны (id 6 против 59 и разные предикаты
+    `sapling_support::support_loss_drop(...).is_some()` /
+    `crop_support::loses_support`), поэтому оставлены как есть.
+  - Тесты, явно относящиеся к edit support, остаются в `mod tests`
+    `main.rs` без переименования — их перенос в `#[cfg(test)]` этого
+    модуля требует правки `main.rs`, который вне владения M2-edit
+    (тот же приём, что в принятых M2-render/M2-atlas): чистые
+    `sapling_support_loss_only_uses_observed_loaded_transitions`,
+    `wheat_support_loss_requires_observed_loaded_transition`,
+    `horizontal_water_edit_finds_one_supported_source_in_each_direction`,
+    `edited_block_sync_copies_primary_and_additional_cells_to_render_scene`,
+    `dirty_chunk_union_keeps_edit_corner_and_relight_neighbors`,
+    `targeting_uses_only_verified_full_cubes_slab_liquid_and_unknown_is_explicit`;
+    смешанные (edit support + break/drop/water runtime) целиком не
+    переносились: `farmland_can_be_broken_and_wheat_support_loss_is_detected`,
+    `sapling_selection_and_drop_are_connected_to_viewer_paths`,
+    `wheat_selection_and_drops_use_viewer_paths`,
+    `leaves_can_be_targeted_and_broken_despite_transparency`,
+    `block_edit_seed_hook_runs_only_the_two_captured_neighbor_orientations`.
+    Своего `#[cfg(test)]`-блока не добавлялось; прямых тестов на
+    `fluid_seed_action`/`scene_area_loaded` в `main.rs` нет (grep по
+    `crates/beta-viewer/src`).
+  - Логика не менялась; rustfmt переформатирования не потребовал.
+- Точные команды и результаты (все в `/home/andrew/173st/m2-edit`):
   - `cargo test --locked --offline -p beta-viewer --all-targets` → **PASS**
     (exit 0): lib `173 passed`, binary `292 passed; 0 failed; 3 ignored`,
     остальные targets ok, суммарно 0 failed;
@@ -69,6 +148,27 @@
 - Следующий шаг: координатору принять `9540df8cc467890d12f31855ccbb7ba280526c1a`
   и этот handoff; далее M2-cleanup остальных модулей своими исполнителями,
   а перенос save-тестов — в последовательном шаге распределения тестов.
+  - промежуточно: `cargo check --locked --offline -p beta-viewer --all-targets`
+    на пробах сужения → exit 101 (E0603) для 9 функций, exit 0 для
+    `PlantSupportDrop` (повторно подтверждён clippy `-D warnings` exit 0);
+    на прямом импорте `RayShape`/`CapturedSeedAction` — 2 `unused_imports`
+    warning в `main.rs`;
+  - полный `python3 tools/check.py` намеренно не запускался (запрещён
+    назначением).
+- Ограничения: достигнут минимально возможный при текущем расположении
+  уровень видимости. 9 функций обязаны остаться `pub(crate)` из-за
+  non-test потребителей в `interact.rs`/`tick.rs`/`tick_world.rs` (не
+  только из-за тестов), поэтому перенос тестов их не сузит. После
+  чистки импортов `main.rs` (шаг A16) `RayShape` и `CapturedSeedAction`
+  можно будет импортировать напрямую из `beta_core::block` /
+  `beta_viewer::water_runtime` и убрать их импорты из `main.rs`;
+  одновременно чистые edit-support тесты уедут в собственный
+  `#[cfg(test)]` этого модуля. В этой сессии тесты не двигались по
+  владению, см. выше.
+- Следующий шаг: координатору принять `67484c36f16b76ab4b65017b10fb61bcb8629332`
+  и этот handoff; далее M2-cleanup остальных модулей своими исполнителями,
+  а перенос edit-support тестов — в последовательном шаге распределения
+  тестов.
 
 ## MODULARIZE-001-M2-render (2026-12-16)
 
