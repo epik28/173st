@@ -1,5 +1,103 @@
 # Отчёт Gemini / agy
 
+## MODULARIZE-001-M2-render (2026-12-16)
+
+- Задача: MODULARIZE-001-M2-render (M2-cleanup волны MODULARIZE-001),
+  исполнитель M2 только для `render.rs`. Worktree
+  `/home/andrew/173st/m2-render`, ветка `agents/m2-render`, база `55375bb`
+  (после M1-разреза). Модель Muse Ember 1.1 Free (opencode), без
+  делегирования. Чужие worktree/refs/status не трогались;
+  `config/local.toml` присутствует. Прочитаны полностью
+  `docs/tasks/MODULARIZE-001.md`, `AGENTS.md`, `docs/workflow.md`.
+- **SHA коммита с кодом: `b8975408efa518853308eb2eb16409266055bd4d`**
+  (`MODULARIZE-001-M2-render: explicit imports in render.rs`). Этот
+  handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Владение: только `crates/beta-viewer/src/render.rs` плюс эта запись.
+  `main.rs`, другие модули, фикстуры и docs не менялись.
+- Что изменено (move-only, поведение не менялось; diff только import-блок,
+  +7/−1 строк):
+  - `use crate::*;` заменён явными импортами ровно того, что модуль
+    использует: `crate::gpu::GpuChunkMesh` (как было),
+    `crate::{Vertex, inventory_screen, weather_runtime}`,
+    `beta_core::chunk::BlockData`,
+    `beta_core::light::{LightDimension, sample_brightness}`,
+    `beta_view::{BlockMapping, Mesh}`,
+    `beta_viewer::{furnace_runtime, hud_overlay}`,
+    `wgpu::util::DeviceExt` (нужен трейтом для `create_buffer_init`),
+    `winit::dpi::PhysicalSize`. Остальные пути уже были полными
+    (`wgpu::…`, `beta_view::padded_terrain_uv`,
+    `beta_core::light::LightError`, `beta_core::armor_equipment::…`).
+    `Vertex` идёт через корень крейта, а не напрямую из `beta_view`:
+    прямой импорт дал `unused_import` в `main.rs` (его импорт `Vertex`
+    в non-test коде нужен только этому модулю через wildcard), а
+    `main.rs` вне владения M2-render (тот же приём, что в принятых
+    M2-scene/M2-client). Остальные прямые импорты импортов `main.rs`
+    не осиротили (проверено clippy).
+  - Видимость не сужена: все 14 `pub(crate)` функций (`sky_clear_color`,
+    `pumpkin_blur_visible`, `overlay_clip_vertices`,
+    `preferred_surface_format`, `saved_vertex_brightness`,
+    `native_packed_vertex_color`, `create_gpu_section_mesh`,
+    `srgb_to_linear`, `depth`, `drop_item_is_renderable`,
+    `dropped_sprite_uses_terrain`, `dropped_sprite_tile`,
+    `is_furnace_block`, `furnace_should_tick`) проверены по одной
+    временно-приватной пробой: каждая дала
+    `cargo check --locked --offline -p beta-viewer --all-targets`
+    exit 101 (E0603), файл после каждой пробы восстанавливался
+    побайтово. Потребители: non-test код `main.rs` (все, кроме
+    `saved_vertex_brightness`/`native_packed_vertex_color` — их ещё
+    читает `mesh_cache.rs`, а `preferred_surface_format` — `gpu.rs`),
+    плюс тесты `main.rs`. Уже приватные `PUMPKIN_ITEM_ID` и
+    `pack_opaque_mesh` не трогались.
+  - Мёртвых импортов после замены нет (clippy `-D warnings` чист);
+    байт-идентичных дубликатов локальных helpers нет:
+    одноимённый `hud_overlay::pumpkin_blur_visible` в lib имеет другую
+    сигнатуру (`hide_gui, Option<u16>, pumpkin_item`), render-обёртка
+    принимает `ArmorPiece`, поэтому оставлена как есть.
+  - Тесты, явно относящиеся к render helpers, остаются в `mod tests`
+    `main.rs` без переименования — их перенос в `#[cfg(test)]` этого
+    модуля требует правки `main.rs`, который вне владения M2-render
+    (тот же приём, что в принятых M2-atlas/M2-mesh/M2-scene):
+    `overlay_quad_maps_logical_gui_corners_to_clip_space`,
+    `pumpkin_blur_gate_reads_armor_slot_three_and_is_dormant_for_real_armor`,
+    `furnace_interaction_gate_accepts_unlit_and_lit_blocks_only`,
+    `furnace_tick_gate_uses_open_screen_and_nearby_furnace_block`,
+    `gravel_flint_passes_the_production_drop_renderability_gate`,
+    `snowballs_and_glowstone_dust_pass_drop_renderability_gate`,
+    `torch_drop_passes_the_production_sprite_gate`,
+    `native_leaf_drops_pass_the_production_gate_and_use_terrain_tiles`,
+    `surface_format_prefers_native_numeric_unorm_with_srgb_fallback`,
+    `inverse_srgb_attachment_conversion_matches_known_channels`,
+    `sky_clear_color_darkens_monotonically_with_sky_subtraction`,
+    `saved_time_brightness_applies_dimension_subtraction_and_emission_minimum`,
+    `packed_vertex_colors_match_direct_native_capture`. Своего
+    `#[cfg(test)]`-блока в модуле не добавлялось; смешанные тесты
+    drops/sapling/wheat с замыканием `drop_item_is_renderable`
+    целиком не render-only и тоже не переносились.
+  - Логика не менялась; rustfmt переформатирования не потребовал.
+- Точные команды и результаты (все в `/home/andrew/173st/m2-render`):
+  - `cargo test --locked --offline -p beta-viewer --all-targets` → **PASS**
+    (exit 0): lib `173 passed`, binary `292 passed; 0 failed; 3 ignored`,
+    остальные targets ok, суммарно 0 failed;
+  - `cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings`
+    → **PASS** (exit 0, 0 предупреждений);
+  - `cargo fmt --all -- --check` → **PASS** (exit 0);
+  - `git diff --check` → **PASS** (exit 0);
+  - промежуточно: `cargo check --locked --offline -p beta-viewer --all-targets`
+    → PASS на финальном import-блоке; 14 проб сужения видимости → exit 101
+    каждая (E0603);
+  - полный `python3 tools/check.py` намеренно не запускался (запрещён
+    назначением).
+- Ограничения: достигнут минимально возможный при текущем расположении
+  тестов уровень видимости — сузить ничего нельзя без правки `main.rs`
+  или переноса его тестов. После распределения тестов (шаг A16)
+  кандидат на сужение до private — test-only `srgb_to_linear`;
+  одновременно `Vertex` можно будет импортировать напрямую из
+  `beta_view` и убрать его импорт из `main.rs`. В этой сессии тесты
+  не двигались по владению, см. выше.
+- Следующий шаг: координатору принять `b8975408efa518853308eb2eb16409266055bd4d`
+  и этот handoff; далее M2-cleanup остальных модулей своими исполнителями,
+  а перенос render-тестов — в последовательном шаге распределения тестов.
+
 ## MODULARIZE-001-M2-atlas (2026-12-16)
 
 - Задача: MODULARIZE-001-M2-atlas (M2-cleanup волны MODULARIZE-001),
