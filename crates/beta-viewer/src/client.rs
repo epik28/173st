@@ -602,6 +602,7 @@ impl Client {
                 self.options.settings.difficulty,
                 source_world,
                 self.options.settings,
+                self.gui_scale_setting,
                 world_create::WorldOrigin::Selected,
             )
         })();
@@ -695,6 +696,7 @@ impl Client {
             self.options.settings.difficulty,
             created.directory.clone(),
             self.options.settings,
+            self.gui_scale_setting,
             world_create::WorldOrigin::Created,
         );
         self.finish_world_load(loaded);

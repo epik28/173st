@@ -34,6 +34,7 @@ pub(crate) fn prism_instance_path() -> Result<String, Box<dyn std::error::Error>
     }
     prism.ok_or_else(|| "config requires paths.prism_instance".into())
 }
+#[allow(clippy::too_many_arguments)] // every launch input is passed explicitly
 pub(crate) fn load_world_app(
     client_jar: &std::path::Path,
     input: &std::path::Path,
@@ -41,6 +42,7 @@ pub(crate) fn load_world_app(
     difficulty: u8,
     source_world: std::path::PathBuf,
     settings: settings::GameSettings,
+    gui_scale_setting: u32,
     origin: world_create::WorldOrigin,
 ) -> Result<App, Box<dyn std::error::Error>> {
     let terrain_path = terrain_path()?;
@@ -317,6 +319,7 @@ pub(crate) fn load_world_app(
         difficulty,
         mouse_sensitivity: settings.sensitivity,
         invert_mouse: settings.invert_mouse,
+        gui_scale_setting,
         entity_ticks: 0,
         air: saved_air,
         fire: saved_fire,

@@ -591,13 +591,35 @@ pub struct HudLayout {
 /// Mirrors `qq` exactly: the automatic setting is 1000 (there is no smaller
 /// cap), and the factor only grows while the next logical size stays at least
 /// 320x240. The logical size is the display size divided by the scale with
-/// Java integer division, then rounded up by `qq` (`ceil`).
+/// Java integer division, then rounded up by `qq` (`ceil`). This is the
+/// automatic behaviour (`setting == 0`); use [`gui_scale_with_setting`] when
+/// the pinned `kv.A` guiScale option is known.
 pub fn gui_scale(width: u32, height: u32) -> u32 {
     if width == 0 || height == 0 {
         return 1;
     }
     let mut scale = 1;
     while scale < 1000 && width / (scale + 1) >= 320 && height / (scale + 1) >= 240 {
+        scale += 1;
+    }
+    scale
+}
+
+/// `qq` scale for a pinned `kv.A` guiScale option (0 = Auto).
+///
+/// The setting is an upper bound, not a forced value: `qq` only grows the
+/// factor while the next logical size stays at least 320x240. A setting
+/// larger than the display allows is therefore capped by the same loop, and
+/// a setting below the automatic result wins. Zero keeps [`gui_scale`].
+pub fn gui_scale_with_setting(width: u32, height: u32, setting: u32) -> u32 {
+    if setting == 0 {
+        return gui_scale(width, height);
+    }
+    if width == 0 || height == 0 {
+        return 1;
+    }
+    let mut scale = 1;
+    while scale < setting && width / (scale + 1) >= 320 && height / (scale + 1) >= 240 {
         scale += 1;
     }
     scale
@@ -832,6 +854,103 @@ mod tests {
             .into_iter()
             .collect()
         );
+    }
+
+    #[test]
+    fn gui_scale_with_setting_matches_the_pinned_profiles() {
+        // The same profile triples as the pinned captures:
+        // 854x480/GUI1, 1280x720/GUI3 and 1024x768/GUI2.
+        assert_eq!(gui_scale_with_setting(854, 480, 1), 1);
+        assert_eq!(gui_scale_with_setting(1280, 720, 3), 3);
+        assert_eq!(gui_scale_with_setting(1024, 768, 2), 2);
+        // A fixed setting is still an upper bound of the native loop.
+        assert_eq!(gui_scale_with_setting(854, 480, 3), 2);
+    }
+
+    #[test]
+    fn gui_scale_with_setting_zero_keeps_the_auto_behaviour() {
+        for (width, height) in [
+            (0, 0),
+            (319, 900),
+            (320, 240),
+            (640, 480),
+            (854, 480),
+            (1024, 768),
+            (1280, 720),
+            (1920, 1080),
+            (320_000, 240_000),
+        ] {
+            assert_eq!(
+                gui_scale_with_setting(width, height, 0),
+                gui_scale(width, height),
+                "{width}x{height}"
+            );
+        }
+        assert_eq!(gui_scale_with_setting(854, 480, 0), 2);
+        assert_eq!(gui_scale_with_setting(1280, 720, 0), 3);
+        assert_eq!(gui_scale_with_setting(1024, 768, 0), 3);
+    }
+
+    #[test]
+    fn gui_scale_with_setting_one_through_three_caps_the_auto_result() {
+        for width in [0_u32, 319, 320, 640, 854, 1024, 1280, 1920, 2560, 320_000] {
+            for height in [0_u32, 240, 480, 720, 768, 1080, 1440, 240_000] {
+                let auto = gui_scale(width, height);
+                for setting in 1..=3 {
+                    assert_eq!(
+                        gui_scale_with_setting(width, height, setting),
+                        auto.min(setting),
+                        "{width}x{height} setting={setting}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gui_scale_with_setting_handles_zero_and_huge_viewports() {
+        for setting in [0, 1, 2, 3] {
+            assert_eq!(gui_scale_with_setting(0, 0, setting), 1);
+            assert_eq!(gui_scale_with_setting(0, 480, setting), 1);
+            assert_eq!(gui_scale_with_setting(854, 0, setting), 1);
+        }
+        // Auto keeps the uncapped native loop, the pinned setting stays exact.
+        assert_eq!(gui_scale_with_setting(320_000, 240_000, 0), 1000);
+        for setting in 1..=3 {
+            assert_eq!(gui_scale_with_setting(320_000, 240_000, setting), setting);
+        }
+    }
+
+    #[test]
+    fn pinned_setting_reproduces_client_ui_layout_centers() {
+        // `options_title` is drawn at (logical_width / 2) * scale. The fixture
+        // rows were captured at 854x480/GUI1 and 1024x768/GUI2; 1024x768
+        // differs from the automatic scale (3 -> title x 513), so the center
+        // proves the pinned setting reaches the layout.
+        let fixture = include_str!("../../../tests/fixtures/client_ui/layout.tsv");
+        let mut checked = 0;
+        for line in fixture.lines() {
+            let fields: Vec<&str> = line.split('\t').collect();
+            if fields.first() != Some(&"options_title") {
+                continue;
+            }
+            let (width, height) = fields[1].split_once('x').expect("viewport");
+            let (width, height): (u32, u32) = (width.parse().unwrap(), height.parse().unwrap());
+            let title_x: u32 = fields[3].parse().unwrap();
+            let setting = match (width, height) {
+                (854, 480) => 1,
+                (1024, 768) => 2,
+                _ => continue,
+            };
+            let scale = gui_scale_with_setting(width, height, setting);
+            assert_eq!(
+                width.div_ceil(scale) / 2 * scale,
+                title_x,
+                "{width}x{height} setting={setting}"
+            );
+            checked += 1;
+        }
+        assert_eq!(checked, 2);
     }
 
     #[test]

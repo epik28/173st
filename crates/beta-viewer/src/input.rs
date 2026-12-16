@@ -70,7 +70,11 @@ impl App {
                     MouseButton::Right => true,
                     _ => return,
                 };
-                let scale = hud::gui_scale(g.config.width, g.config.height);
+                let scale = hud::gui_scale_with_setting(
+                    g.config.width,
+                    g.config.height,
+                    self.gui_scale_setting,
+                );
                 if self.furnace_screen.is_open() {
                     match self
                         .furnace_screen

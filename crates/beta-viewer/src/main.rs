@@ -314,6 +314,10 @@ struct App {
     mouse_sensitivity: f32,
     /// `kv.d`: flips the mouse dy sign.
     invert_mouse: bool,
+    /// `kv.A` guiScale option (0 = Auto), read once at startup. HUD and
+    /// container screens select their integer scale with it through
+    /// `hud::gui_scale_with_setting`.
+    gui_scale_setting: u32,
     entity_ticks: i32,
     air: i32,
     fire: i32,

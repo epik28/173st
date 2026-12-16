@@ -2,6 +2,8 @@ use crate::*;
 impl App {
     pub(crate) fn frame(&mut self) {
         let window = self.window.clone();
+        // One pinned `kv.A` value drives the HUD and every container screen.
+        let gui_scale_setting = self.gui_scale_setting;
         self.update_aimed_target();
         let now = Instant::now();
         let dt = now.duration_since(self.last);
@@ -397,7 +399,8 @@ impl App {
                 })
                 .unwrap_or(1.0);
             self.vignette.tick(brightness);
-            let scale = hud::gui_scale(g.config.width, g.config.height);
+            let scale =
+                hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting);
             let logical_width = g.config.width.div_ceil(scale) as f32;
             let logical_height = g.config.height.div_ceil(scale) as f32;
             let mut vertices = overlay_clip_vertices(
@@ -438,7 +441,7 @@ impl App {
         let (hud_gui, mut hud_icons) = hud::native_vertices_with_heart_animation(
             g.config.width,
             g.config.height,
-            hud::gui_scale(g.config.width, g.config.height),
+            hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting),
             self.inventory.selected_hotbar(),
             heart_animation,
         );
@@ -450,7 +453,7 @@ impl App {
         hud_icons.extend(hud::air_bubble_vertices(
             g.config.width,
             g.config.height,
-            hud::gui_scale(g.config.width, g.config.height),
+            hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting),
             self.air,
             submerged,
         ));
@@ -460,7 +463,7 @@ impl App {
             hud_icons.extend(beta_viewer::armor_hud::armor_vertices(
                 g.config.width,
                 g.config.height,
-                hud::gui_scale(g.config.width, g.config.height),
+                hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting),
                 i32::from(score),
             ));
         }
@@ -479,7 +482,8 @@ impl App {
             self.inventory_screen.cursor_stack()
         };
         let (craft_cubes, craft_terrain, craft_items, craft_counts) = if table_open {
-            let scale = hud::gui_scale(g.config.width, g.config.height);
+            let scale =
+                hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting);
             let layout =
                 crafting_table_screen::native_layout(g.config.width, g.config.height, scale);
             let stacks = self
@@ -499,7 +503,7 @@ impl App {
                 &self.inventory_screen,
                 g.config.width,
                 g.config.height,
-                hud::gui_scale(g.config.width, g.config.height),
+                hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting),
             )
         } else {
             (
@@ -518,7 +522,8 @@ impl App {
             .and_then(|position| self.furnace_runtime.state(position));
         let (furnace_cubes, furnace_terrain, furnace_items, furnace_counts) =
             if furnace_open && let Some(state) = furnace_state {
-                let scale = hud::gui_scale(g.config.width, g.config.height);
+                let scale =
+                    hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting);
                 let items = furnace_screen::item_vertices(
                     state,
                     &self.inventory,
@@ -552,7 +557,7 @@ impl App {
                     &self.inventory,
                     g.config.width,
                     g.config.height,
-                    hud::gui_scale(g.config.width, g.config.height),
+                    hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting),
                 ) {
                     Ok(mut vertices) => {
                         vertices.terrain_cubes.extend(craft_cubes);
@@ -566,7 +571,11 @@ impl App {
                                 state,
                                 g.config.width,
                                 g.config.height,
-                                hud::gui_scale(g.config.width, g.config.height),
+                                hud::gui_scale_with_setting(
+                                    g.config.width,
+                                    g.config.height,
+                                    gui_scale_setting,
+                                ),
                             );
                             vertices.panel = gui.panel;
                             vertices.panel.extend(gui.indicators);
@@ -576,7 +585,11 @@ impl App {
                             && !furnace_open
                             && let Some(armor) = self.fall_health.as_ref()
                         {
-                            let scale = hud::gui_scale(g.config.width, g.config.height);
+                            let scale = hud::gui_scale_with_setting(
+                                g.config.width,
+                                g.config.height,
+                                gui_scale_setting,
+                            );
                             let layout = inventory_screen::armor_layout(
                                 g.config.width,
                                 g.config.height,
@@ -647,7 +660,7 @@ impl App {
                 &self.inventory,
                 g.config.width,
                 g.config.height,
-                hud::gui_scale(g.config.width, g.config.height),
+                hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting),
             );
             if !terrain.is_empty() {
                 g.queue
@@ -661,7 +674,7 @@ impl App {
                 &self.inventory,
                 g.config.width,
                 g.config.height,
-                hud::gui_scale(g.config.width, g.config.height),
+                hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting),
             );
             if !cubes.is_empty() {
                 g.queue.write_buffer(
@@ -680,13 +693,21 @@ impl App {
                     let layout = inventory_screen::native_layout(
                         g.config.width,
                         g.config.height,
-                        hud::gui_scale(g.config.width, g.config.height),
+                        hud::gui_scale_with_setting(
+                            g.config.width,
+                            g.config.height,
+                            gui_scale_setting,
+                        ),
                     );
                     let (terrain, items, counts) = inventory_screen::cursor_vertices(
                         cursor_stack,
                         g.config.width,
                         g.config.height,
-                        hud::gui_scale(g.config.width, g.config.height),
+                        hud::gui_scale_with_setting(
+                            g.config.width,
+                            g.config.height,
+                            gui_scale_setting,
+                        ),
                         mouse,
                         (layout.panel.x, layout.panel.y),
                     );
@@ -708,7 +729,11 @@ impl App {
                         cursor_stack,
                         g.config.width,
                         g.config.height,
-                        hud::gui_scale(g.config.width, g.config.height),
+                        hud::gui_scale_with_setting(
+                            g.config.width,
+                            g.config.height,
+                            gui_scale_setting,
+                        ),
                         mouse,
                     );
                     if !cubes.is_empty() {
@@ -751,7 +776,7 @@ impl App {
                 &self.inventory,
                 g.config.width,
                 g.config.height,
-                hud::gui_scale(g.config.width, g.config.height),
+                hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting),
                 !inventory_open,
             )
         } else {
@@ -760,7 +785,8 @@ impl App {
         if self.inventory_screen.is_open()
             && let Some(armor) = self.fall_health.as_ref()
         {
-            let scale = hud::gui_scale(g.config.width, g.config.height);
+            let scale =
+                hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting);
             let layout = inventory_screen::armor_layout(g.config.width, g.config.height, scale);
             for (row, piece) in armor.slots.iter().rev().enumerate() {
                 if let Some(piece) = piece
@@ -778,7 +804,8 @@ impl App {
             }
         }
         if furnace_open && let Some(state) = furnace_state {
-            let scale = hud::gui_scale(g.config.width, g.config.height);
+            let scale =
+                hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting);
             let layout = furnace_screen::native_layout(g.config.width, g.config.height, scale);
             for slot in 0..furnace_screen::FURNACE_CONTAINER_SLOTS {
                 if let Some(stack) = state.slot(slot).and_then(|stack| stack.to_item_stack()) {
@@ -795,7 +822,8 @@ impl App {
         }
         let inventory_durability_count = durability.len() as u32;
         if inventory_open && let (Some(stack), Some(mouse)) = (cursor_stack, self.cursor_position) {
-            let scale = hud::gui_scale(g.config.width, g.config.height);
+            let scale =
+                hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting);
             let s = scale.max(1) as f32;
             inventory_screen::append_durability_vertices(
                 &mut durability,
@@ -817,7 +845,7 @@ impl App {
                 &self.inventory,
                 g.config.width,
                 g.config.height,
-                hud::gui_scale(g.config.width, g.config.height),
+                hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting),
                 !inventory_open,
             );
             if !counts.shadow.is_empty() {
