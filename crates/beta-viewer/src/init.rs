@@ -714,6 +714,7 @@ impl App {
         let crafting_view = create_hud_view("Beta gui/crafting.png", &self.crafting_atlas);
         let furnace_view = create_hud_view("Beta gui/furnace.png", &self.furnace_atlas);
         let container_view = create_hud_view("Beta gui/container.png", &self.container_atlas);
+        let trap_view = create_hud_view("Beta gui/trap.png", &self.trap_atlas);
         let items_view = create_hud_view("Beta gui/items.png", &self.items_atlas);
         let font_view = create_hud_view("Beta font/default.png", &self.font_atlas);
         let make_hud_bind = |label, texture_view: &wgpu::TextureView| {
@@ -742,6 +743,7 @@ impl App {
         let crafting_bind = make_hud_bind("native crafting atlas bind", &crafting_view);
         let furnace_bind = make_hud_bind("native furnace atlas bind", &furnace_view);
         let chest_bind = make_hud_bind("native chest atlas bind", &container_view);
+        let trap_bind = make_hud_bind("native dispenser atlas bind", &trap_view);
         let items_bind = make_hud_bind("native items atlas bind", &items_view);
         let font_bind = make_hud_bind("native font atlas bind", &font_view);
         let mob_views: [wgpu::TextureView; 4] = std::array::from_fn(|index| {
@@ -1078,6 +1080,7 @@ impl App {
             crafting_bind,
             furnace_bind,
             chest_bind,
+            trap_bind,
             items_bind,
             hud_gui_vertex,
             hud_icons_vertex,

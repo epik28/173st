@@ -12,11 +12,11 @@ use crate::{
     App, BTreeMap, BlockScene, BlockSceneBounds, BlockSceneChunk, Camera, Climate, ClimateSampler,
     Controls, FluidRuntime, HashMap, Instant, LightDimension, MotionController, MotionState,
     MouseDeltaAccumulator, PhysicalSize, Scene, TERRAIN_HASH, armor_runtime, chest_screen,
-    crafting_table_screen, debug_inventory, fire_runtime, foliage_color, fs, furnace_runtime,
-    furnace_screen, grass_color, hotbar_input, hud, hud_overlay, inventory_screen, loader,
-    log_debug, log_info, log_warn, mining_runtime, mob_combat_runtime, mob_runtime, portal_runtime,
-    redstone_runtime, saved_player, settings, sky_subtraction, texture_animation, tick_runtime,
-    weather_runtime, world_create,
+    crafting_table_screen, debug_inventory, dispenser_screen, fire_runtime, foliage_color, fs,
+    furnace_runtime, furnace_screen, grass_color, hotbar_input, hud, hud_overlay, inventory_screen,
+    loader, log_debug, log_info, log_warn, mining_runtime, mob_combat_runtime, mob_runtime,
+    portal_runtime, redstone_runtime, saved_player, settings, sky_subtraction, texture_animation,
+    tick_runtime, weather_runtime, world_create,
 };
 pub(crate) fn prism_instance_path() -> Result<String, Box<dyn std::error::Error>> {
     let config = fs::read_to_string("config/local.toml")?;
@@ -70,6 +70,7 @@ pub(crate) fn load_world_app(
     let crafting_atlas = hud::load_crafting_atlas(client_jar)?;
     let furnace_atlas = hud::load_furnace_atlas(client_jar)?;
     let container_atlas = hud::load_container_atlas(client_jar)?;
+    let trap_atlas = hud::load_trap_atlas(client_jar)?;
     let font_atlas = hud::load_font_atlas(client_jar)?;
     let mob_textures = hud::load_mob_textures(client_jar)?;
     let (mut scene, metadata, scene_chunks, mappings) =
@@ -297,6 +298,7 @@ pub(crate) fn load_world_app(
         crafting_atlas,
         furnace_atlas,
         container_atlas,
+        trap_atlas,
         items_atlas,
         font_atlas,
         window: None,
@@ -360,6 +362,7 @@ pub(crate) fn load_world_app(
         furnace_runtime: furnace_runtime::FurnaceRuntime::default(),
         chest_screen: chest_screen::ChestScreen::new(),
         chest_runtime: beta_viewer::chest_runtime::ChestRuntime::default(),
+        dispenser_screen: dispenser_screen::DispenserScreen::new(),
         inventory_resume_capture: false,
         cursor_position: None,
         save_source_world: source_world,

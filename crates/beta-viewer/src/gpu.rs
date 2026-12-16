@@ -329,6 +329,7 @@ pub(crate) struct Gpu {
     pub(crate) crafting_bind: wgpu::BindGroup,
     pub(crate) furnace_bind: wgpu::BindGroup,
     pub(crate) chest_bind: wgpu::BindGroup,
+    pub(crate) trap_bind: wgpu::BindGroup,
     pub(crate) items_bind: wgpu::BindGroup,
     pub(crate) hud_gui_vertex: wgpu::Buffer,
     pub(crate) hud_icons_vertex: wgpu::Buffer,

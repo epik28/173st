@@ -1,0 +1,8 @@
+#DISPENSER_GUI_LAYOUT 1 af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+#row screen xsize ysize allow_user_input
+screen	176	166	0
+#row draw texture u v w h dx dy
+draw	gui/trap.png	0	0	176	166	0	0
+#row title text x y source
+title	Dispenser	60	6	constant
+title	Inventory	8	72	player_name

@@ -18,6 +18,9 @@ pub const FURNACE_SHA256: &str = "0b067a1e068e90c1e6f3805cfcb8f8bf0fb75fd3d16e4c
 pub const CONTAINER_SIZE: usize = 2795;
 pub const CONTAINER_SHA256: &str =
     "8840838eec59d15bf96a7b26f77e07dc865ca4b392a68c391e7c95ed45cb060a";
+/// Exact uncompressed byte length of the pinned `gui/trap.png` (dispenser).
+pub const TRAP_SIZE: usize = 2121;
+pub const TRAP_SHA256: &str = "077b435683913d75da8e9df777b3ac7b007509b61155f6789d57f229b25bf64a";
 pub const ITEMS_SHA256: &str = "545699e0c5f655c1e1876bb9f2fa5d93c4fd514dae3802d1cea43ae0003343f3";
 pub const FONT_SHA256: &str = "6ded9b9e06a61beaa61bf8542c46b5d690d45fdaf42e6539afcbc02e4c7a6408";
 pub const MENU_BACKGROUND_SHA256: &str =
@@ -164,8 +167,7 @@ pub fn load_furnace_atlas(client_jar: &Path) -> Result<image::RgbaImage, Box<dyn
 ///
 /// The JAR hash, the exact member size and the PNG SHA-256 are checked in
 /// memory before decoding; a wrong JAR, missing member, altered bytes or a
-/// non-256x256 image is an error. Nothing is extracted to disk. `gui/trap.png`
-/// stays reserved for the dispenser follow-up.
+/// non-256x256 image is an error. Nothing is extracted to disk.
 pub fn load_container_atlas(client_jar: &Path) -> Result<image::RgbaImage, Box<dyn Error>> {
     let jar = fs::read(client_jar)?;
     verify_hash(&jar, CLIENT_JAR_SHA256, "pinned client JAR")?;
@@ -178,6 +180,21 @@ pub fn load_container_atlas(client_jar: &Path) -> Result<image::RgbaImage, Box<d
         .into());
     }
     decode_atlas(&bytes, CONTAINER_SHA256, "gui/container.png")
+}
+
+/// Read the dispenser panel `/gui/trap.png` from the pinned local client JAR.
+///
+/// The JAR hash, the exact member size and the PNG SHA-256 are checked in
+/// memory before decoding; a wrong JAR, missing member, altered bytes or a
+/// non-256x256 image is an error. Nothing is extracted to disk.
+pub fn load_trap_atlas(client_jar: &Path) -> Result<image::RgbaImage, Box<dyn Error>> {
+    let jar = fs::read(client_jar)?;
+    verify_hash(&jar, CLIENT_JAR_SHA256, "pinned client JAR")?;
+    let bytes = extract_zip_resource(&jar, "gui/trap.png")?;
+    if bytes.len() != TRAP_SIZE {
+        return Err(format!("gui/trap.png size mismatch: {} != {TRAP_SIZE}", bytes.len()).into());
+    }
+    decode_atlas(&bytes, TRAP_SHA256, "gui/trap.png")
 }
 
 /// Load the original menu resources from the pinned JAR without extracting
@@ -533,6 +550,23 @@ mod resource_tests {
         let mut altered = bytes;
         altered[0] ^= 0xff;
         assert!(decode_atlas(&altered, CONTAINER_SHA256, "gui/container.png").is_err());
+    }
+
+    #[test]
+    fn trap_atlas_matches_pinned_sha_size_and_dimensions_or_skips_without_jar() {
+        let Some(jar) = local_client_jar() else {
+            eprintln!("skip: local pinned client JAR is not available");
+            return;
+        };
+        let atlas = load_trap_atlas(&jar).unwrap();
+        assert_eq!(atlas.dimensions(), (256, 256));
+        // The exact pinned member size and altered bytes are both rejected.
+        let jar_bytes = fs::read(&jar).unwrap();
+        let bytes = extract_zip_resource(&jar_bytes, "gui/trap.png").unwrap();
+        assert_eq!(bytes.len(), TRAP_SIZE);
+        let mut altered = bytes;
+        altered[0] ^= 0xff;
+        assert!(decode_atlas(&altered, TRAP_SHA256, "gui/trap.png").is_err());
     }
 
     #[test]

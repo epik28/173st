@@ -94,6 +94,26 @@ impl App {
                 )
                 .map_err(|error| -> Box<dyn std::error::Error> { error.to_string().into() })?;
             if outcome.handled {
+                if let Some(position) = dispenser_screen::dispenser_open_target(Some(hit)) {
+                    match self
+                        .dispenser_screen
+                        .open(&mut self.redstone_runtime, position)
+                    {
+                        Ok(()) => {
+                            self.inventory_resume_capture = self.captured;
+                            self.captured = false;
+                            self.controls = Controls::default();
+                            self.mouse_delta.clear();
+                            if let Some(window) = &self.window {
+                                window.set_cursor_visible(true);
+                                let _ = window.set_cursor_grab(CursorGrabMode::None);
+                            }
+                        }
+                        Err(error) => {
+                            self.target_status = format!("dispenser rejected: {error}");
+                        }
+                    }
+                }
                 return self.redstone_click_edit(hit, outcome);
             }
         }

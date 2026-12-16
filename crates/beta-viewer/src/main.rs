@@ -22,6 +22,7 @@ mod crop_support;
 mod debug_inventory;
 mod debug_overlay;
 mod dimension_runtime;
+mod dispenser_screen;
 mod door_runtime;
 mod drop_runtime;
 #[allow(dead_code)]
@@ -301,9 +302,10 @@ struct App {
     inventory_atlas: image::RgbaImage,
     crafting_atlas: image::RgbaImage,
     furnace_atlas: image::RgbaImage,
-    /// `/gui/container.png` for the chest screen; `gui/trap.png` stays for the
-    /// dispenser follow-up.
+    /// `/gui/container.png` for the chest screen.
     container_atlas: image::RgbaImage,
+    /// `/gui/trap.png` for the dispenser screen.
+    trap_atlas: image::RgbaImage,
     items_atlas: image::RgbaImage,
     font_atlas: image::RgbaImage,
     window: Option<Arc<Window>>,
@@ -364,6 +366,7 @@ struct App {
     furnace_runtime: furnace_runtime::FurnaceRuntime,
     chest_screen: chest_screen::ChestScreen,
     chest_runtime: beta_viewer::chest_runtime::ChestRuntime,
+    dispenser_screen: dispenser_screen::DispenserScreen,
     inventory_resume_capture: bool,
     cursor_position: Option<(f32, f32)>,
     /// Original Prism world directory or viewer-created world directory. The

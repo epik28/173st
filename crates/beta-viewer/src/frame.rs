@@ -16,7 +16,8 @@ impl App {
                     self.inventory_screen.is_open()
                         || self.crafting_table.is_open()
                         || self.furnace_screen.is_open()
-                        || self.chest_screen.is_open(),
+                        || self.chest_screen.is_open()
+                        || self.dispenser_screen.is_open(),
                 ),
                 i32::from(self.saved_health),
             );
@@ -79,6 +80,7 @@ impl App {
                     && !self.crafting_table.is_open()
                     && !self.furnace_screen.is_open()
                     && !self.chest_screen.is_open()
+                    && !self.dispenser_screen.is_open()
                 {
                     self.update_aimed_target();
                     if let Some(hit) = self.aimed_hit
@@ -259,6 +261,7 @@ impl App {
             && !self.crafting_table.is_open()
             && !self.furnace_screen.is_open()
             && !self.chest_screen.is_open()
+            && !self.dispenser_screen.is_open()
         {
             self.aimed_hit
                 .filter(|hit| hit.kind == beta_core::block::BlockHitKind::FullCube)
@@ -395,6 +398,7 @@ impl App {
         }
         let furnace_open = self.furnace_screen.is_open();
         let chest_open = self.chest_screen.is_open();
+        let dispenser_open = self.dispenser_screen.is_open();
         let show_hud = !self.inventory_screen.is_open()
             && !self.crafting_table.is_open()
             && !furnace_open
@@ -554,14 +558,19 @@ impl App {
         g.queue
             .write_buffer(&g.hud_icons_vertex, 0, bytemuck::cast_slice(&hud_icons));
         let table_open = self.crafting_table.is_open();
-        let inventory_open =
-            self.inventory_screen.is_open() || table_open || furnace_open || chest_open;
+        let inventory_open = self.inventory_screen.is_open()
+            || table_open
+            || furnace_open
+            || chest_open
+            || dispenser_open;
         let cursor_stack = if table_open {
             self.crafting_table.cursor_stack()
         } else if furnace_open {
             self.furnace_screen.cursor_stack()
         } else if chest_open {
             self.chest_screen.cursor_stack()
+        } else if dispenser_open {
+            self.dispenser_screen.cursor_stack()
         } else {
             self.inventory_screen.cursor_stack()
         };
@@ -665,6 +674,10 @@ impl App {
                 )
             };
         let mut inventory_panel_count = 0_u32;
+        let mut dispenser_counts = inventory_screen::CountVertices {
+            shadow: Vec::new(),
+            foreground: Vec::new(),
+        };
         let (inventory_cube_count, inventory_terrain_count, inventory_icon_count) = if chest_open {
             let scale =
                 hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting);
@@ -697,6 +710,54 @@ impl App {
                 chest_cubes.len() as u32,
                 chest_terrain.len() as u32,
                 chest_items.len() as u32,
+            )
+        } else if dispenser_open && let Some(view) = self.dispenser_screen.view() {
+            let scale =
+                hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting);
+            let gui = dispenser_screen::gui_vertices(g.config.width, g.config.height, scale);
+            g.queue
+                .write_buffer(&g.inventory_vertex, 0, bytemuck::cast_slice(&gui.panel));
+            inventory_panel_count = gui.panel.len() as u32;
+            let items = dispenser_screen::item_vertices(
+                view,
+                &self.inventory,
+                g.config.width,
+                g.config.height,
+                scale,
+            );
+            if items.unsupported > 0 {
+                log_warn!(
+                    "viewer.dispenser",
+                    "{} unsupported dispenser stack(s) stay undrawn",
+                    items.unsupported
+                );
+            }
+            if !items.cubes.is_empty() {
+                g.queue.write_buffer(
+                    &g.inventory_terrain_cubes_vertex,
+                    0,
+                    bytemuck::cast_slice(&items.cubes),
+                );
+            }
+            if !items.terrain.is_empty() {
+                g.queue.write_buffer(
+                    &g.inventory_terrain_icons_vertex,
+                    0,
+                    bytemuck::cast_slice(&items.terrain),
+                );
+            }
+            if !items.items.is_empty() {
+                g.queue.write_buffer(
+                    &g.inventory_icons_vertex,
+                    0,
+                    bytemuck::cast_slice(&items.items),
+                );
+            }
+            dispenser_counts = items.counts;
+            (
+                items.cubes.len() as u32,
+                items.terrain.len() as u32,
+                items.items.len() as u32,
             )
         } else if inventory_open {
             match inventory_screen::native_vertices(
@@ -854,6 +915,18 @@ impl App {
                             ),
                             mouse,
                         )
+                    } else if dispenser_open {
+                        dispenser_screen::cursor_vertices(
+                            self.dispenser_screen.view(),
+                            g.config.width,
+                            g.config.height,
+                            hud::gui_scale_with_setting(
+                                g.config.width,
+                                g.config.height,
+                                gui_scale_setting,
+                            ),
+                            mouse,
+                        )
                     } else {
                         inventory_screen::cursor_vertices(
                             cursor_stack,
@@ -938,6 +1011,16 @@ impl App {
                     hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting),
                 )
             })
+        } else if dispenser_open {
+            self.dispenser_screen.view().map_or_else(Vec::new, |view| {
+                dispenser_screen::durability_vertices(
+                    view,
+                    &self.inventory,
+                    g.config.width,
+                    g.config.height,
+                    hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting),
+                )
+            })
         } else if inventory_open || show_hud {
             inventory_screen::durability_vertices(
                 &self.inventory,
@@ -1008,7 +1091,7 @@ impl App {
                 .write_buffer(&g.durability_vertex, 0, bytemuck::cast_slice(&durability));
         }
         let count_pass = if inventory_open || show_hud {
-            let counts = if chest_open {
+            let counts = if chest_open || dispenser_open {
                 inventory_screen::CountVertices {
                     shadow: Vec::new(),
                     foreground: Vec::new(),
@@ -1043,6 +1126,8 @@ impl App {
             counts.foreground.extend(furnace_counts.foreground);
             counts.shadow.extend(chest_counts.shadow);
             counts.foreground.extend(chest_counts.foreground);
+            counts.shadow.extend(dispenser_counts.shadow);
+            counts.foreground.extend(dispenser_counts.foreground);
             counts.shadow.extend(cursor_counts.shadow);
             counts.foreground.extend(cursor_counts.foreground);
             if !counts.shadow.is_empty() {
@@ -1195,6 +1280,8 @@ impl App {
                                 &g.furnace_bind
                             } else if chest_open {
                                 &g.chest_bind
+                            } else if dispenser_open {
+                                &g.trap_bind
                             } else {
                                 &g.inventory_bind
                             },

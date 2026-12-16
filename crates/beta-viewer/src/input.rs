@@ -18,6 +18,9 @@ impl App {
                     let _ = self
                         .chest_screen
                         .focus_lost(&mut self.chest_runtime, &mut self.inventory);
+                    let _ = self
+                        .dispenser_screen
+                        .focus_lost(&mut self.redstone_runtime, &mut self.inventory);
                     self.controls = Controls::default();
                     self.wheel_input.clear();
                     self.controller.clear_clock();
@@ -73,7 +76,8 @@ impl App {
                 && (self.inventory_screen.is_open()
                     || self.crafting_table.is_open()
                     || self.furnace_screen.is_open()
-                    || self.chest_screen.is_open()) =>
+                    || self.chest_screen.is_open()
+                    || self.dispenser_screen.is_open()) =>
             {
                 let Some((x, y)) = self.cursor_position else {
                     return;
@@ -91,6 +95,23 @@ impl App {
                     g.config.height,
                     self.gui_scale_setting,
                 );
+                if self.dispenser_screen.is_open() {
+                    if let Some(index) =
+                        self.dispenser_screen
+                            .hit_at(g.config.width, g.config.height, scale, x, y)
+                    {
+                        // Native shift is either Shift key; the viewer tracks
+                        // the sneak control (ShiftLeft).
+                        let shift = self.controls.sneak;
+                        if let Err(error) =
+                            self.dispenser_screen
+                                .click(&mut self.inventory, index, right, shift)
+                        {
+                            self.target_status = format!("dispenser rejected: {error}");
+                        }
+                    }
+                    return;
+                }
                 if self.chest_screen.is_open() {
                     if let Some(index) =
                         self.chest_screen
@@ -187,7 +208,8 @@ impl App {
                     && !self.inventory_screen.is_open()
                     && !self.crafting_table.is_open()
                     && !self.furnace_screen.is_open()
-                    && !self.chest_screen.is_open() =>
+                    && !self.chest_screen.is_open()
+                    && !self.dispenser_screen.is_open() =>
             {
                 let breaking = match button {
                     MouseButton::Left => true,
@@ -331,7 +353,8 @@ impl App {
                     && !self.inventory_screen.is_open()
                     && !self.crafting_table.is_open()
                     && !self.furnace_screen.is_open()
-                    && !self.chest_screen.is_open() =>
+                    && !self.chest_screen.is_open()
+                    && !self.dispenser_screen.is_open() =>
             {
                 let step = match delta {
                     winit::event::MouseScrollDelta::LineDelta(_, y) => {
@@ -364,6 +387,35 @@ impl App {
                         && chat::with_hud(|hud| hud.open())
                     {
                         self.begin_chat_capture();
+                        return;
+                    }
+                    if self.dispenser_screen.is_open() {
+                        if code == KeyCode::ShiftLeft || code == KeyCode::ShiftRight {
+                            // The screen swallows movement keys, but native
+                            // shift-click reads the Shift state live.
+                            self.controls.sneak = pressed;
+                        }
+                        let transition = self.dispenser_screen.key_event(
+                            &mut self.redstone_runtime,
+                            &mut self.inventory,
+                            code == KeyCode::KeyE,
+                            code == KeyCode::Escape,
+                            pressed,
+                            event.repeat,
+                            self.focused,
+                        );
+                        if matches!(transition, dispenser_screen::Transition::Closed) {
+                            self.controls = Controls::default();
+                            self.mouse_delta.clear();
+                            if self.inventory_resume_capture
+                                && let Some(window) = &self.window
+                                && window.set_cursor_grab(CursorGrabMode::Locked).is_ok()
+                            {
+                                window.set_cursor_visible(false);
+                                self.captured = true;
+                            }
+                            self.inventory_resume_capture = false;
+                        }
                         return;
                     }
                     if self.chest_screen.is_open() {
@@ -674,5 +726,6 @@ impl App {
             || self.crafting_table.is_open()
             || self.furnace_screen.is_open()
             || self.chest_screen.is_open()
+            || self.dispenser_screen.is_open()
     }
 }

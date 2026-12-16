@@ -1,0 +1,1016 @@
+{
+  "behavior": {
+    "click_merge_limit": "iz.f(): a merge caps at the item max stack (64 for blocks)",
+    "close_keys": "key 1 (Escape) or kv.r.b (inventory binding) through dc.r()",
+    "close_path": "id.h() -> ob.a(windowId, player) -> dw.a(player): drop cursor via gs.a(iz), clear ix cursor; dc.r() -> gs.r() + Minecraft.a(null)",
+    "container_slot_sources": "sh: 9 dispenser + 27 player main + 9 hotbar",
+    "container_slots": 45,
+    "cursor_stack": "ix field f via ix.i()/ix.b(iz); native close drops it into the world (viewer returns it to the inventory instead)",
+    "empty_slot": -1,
+    "hover_fill_argb": "80FFFFFF",
+    "open_path": "xq.a(fd,III,gs) -> gs.a(az) -> dc.a(az): new gq(inventory, tile) -> Minecraft.a(screen)",
+    "outside_panel_slot": -999,
+    "pause": "id.c() returns false: a container screen does not pause the game",
+    "player_title_source": "ix.c() returns the constant Inventory",
+    "screen": {
+      "allow_user_input": 0,
+      "note": "gq has no chest-row field; the panel is 176x166",
+      "xsize": 176,
+      "ysize": 166
+    },
+    "shift_keys": [
+      42,
+      54
+    ],
+    "slot_hitbox": {
+      "height": 18,
+      "note": "[slot.b-1,slot.b+17) x [slot.c-1,slot.c+17), 16px icon rect is not the hitbox",
+      "offset": -1,
+      "width": 18
+    },
+    "tile_title": "az.c() returns Trap (the tile name); the GUI title is gq.k()'s constant Dispenser"
+  },
+  "behavior_rows": [
+    [
+      "left_move",
+      null,
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        [
+          1,
+          9,
+          0
+        ],
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      null,
+      0
+    ],
+    [
+      "right_split",
+      [
+        1,
+        4,
+        0
+      ],
+      [
+        [
+          1,
+          4,
+          0
+        ],
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        [
+          1,
+          1,
+          0
+        ],
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      null,
+      0
+    ],
+    [
+      "merge",
+      [
+        1,
+        16,
+        0
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        [
+          1,
+          64,
+          0
+        ],
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      null,
+      0
+    ],
+    [
+      "left_swap",
+      [
+        3,
+        4,
+        0
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        [
+          1,
+          20,
+          0
+        ],
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      null,
+      0
+    ],
+    [
+      "right_swap",
+      [
+        3,
+        4,
+        0
+      ],
+      [
+        [
+          1,
+          10,
+          0
+        ],
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        [
+          1,
+          10,
+          0
+        ],
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      null,
+      0
+    ],
+    [
+      "full_stack",
+      [
+        1,
+        20,
+        0
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        [
+          1,
+          64,
+          0
+        ],
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      null,
+      0
+    ],
+    [
+      "tool_move",
+      null,
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        [
+          267,
+          1,
+          3
+        ],
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      null,
+      0
+    ],
+    [
+      "main_slot_mapping",
+      null,
+      [
+        [
+          3,
+          7,
+          0
+        ],
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      null,
+      0
+    ],
+    [
+      "outside_drop",
+      null,
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        3,
+        2,
+        0
+      ],
+      2
+    ],
+    [
+      "close_drop",
+      null,
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        264,
+        1,
+        0
+      ],
+      1
+    ]
+  ],
+  "bytecode_evidence": {
+    "az_size": {
+      "class": "az",
+      "snippet": "public int a(); descriptor: ()I Code: bipush 9 ireturn"
+    },
+    "az_title": {
+      "class": "az",
+      "snippet": "public java.lang.String c(); descriptor: ()Ljava/lang/String; Code: ldc #3 // String Trap areturn"
+    },
+    "da_fields": {
+      "class": "da",
+      "snippet": "public int c; descriptor: I public int d; descriptor: I protected java.util.List e; descriptor: Ljava/util/List; public boolean f; descriptor: Z"
+    },
+    "dc_close": {
+      "class": "dc",
+      "snippet": "aload_0 invokespecial #113 // Method gs.r:()V aload_0 getfield #67 // Field b:Lnet/minecraft/client/Minecraft; aconst_null invokevirtual #122 // Method net/minecraft/client/Minecraft.a:(Lda;)V"
+    },
+    "dc_open_dispenser": {
+      "class": "dc",
+      "snippet": "new #20 // class gq dup aload_0 getfield #76 // Field c:Lix; aload_1 invokespecial #106 // Method gq.\"<init>\":(Lix;Laz;)V invokevirtual #122 // Method net/minecraft/client/Minecraft.a:(Lda;)V"
+    },
+    "dw_close_drop": {
+      "class": "dw",
+      "snippet": "aload_1 getfield #18 // Field gs.c:Lix; astore_2 aload_2 invokevirtual #34 // Method ix.i:()Liz; ifnull 25 aload_1 aload_2 invokevirtual #34 // Method ix.i:()Liz; invokevirtual #32 // Method gs.a:(Liz;)V aload_2 aconst_null invokevirtual #33 // Method ix.b:(Liz;)V"
+    },
+    "dw_slot_list": {
+      "class": "dw",
+      "snippet": "public java.util.List e; descriptor: Ljava/util/List;"
+    },
+    "gq_constructor": {
+      "class": "gq",
+      "snippet": "new #10 // class sh dup aload_1 aload_2 invokespecial #24 // Method sh.\"<init>\":(Llw;Laz;)V invokespecial #20 // Method id.\"<init>\":(Ldw;)V"
+    },
+    "gq_draw_panel": {
+      "class": "gq",
+      "snippet": "aload_0 iload_3 iload 4 iconst_0 iconst_0 aload_0 getfield #12 // Field a:I aload_0 getfield #17 // Field i:I invokevirtual #19 // Method b:(IIIIII)V"
+    },
+    "gq_texture": {
+      "class": "gq",
+      "snippet": "ldc #2 // String /gui/trap.png"
+    },
+    "gq_title_dispenser": {
+      "class": "gq",
+      "snippet": "ldc #3 // String Dispenser bipush 60 bipush 6 ldc #1 // int 4210752 invokevirtual #25 // Method sj.b:(Ljava/lang/String;III)V"
+    },
+    "gq_title_player": {
+      "class": "gq",
+      "snippet": "ldc #4 // String Inventory bipush 8 aload_0 getfield #17 // Field i:I bipush 96 isub iconst_2 iadd"
+    },
+    "id_center": {
+      "class": "id",
+      "snippet": "getfield #39 // Field c:I aload_0 getfield #37 // Field a:I isub iconst_2 idiv istore 4 aload_0 getfield #40 // Field d:I aload_0 getfield #42 // Field i:I isub iconst_2 idiv istore 5"
+    },
+    "id_click_forward": {
+      "class": "id",
+      "snippet": "getfield #33 // Field dw.f:I iload 8 iload_3 iload 9 aload_0 getfield #38 // Field b:Lnet/minecraft/client/Minecraft; getfield #47 // Field net/minecraft/client/Minecraft.h:Ldc; invokevirtual #83 // Method ob.a:(IIIZLgs;)Liz;"
+    },
+    "id_click_outside": {
+      "class": "id",
+      "snippet": "sipush -999 istore 8 iload 8 iconst_m1 if_icmpeq 183 iload 8 sipush -999 if_icmpeq 150"
+    },
+    "id_click_shift": {
+      "class": "id",
+      "snippet": "bipush 42 invokestatic #85 // Method org/lwjgl/input/Keyboard.isKeyDown:(I)Z ifne 146 bipush 54 invokestatic #85 // Method org/lwjgl/input/Keyboard.isKeyDown:(I)Z ifeq 150"
+    },
+    "id_dimensions": {
+      "class": "id",
+      "snippet": "sipush 176 putfield #37 // Field a:I aload_0 sipush 166 putfield #42 // Field i:I"
+    },
+    "id_hitbox": {
+      "class": "id",
+      "snippet": "iload_2 aload_1 getfield #35 // Field gp.b:I iconst_1 isub if_icmplt 86 iload_2 aload_1 getfield #35 // Field gp.b:I bipush 16 iadd iconst_1 iadd if_icmpge 86 iload_3 aload_1 getfield #36 // Field gp.c:I iconst_1 isub if_icmplt 86 iload_3 aload_1 getfield #36 // Field gp.c:I bipush 16 iadd iconst_1 iadd if_icmpge 86"
+    },
+    "id_key_close": {
+      "class": "id",
+      "snippet": "iload_2 iconst_1 if_icmpeq 22 iload_2 aload_0 getfield #38 // Field b:Lnet/minecraft/client/Minecraft; getfield #49 // Field net/minecraft/client/Minecraft.z:Lkv; getfield #45 // Field kv.r:Lqb; getfield #50 // Field qb.b:I if_icmpne 32"
+    },
+    "id_key_close_call": {
+      "class": "id",
+      "snippet": "aload_0 getfield #38 // Field b:Lnet/minecraft/client/Minecraft; getfield #47 // Field net/minecraft/client/Minecraft.h:Ldc; invokevirtual #60 // Method dc.r:()V"
+    },
+    "id_no_pause": {
+      "class": "id",
+      "snippet": "public boolean c(); descriptor: ()Z Code: iconst_0 ireturn"
+    },
+    "id_on_close": {
+      "class": "id",
+      "snippet": "aload_0 getfield #38 // Field b:Lnet/minecraft/client/Minecraft; getfield #46 // Field net/minecraft/client/Minecraft.c:Lob; aload_0 getfield #43 // Field j:Ldw; getfield #33 // Field dw.f:I aload_0 getfield #38 // Field b:Lnet/minecraft/client/Minecraft; getfield #47 // Field net/minecraft/client/Minecraft.h:Ldc; invokevirtual #84 // Method ob.a:(ILgs;)V"
+    },
+    "ix_cursor_get": {
+      "class": "ix",
+      "snippet": "public iz i(); descriptor: ()Liz; Code: aload_0 getfield #22 // Field f:Liz; areturn"
+    },
+    "ix_cursor_set": {
+      "class": "ix",
+      "snippet": "public void b(iz); descriptor: (Liz;)V Code: aload_0 aload_1 putfield #22 // Field f:Liz; aload_0 getfield #20 // Field d:Lgs; aload_1 invokevirtual #29 // Method gs.b:(Liz;)V"
+    },
+    "lw_interface": {
+      "class": "lw",
+      "snippet": "public abstract int a(); descriptor: ()I public abstract iz f_(int); descriptor: (I)Liz; public abstract iz a(int, int); descriptor: (II)Liz; public abstract void a(int, iz); descriptor: (ILiz;)V public abstract java.lang.String c(); descriptor: ()Ljava/lang/String;"
+    },
+    "minecraft_set_screen": {
+      "class": "Minecraft",
+      "snippet": "aload_0 getfield #316 // Field r:Lda; ifnull 25 aload_0 getfield #316 // Field r:Lda; invokevirtual #372 // Method da.h:()V"
+    },
+    "ob_close_container": {
+      "class": "ob",
+      "snippet": "aload_2 getfield #16 // Field gs.e:Ldw; aload_2 invokevirtual #30 // Method dw.a:(Lgs;)V aload_2 aload_2 getfield #15 // Field gs.d:Ldw; putfield #16 // Field gs.e:Ldw;"
+    },
+    "sh_dispenser_slots": {
+      "class": "sh",
+      "snippet": "bipush 62 iload 4 bipush 18 imul iadd bipush 17 iload_3 bipush 18 imul iadd invokespecial #8 // Method gp.\"<init>\":(Llw;III)V"
+    },
+    "sh_hotbar_slots": {
+      "class": "sh",
+      "snippet": "bipush 8 iload_3 bipush 18 imul iadd sipush 142 invokespecial #8 // Method gp.\"<init>\":(Llw;III)V"
+    },
+    "sh_interact": {
+      "class": "sh",
+      "snippet": "getfield #5 // Field a:Laz; aload_1 invokevirtual #6 // Method az.a_:(Lgs;)Z ireturn"
+    },
+    "sh_player_slots": {
+      "class": "sh",
+      "snippet": "bipush 9 iadd bipush 8 iload 4 bipush 18 imul iadd bipush 84 iload_3 bipush 18 imul iadd invokespecial #8 // Method gp.\"<init>\":(Llw;III)V"
+    },
+    "ub_blit": {
+      "class": "ub",
+      "snippet": "public void b(int, int, int, int, int, int); descriptor: (IIIIII)V"
+    },
+    "xq_use": {
+      "class": "xq",
+      "snippet": "aload 5 aload 6 invokevirtual #77 // Method gs.a:(Laz;)V iconst_1 ireturn"
+    }
+  },
+  "capture_command": "python3 tools/oracle/dispenser_gui_audit.py --jar ../.local/minecraft/client-b1.7.3.jar --write",
+  "class_sha256": {
+    "Minecraft": "db99df969e5f30d01ad4424a4d63d3b1f4a11832055dd291e65d476cfa4c38b3",
+    "az": "9422f2c0dd54fb29b1052f1d048426296a634fa051bc4a8bd750ce5815420eb5",
+    "da": "55349b76fb6119d1ea841fb3488b19b387a32abae0b2ce94b5e11706cc4b6890",
+    "dc": "87b04c4731fa66be8a3c6a969d2c5e434b91aa24ab81be0e45906cbc8ed29493",
+    "dw": "6fed57e852ed35892c165d37bb0dfe6b8585a3c2aa70b791d9316868e93f0f47",
+    "gp": "1c5ab56b12dc83efc81c2fb058bc28bff1b10e64e4435ba1a31f3e3ce756d7c3",
+    "gq": "29ab76f63967d6bc841a2cdc300d89ce1d30e5f9f8a2d0c4b2609623b7dddf64",
+    "gs": "52e2d97748d9a306703e018822fece7d0ef9ca8ddf3448a1d0e568f2fbe29202",
+    "id": "934c3e5664d2113ab02b57ff73560bac66ff65fd5620f3754db69cffbe72792c",
+    "ix": "03eb35aef64c71087942c5dc8b2849e9b47e9482c97be825895cfc2149b8e009",
+    "iz": "3e8a07bf8c43729c8367bab454af876e698505620f230e012432c04e3828d6d6",
+    "ji": "12e7e22d5555a4bc0d433a7c2203ace664c3fdae6e73dc2ae736ee4da6a7b86a",
+    "lw": "ef9be2c86ddf931dfe3754f25178902588513688442605b6a178418e8fd10a11",
+    "ob": "c367f0a0b4467234a3d30690106b2adde8ad74f7c80db285fefe1f75101c3147",
+    "sh": "47d00202581e8c7754d79c201e9ef4c364ff2a9bc3f067d1b2902d697b987489",
+    "sj": "c1bec862504ca9b390810ac6eb4e3401032614bf24560757ffb11533ddb66ad3",
+    "ub": "b06f1cd573e3564c3b6405828a6654218bb9807c694f5a45acaca70f59efb670",
+    "xq": "8b01667ccb849354193a77967360d08df120f79fed979dc23efdce6a98fc03cf"
+  },
+  "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+  "jar_size": 1465375,
+  "jar_source": "../.local/minecraft/client-b1.7.3.jar",
+  "layout": {
+    "draws": [
+      [
+        "draw",
+        "gui/trap.png",
+        0,
+        0,
+        176,
+        166,
+        0,
+        0
+      ]
+    ],
+    "screens": [
+      [
+        176,
+        166,
+        0
+      ]
+    ],
+    "titles": [
+      [
+        "title",
+        "Dispenser",
+        60,
+        6,
+        "constant"
+      ],
+      [
+        "title",
+        "Inventory",
+        8,
+        72,
+        "player_name"
+      ]
+    ]
+  },
+  "method_descriptors": {
+    "az_size": {
+      "class": "az",
+      "descriptor": "()I",
+      "name": "a"
+    },
+    "az_title": {
+      "class": "az",
+      "descriptor": "()Ljava/lang/String;",
+      "name": "c"
+    },
+    "dc_open": {
+      "class": "dc",
+      "descriptor": "(Laz;)V",
+      "name": "a"
+    },
+    "dw_add_slot": {
+      "class": "dw",
+      "descriptor": "(Lgp;)V",
+      "name": "a"
+    },
+    "dw_click": {
+      "class": "dw",
+      "descriptor": "(IIZLgs;)Liz;",
+      "name": "a"
+    },
+    "dw_close": {
+      "class": "dw",
+      "descriptor": "(Lgs;)V",
+      "name": "a"
+    },
+    "gq_init": {
+      "class": "gq",
+      "descriptor": "(Lix;Laz;)V",
+      "name": "<init>"
+    },
+    "gq_panel": {
+      "class": "gq",
+      "descriptor": "(F)V",
+      "name": "a"
+    },
+    "gq_title": {
+      "class": "gq",
+      "descriptor": "()V",
+      "name": "k"
+    },
+    "id_click": {
+      "class": "id",
+      "descriptor": "(III)V",
+      "name": "a"
+    },
+    "id_draw": {
+      "class": "id",
+      "descriptor": "(IIF)V",
+      "name": "a"
+    },
+    "id_init": {
+      "class": "id",
+      "descriptor": "(Ldw;)V",
+      "name": "<init>"
+    },
+    "id_key": {
+      "class": "id",
+      "descriptor": "(CI)V",
+      "name": "a"
+    },
+    "id_panel": {
+      "class": "id",
+      "descriptor": "(F)V",
+      "name": "a"
+    },
+    "id_slot_hit": {
+      "class": "id",
+      "descriptor": "(Lgp;II)Z",
+      "name": "a"
+    },
+    "ix_cursor_get": {
+      "class": "ix",
+      "descriptor": "()Liz;",
+      "name": "i"
+    },
+    "ix_cursor_set": {
+      "class": "ix",
+      "descriptor": "(Liz;)V",
+      "name": "b"
+    },
+    "lw_size": {
+      "class": "lw",
+      "descriptor": "()I",
+      "name": "a"
+    },
+    "lw_title": {
+      "class": "lw",
+      "descriptor": "()Ljava/lang/String;",
+      "name": "c"
+    },
+    "ob_close": {
+      "class": "ob",
+      "descriptor": "(ILgs;)V",
+      "name": "a"
+    },
+    "sh_init": {
+      "class": "sh",
+      "descriptor": "(Llw;Laz;)V",
+      "name": "<init>"
+    },
+    "sh_interact": {
+      "class": "sh",
+      "descriptor": "(Lgs;)Z",
+      "name": "b"
+    },
+    "ub_blit": {
+      "class": "ub",
+      "descriptor": "(IIIIII)V",
+      "name": "b"
+    },
+    "xq_use": {
+      "class": "xq",
+      "descriptor": "(Lfd;IIILgs;)Z",
+      "name": "a"
+    }
+  },
+  "oracle_source_sha256": "1f1493a73b5b3746ca627f77ec6d3849851393ac2d5e776d7b40cba6eb1c7e62",
+  "resources": {
+    "gui/trap.png": {
+      "bit_depth": 8,
+      "bytes": 2121,
+      "color_type": 3,
+      "compress_size": 876,
+      "compress_type": 8,
+      "crc32": "6443cb39",
+      "height": 256,
+      "sha256": "077b435683913d75da8e9df777b3ac7b007509b61155f6789d57f229b25bf64a",
+      "width": 256
+    }
+  },
+  "runtime_oracle": {
+    "behavior_sha256": "425d34b2b6f6290387faf6a12b59c71f505a8b9948e68ebe79c15732eb38bc75",
+    "command": "java -cp <compiled-classes>:../.local/minecraft/client-b1.7.3.jar DispenserGuiOracle ../.local/minecraft/client-b1.7.3.jar",
+    "layout_sha256": "e543b67c0371ffc42f87d18acc70a7673e819ba1c8f95c06ad91eac1ab07aad2",
+    "output_sha256": "3a7651bf7a104321c85db05dd231e372e7d8249c6b98b59edfc724e441fc948a",
+    "outputs_identical": true,
+    "rows": {
+      "behavior": 10,
+      "layout": 4,
+      "slots": 45
+    },
+    "runs": 2,
+    "slots_sha256": "cf23b8314b035ef1dae51eb936ee961b9252e73e0cc00148fabfe45648c9acf5",
+    "timeout_seconds": 60
+  },
+  "schema_version": 1,
+  "slot_formulas": {
+    "container_size": 9,
+    "dispenser": "index=col+row*3; x=62+col*18; y=17+row*18",
+    "hotbar": "index=36+col; x=8+col*18; y=142",
+    "pitch": 18,
+    "player_main": "index=9+col+row*9; x=8+col*18; y=84+row*18"
+  },
+  "source_file": "SourceFile",
+  "suite": "dispenser_gui",
+  "task": "PRESENT-010-C01",
+  "tile_row": [
+    "az",
+    9,
+    "Trap"
+  ],
+  "verifier_command": "python3 tools/oracle/dispenser_gui_audit.py --jar ../.local/minecraft/client-b1.7.3.jar"
+}
