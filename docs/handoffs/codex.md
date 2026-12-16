@@ -102,6 +102,66 @@
 - Тесты-мутации отклоняют: испорченное слово вершины, class pin, reorder/переименование
   кейса, усечённую вершину, dimension `0/1` у Nether, лишнюю строку, duplicate
   header field, uppercase hex, CRLF и мутацию `audit.json`.
+## PRESENT-006-C01 — HUD P4d audit: портал, оттенок сна, имя предмета; fixtures и guard-тесты (эта сессия)
+
+- Задача: `PRESENT-006-C01` только. Worktree `/home/andrew/173st/present006-c01`,
+  ветка `agents/present006-c01`; модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Rust не писался; чужие worktree/refs/status не трогались.
+  `docs/tasks/status/codex.json` не менялся: записи PRESENT-006 в
+  `docs/tasks/queue.json` этого worktree нет.
+- **SHA коммита с кодом/фикстурами/тестами: `995eb444a4c10d5319bc44daee9289462bbd89b0`**
+  (`PRESENT-006-C01: HUD P4d bytecode audit, derived tables and guard tests`);
+  этот handoff зафиксирован следующим коммитом, его SHA выводится из HEAD.
+- Прочитаны полностью: `docs/tasks/PRESENT-006.md`, `docs/tasks/PRESENT-001.md`
+  (P4d-факты), `AGENTS.md`, `docs/workflow.md`, `docs/handoffs/codex.md`.
+  `config/local.toml` присутствует. JAR SHA до/после:
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c` (1465375 байт).
+
+### Файлы
+
+- `tools/oracle/hud_p4d_audit.py` (новый) — strict audit: JAR/class pins, javap
+  evidence, instruction order, строгий разбор трёх TSV, пересчёт таблиц,
+  `audit.json`/`provenance.md`, `--write`.
+- `tests/fixtures/hud_p4d/{portal.tsv,damage.tsv,item_name.tsv,audit.json,provenance.md}`.
+- `tests/python/test_hud_p4d_audit.py` (новый) — 36 mutation/guard-тестов.
+- этот handoff.
+
+### Что сделано
+
+- Проверяются JAR SHA/размер и SHA-256 **8 P4d-классов** `uq ub Minecraft sj bb
+  uu dc gs` плюс **3 supporting**: `ak` (Block-класс `uu.bf`, поле `bm` — индекс
+  тайла), `ix` (массив hotbar-стеков `ix.a`), `iz` (счётчик анимации `iz.b`).
+  Пины `uq/ub/Minecraft/uu/ix/iz` переиспользованы из
+  `tests/fixtures/hud_overlay/audit.json` (PRESENT-004), новые
+  `sj/bb/dc/gs/ak` посчитаны из закреплённого JAR; источник записан у каждого
+  класса в `audit.json` и `provenance.md`. Все хеши всё равно пересчитываются
+  из JAR на каждом прогоне.
+- Точные окна `javap -p -s -c` (timeout 20 s): `uq.b(FII)V` (портал),
+  `uq.a(IIIF)V` (имя предмета), sleep-tint внутри `uq.a(FZII)V` 1032..1132;
+  константы `0.8f`, `0.2f` (порядок `f*f`, `f*f`, `*0.8f`, `+0.2f`), `220.0f`,
+  `1052704`, blend `(770,771)` портала и `ub.a(IIIII)V` для сна, UV из
+  `uu.bf.bm` (`%16/16.0f`, `/16/16.0f`, `+1`), quad `(0,h)(w,h)(w,0)(0,0)` с
+  `z=-90.0d`, item-name `factor=1.0f+anim/5.0f`, scale
+  `(1.0f/factor,(factor+1.0f)/2.0f,1.0f)`, anchor `(x+8,y+12)`, call-site
+  `x=width/2-90+20*slot+2`, `y=height-16-3`. Descriptor'ы `sj.a(String)I`,
+  `sj.b(String,III)V`, `bb.a/b(Lsj;Lji;Liz;II)V`, `ix.a:[Liz;`, `iz.b:I`,
+  `uu.bf:Lak;`, `Minecraft.h/p/q`.
+- Instruction order пинится точно: **133** инструкции `uq.b(FII)V`, **88**
+  `uq.a(IIIF)V`, **27** sleep-alpha (offset + нормализованный javap-текст).
+  Любая пропавшая, лишняя или переставленная инструкция/константа отклоняется.
+- Таблицы (bytecode-derived, exact f32/f64, raw bits):
+  - `portal.tsv` — **6 строк**: `f in {0,0.25,0.5,0.75,1,2}` → alpha bits;
+    `0→3e4ccccd`, `0.25→3e500000`, `0.5→3e800000`, `0.75→3ee80000`,
+    `1→3f800000`, `2→40000000`; `z_bits` = f64 `c056800000000000`.
+  - `damage.tsv` — **111 строк**: sleep timer `0..110` → factor bits, alpha
+    `(int)(220.0f*f)`, color `(alpha<<24)|1052704` (8-hex). Примеры:
+    `100 → 3f800000/220/dc101020`, `105 → 3f000000/110/6e101020`,
+    `110 → 00000000/0/00101020`.
+  - `item_name.tsv` — **5 строк**: time `{0,10,20,30,40}`, partial `0.0f` →
+    anim bits, pushed, factor/scale-x/scale-y bits (`-` при pushed=0), anchor
+    bits при закреплённой геометрии 320x240/slot 0 (`42a00000`, `43690000`).
+- Все промежуточные f32-операции округляются до binary32; таблицы независимо
+  сверены одноразовой javac/java-программой в `/tmp` (в репозиторий не входит).
 
 ### Команды и результаты
 
@@ -129,6 +189,19 @@ git diff --check → PASS
 ```
 
 Полный `python3 tools/check.py` по карточке намеренно не запускался.
+python3 tools/oracle/hud_p4d_audit.py --jar ../.local/minecraft/client-b1.7.3.jar
+  → PASS: pinned client JAR, 8 P4d + 3 supporting class hashes,
+    uq/ub/uu/ak/ix/iz/gs/dc/Minecraft/bb/sj bytecode evidence and instruction
+    order, 6 portal rows, 111 sleep-tint rows and 5 item-name rows
+    (bytecode-derived, not native)
+python3 -m unittest tests.python.test_hud_p4d_audit -v
+  → Ran 36 tests in ~22 s ... OK
+git diff --cached --check
+  → PASS
+```
+
+Полный `python3 tools/check.py` и cargo-проверки по карточке намеренно не
+запускались: Rust в C01 не менялся, а `check.py` запрещён инструкцией.
 
 ### Хеши (SHA-256)
 
@@ -229,6 +302,54 @@ client JAR                   af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529
 A01: аддитивно поддержать ID 10/11 в `crates/beta-view/src/fluid.rs` и
 Nether-строки корпуса; C02: принять фикстуру и зарегистрировать группу
 `lava` в parity runner.
+portal.tsv      60c41aa4d7016fd529999b147e33dffb0a3f71a7331b8e59c9c796db103ce5e8
+damage.tsv      3929e67f5f63d10e566338da476ffe90d25652e43ee46d9bd25e42d5e0069bb7
+item_name.tsv   8a7aa1ebf37d7a6d22cbb99ab477b8184891c03132a21fda49f27a7aed956b0a
+audit.json      1b1850cc2966865c43a4e6e3d7b3118461942b4dc0807ed7ad8c1060e257de7c
+provenance.md   b35a12d8bf9a7ebe995eb37547f98174eaa7e7c1191bfd997132fe2c6eb019a2
+oracle source   1024a808bfd8b0182e94a2c4f5d1364152d922579753b76679015d50599b1edd
+test source     a9063a66af032dcd88379ee2795024fee423e67e0c2243337729b58fc54579c8
+client JAR      af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+```
+
+### Что доказано vs bytecode-derived
+
+- Доказано по закреплённому JAR: JAR/class-хеши, дескрипторы методов, точный
+  порядок инструкций трёх методов, константы, blend-режимы, источник UV
+  `uu.bf`/`ak.bm`, восстановление GL-состояния.
+- Bytecode-derived (не native execution): все три таблицы. У трёх приватных
+  методов нет GL-free точки входа — портал и имя предмета вызывают
+  GL11/RenderItem, оттенок сна вызывает GL11 через `ub.a(IIIII)V`; это явно
+  записано в `audit.json` (`capture.native_execution=false`) и `provenance.md`.
+
+### Найденное расхождение с черновиком
+
+- `dc.P()` разрешается в `gs.P()`, который возвращает `gs.a` — это
+  **SleepTimer** (NBT `SleepTimer`, растёт до 100 во сне, сбрасывается на 110
+  после пробуждения), а не health/prev-health. Поэтому `damage.tsv` построен
+  по sleep timer `0..110`, а «damage/health»-атрибуция черновика зафиксирована
+  как несоответствие байткоду в `audit.json` и `provenance.md`. Поля здоровья
+  в окне 1032..1132 не используются.
+
+### Ограничения
+
+- Нет pixel parity: текстуры, результат blend и шрифт не рисуются.
+- `uu.bf.bm` — runtime-значение реестра блоков; утверждается только формула UV
+  и её bytecode-источник, не численное значение `bm`.
+- Item-name anchor закреплён для partial `0.0f`, логического viewport 320x240 и
+  слота 0; scale-значения от этой геометрии не зависят.
+- Только закреплённый client JAR; мир и save не читались и не писались.
+  Платформа: Linux/amd64, JDK 17.
+
+### Следующий шаг
+
+A01: реализовать `crates/beta-viewer/src/hud_overlay.rs` аддитивно (portal/
+sleep-tint/item-name state и vertices), сравнивая raw bits с этими таблицами и
+атомарно отклоняя невалидные значения; затем C02: `python3
+tools/oracle/hud_p4d_audit.py --jar ../.local/minecraft/client-b1.7.3.jar`,
+`python3 -m unittest tests.python.test_hud_p4d_audit -v`, `cargo test --locked
+--offline -p beta-viewer --all-targets`, `python3 tools/check.py`. Координатору:
+принять `995eb444a4c10d5319bc44daee9289462bbd89b0` и этот handoff.
 
 ## UI-PIXEL-PARITY-001-C02 — финальный парный прогон GUI1/GUI3 и закрытие (эта сессия)
 
