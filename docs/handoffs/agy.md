@@ -151,6 +151,186 @@ python3 tools/oracle/light_replay_check.py
 использовать `apply_edits_and_relight` пакетами на чанк (с делением по
 бюджету `MAX_RELIGHT_CELLS`) вместо сотен одиночных
 `apply_block_states`+`relight`.
+## SAVE-002-A02 — full 25-chunk session save from live viewer state, publish + reopen/continue, save_full_probe (эта сессия)
+
+- Задача: `SAVE-002-A02` только (C02 acceptance не выполнялась). Worktree
+  `/home/andrew/173st/save-full-a02`, ветка `agents/save-full-a02`; модель
+  Muse Ember 1.1 Free (opencode), без делегирования. Предпосылки
+  `SAVE-002-C01` (`7ca92399…`) и `SAVE-002-A01` (`578dfb92…`: full
+  player/level writers, height scan, multi-slot/new-region transaction,
+  quit-loop, `save_full_core_probe`) приняты и не переоткрывались: fixtures
+  `tests/fixtures/save-full/` и контракты C01/A01 не изменялись. Чужие
+  worktree/refs/status не трогались; `docs/tasks/status/agy.json` не менялся
+  (вне владения). `config/local.toml` присутствует; пользовательский мир
+  только читался/хешировался/копировался runner'ом в disposable copies,
+  манифест в отчётах (до == после) совпадает.
+- **SHA коммита с кодом/тестами: `8650e9334f1e65c2e2f4ce97ddc39b5b3a8b06e8`**
+  (`SAVE-002-A02: full 25-chunk viewer session save, publish and probe`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится из HEAD.
+- Файлы: `crates/beta-viewer/src/player_full_save.rs` (новый),
+  `save_compositor.rs`, `save_transaction.rs`, `save_publish.rs`, `lib.rs`,
+  `save_ui.rs` (F6; см. «Отступление о владении» ниже),
+  `examples/save_full_probe.rs` (новый),
+  `tests/save_full_publish.rs` (новый), `tests/save_full_restart.rs` (новый),
+  этот handoff. `main.rs` не менялся (только объявляет модули).
+  `save_snapshot.rs` не менялся: существующий fd-safe snapshot уже даёт
+  нужные гарантии, publish переиспользует его как есть.
+
+### Отступление о владении (save_ui.rs)
+
+Карточка/назначение называют `main.rs`, но фактическая реализация F6
+(`App::save_disposable_copy_inner`) живёт в `crates/beta-viewer/src/save_ui.rs`
+(binary-модуль, объявленный в `main.rs:60`); в самом `main.rs` её нет.
+Полный F6 без правки этого файла невозможен (bounded `PlayerSaveState`
+не несёт motion/rotation/armor и прочие поля). Поэтому F6 переписан
+в `save_ui.rs`; это единственное расширение списка файлов, оно зафиксировано
+здесь явно. `client.rs`, `world_create.rs`, `loader/*`, `world_select.rs`
+не тронуты.
+
+### Что сделано
+
+- `player_full_save.rs` (новый lib-модуль): `ViewerLivePlayer` (saved eye
+  `Pos`, `Motion`, `Rotation`, `FallDistance`, `Fire`/`Air`, `OnGround`,
+  `Health`, `Hurt/Death/AttackTime`, main inventory + armor 100–103,
+  `Dimension`, `Sleeping`/`SleepTimer`, `SpawnX/Y/Z`) → полный
+  `NativePlayerState` (18 native `gs.d` полей, armor после main, armor из
+  `ArmorPiece` или opaque raw stacks). `preserved_unmodeled` /
+  `preserved_armor_stacks` переносят из source `Player` поля, которые
+  viewer не моделирует живо (sleep/death/attack/spawn, немоделируемая
+  броня). Dimension != 0 и неконечные векторы — ошибка.
+- `save_compositor.rs`: `compose_full_chunk_save` + `diff_full_edits` —
+  свежий native `to.a` tree (11 полей, unknown Level tags отбрасываются
+  как native), live block IDs **и metadata**, source
+  `Entities`/`TileEntities` сохраняются opaque, `HeightMap` продвигается
+  по журналу incremental-правилом `lm.a` от source карты. Metadata-only
+  правки приняты; light diff и opacity/emission-переходы отклоняются
+  целиком (граница SAVE-002 corpus).
+- `save_transaction.rs`: `prepare_full` — настоящий quit-loop
+  `while (!fd.a(i++)) {}`: level пишется первым (`SizeOnDisk` как передан:
+  source на первом save, source+delta1 на втором без перечитывания `ei`),
+  затем ≤2 dirty чанка за вызов в native local-slot порядке через один
+  `NativeRegionTransaction` (мультислот, создание отсутствующего региона
+  с header 8192 в delta, неписанные регионы сохраняют source bytes).
+  Level — свежий typed `Data` из `NativeLevelState` (`Player` только при
+  `Some`, unknown Data поля источника отброшены как native).
+- `save_publish.rs`: `publish_full_copy` — candidate regions могут быть
+  superset baseline (новые регионы без baseline-записи создаются),
+  baseline-файлы сверяются побайтово, ротация `level.dat_new ->
+  level.dat_old <- level.dat` в stage, staged fsync + NOREPLACE rename
+  (как `publish_copy`, который не тронут ради SAVE-001 регрессии).
+  `prepare_reopen_snapshot` — loader-compatible снапшот опубликованного
+  мира: bare `level.dat` + `r.*.mcr`, маркеры, `.preview-source-hashes.tsv`
+  с пинами (level первым), директория `<world-select-|world-create-><stamp>`
+  (префиксы `WorldOrigin::accepts_snapshot`), без `level.dat_old`/`region/`.
+  На новых пунктах стоят `#[allow(dead_code)]`: существующие тесты
+  `save_publish*.rs` инклюдят этот файл как приватный модуль через
+  `#[path]`, и без allow clippy `-D warnings` падает в тех таргетах.
+- F6 (`save_ui.rs`): полный сэйв живой сессии — `ViewerLivePlayer` из
+  controller (feet→eye `+1.62f`, velocity, yaw/pitch, fall, on-ground),
+  `saved_health`/`air`/`fire`, inventory, armor из `fall_health` либо
+  opaque source; level из typed source полей + live
+  `weather_runtime` (время/погода); все загруженные scene-чанки diff'ятся
+  к snapshot (`diff_full_edits`), публикуется полный кандидат, затем
+  готовится reopen-snapshot с origin-префиксом исходного мира. Source мир
+  только рехешируется по пинам; snapshot-копия не пишется.
+- `save_full_probe.rs` (новый): строгий парсер frozen `full.tsv` (10
+  обязательных cases, canonical integers/hex bits, contiguity), сессия на
+  disposable case-копии через viewer pipeline (`prepare_full` +
+  `publish_full_copy` в retained `<case>/first|second`), reload-проверка,
+  continuation edit+save+reload (для `second-save` — второй quit save без
+  перечитывания `ei` с накопленным `SizeOnDisk`), pristine copy
+  перехешируется в конце. Stdout — только после всех cases; любая поздняя
+  ошибка → пустой stdout, stderr, exit 2.
+- Тесты: unit в `player_full_save` (pinned native hash `5bb27ead…` для
+  corpus player row через live-конвертер, порядок полей, armor после
+  main, preserved parse, partial spawn reject), `save_compositor`
+  (entity/tile preservation, metadata-only, light/opacity reject, height
+  replay), `save_transaction` (`prepare_full`: slot order, 2-чанковые
+  порции, new-region delta ≥ 12288, first-save SizeOnDisk, second-save
+  policy, no-edit); integration `save_full_publish` (rotation, superset
+  baseline, stale baseline отказ, NOREPLACE race, reopen snapshot
+  структура/маркеры/манифест, continue из reopen); `save_full_restart`
+  (publish → reopen → continue → reload в свежем процессе).
+
+### Команды и результаты (чистый `8650e933`, если не указано иное)
+
+```text
+cargo test --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0 (все таргеты ok, 0 failed; lib 182 passed;
+    save_full_* и save_full_probe unit-тесты проходят)
+cargo test --locked --offline -p beta-core
+  → PASS, exit 0 (все 33 test-target summary ok, 0 failed)
+cargo clippy --locked --offline -p beta-viewer -p beta-core --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check → PASS, exit 0
+git diff --check → PASS, exit 0
+python3 tools/parity/run.py save-full --strict --timeout 600
+  → pass: all canonical full-save rows match
+    report: artifacts/parity/save-full/run-60mqhtk2/report.json
+    (status=pass, mismatch_count=0, cases=10, rust_dirty=false,
+     source manifest до == после, cross_verify ok по всем 10 cases:
+     native SaveFullVerify принял Rust-копии и вторую правку+save)
+python3 tools/parity/verify_report.py artifacts/parity/save-full/run-60mqhtk2/report.json --protocol
+  → PASS: mutations rejected=15 ignored=1;
+    PASS: saved save-full evidence: cases=10 status=pass
+python3 tools/parity/run.py save --strict --timeout 600   # SAVE-001 regression
+  → pass: all canonical save rows match (на грязном дереве перед коммитом)
+```
+
+Манифест: в этом worktree `artifacts/user-world-postplay.sha256` отсутствовал;
+создан ignored-симлинк на общий workspace-манифест
+`../artifacts/user-world-postplay.sha256` (тот же приём, что A01), runner
+сверил его до/после (`source_manifest == source_manifest_after` в отчёте).
+Симлинк не коммитится (`artifacts/` в .gitignore). Пропущенный запуск
+parity не маскировался под pass.
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением).
+
+### Что viewer умеет теперь
+
+- F6 сохраняет полную disposable сессию: все загруженные чанки сцены с
+  opaque source entities/tile entities, полный player (18 полей + броня),
+  полный level (live время/погода), с native ротацией `level.dat_old`.
+- После выхода сохранённый мир можно переоткрыть: рядом с `world-save-<n>`
+  лежит loader-compatible reopen-snapshot с origin-префиксом; сессия
+  продолжается второй правкой+сохранением (доказано `save_full_restart`
+  в свежем процессе и continuation-шагом probe по всем 10 cases).
+- `save_full_probe` воспроизводит native canonical rows всех 10 cases
+  C01 (level known, exact player bytes, chunks, regions, статусы
+  SizeOnDisk/level.dat_old/new-region) — strict runner `pass`.
+
+### Ограничения
+
+- Меню/каталог (`client.rs`, вне владения A02) по-прежнему не показывает
+  `artifacts/viewer/world-save-*`/`world-select-*`: reopen работает через
+  подготовленный снапшот + loader (probe/tests), а не кликом в меню.
+  Попадание в меню — решение координатора/C02, не A02.
+- Runtime-сущности (синтетические мобы viewer, dropped items) и содержимое
+  печей/сундуков не сохраняются: только opaque source списки чанков.
+  Sleep/DeathTime/AttackTime переносятся из source (живой модели сна нет);
+  Motion/FallDistance/OnGround пишутся в NBT, но loader viewer их в
+  controller не восстанавливает (как в карточке).
+- Light-changing и opacity/emission-changing правки отклоняют весь save
+  (corpus классифицирует только brightness-preserving и metadata);
+  столкновения с этим в живой игре печатаются в статус F6.
+- Fixture `save_ui.rs` — см. выше; если координатор сочтёт расширение
+  владения недопустимым, F6-часть переносится в `main.rs` механически
+  (lib-часть и probe от этого не зависят).
+- `prepare_reopen_snapshot` пишет plain fs-операциями в родительском
+  artifacts-каталоге (требуется стабильный приватный родитель, как у
+  `publish_copy`); fd-relative строгость `save_snapshot` к нему не применена.
+- Headless GUI smoke (Xvfb F6+relaunch, native open кадра) не запускался:
+  это приёмка C02 по карточке; A02 доказан pipeline-тестами и strict
+  parity runner'ом с native cross-verify.
+
+### Следующий шаг
+
+C02: принять `8650e9334f1e65c2e2f4ce97ddc39b5b3a8b06e8` + этот handoff,
+перепроверить `python3 tools/parity/run.py save-full --strict` на чистом
+слиянии, `verify_report.py … --protocol`, SAVE-001 регрессию, source
+manifest до/после, F6+relaunch smoke (Xvfb) и native open smoke на
+disposable копии; решить судьбу меню-доступа к reopen-snapshot.
+Координатору: принять `8650e9334f1e65c2e2f4ce97ddc39b5b3a8b06e8`.
 
 ## MODULARIZE-001-A16 (2026-12-16)
 
