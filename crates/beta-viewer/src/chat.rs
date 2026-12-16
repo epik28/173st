@@ -797,6 +797,150 @@ pub fn glyph_vertices(frame: &ChatFrame, viewport: (u32, u32), scale: u32) -> Ve
     out
 }
 
+/// The 32-byte P4d RGBA vertex used by the additive HUD pipelines.
+///
+/// Byte-identical layout to [`crate::hud_overlay::P4dVertex`]; the alias keeps
+/// the chat GPU model readable next to [`ChatVertex`].
+pub type ChatP4dVertex = crate::hud_overlay::P4dVertex;
+
+/// Chat overlay vertices for the P4d RGBA pipelines.
+///
+/// `rects` is the solid `ub.a(IIIII)` pass (history backgrounds in model
+/// order, then the input field) and `glyphs` is the textured `sj.a` pass.
+/// [`ChatFrame`] stores the two classes separately, and native background
+/// rectangles never overlap text quads, so drawing every rectangle before
+/// every glyph is pixel-equivalent to the native per-line `rect, shadow,
+/// text` order; the order inside each class is exactly the model order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChatP4dFrame {
+    vertices: Vec<ChatP4dVertex>,
+    rects: Option<std::ops::Range<u32>>,
+    glyphs: Option<std::ops::Range<u32>>,
+}
+
+impl ChatP4dFrame {
+    #[must_use]
+    pub fn vertices(&self) -> &[ChatP4dVertex] {
+        &self.vertices
+    }
+
+    /// The exact vertex bytes uploaded to the P4d GPU buffer.
+    #[must_use]
+    pub fn upload(&self) -> &[u8] {
+        bytemuck::cast_slice(&self.vertices)
+    }
+
+    /// The solid-pipeline range: every background rectangle, in model order.
+    #[must_use]
+    pub fn rects(&self) -> Option<std::ops::Range<u32>> {
+        self.rects.clone()
+    }
+
+    /// The textured-pipeline range: every glyph quad, in model order.
+    #[must_use]
+    pub fn glyphs(&self) -> Option<std::ops::Range<u32>> {
+        self.glyphs.clone()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.vertices.is_empty()
+    }
+}
+
+/// Native alpha byte of a HUD colour as an f32.
+///
+/// Legacy HUD colours use a zero high byte for "no alpha given"
+/// (`INPUT_TEXT_COLOR` is `0x00E0E0E0`, while the chat fade carries its
+/// integer alpha in the high byte), so a zero byte keeps the fixed-pipeline
+/// default of full opacity and any other byte is used exactly. This never
+/// raises a non-zero alpha: the fade path is unchanged.
+fn color_alpha(color: u32) -> f32 {
+    let alpha = (color >> 24) as u8;
+    if alpha == 0 {
+        1.0
+    } else {
+        f32::from(alpha) / 255.0
+    }
+}
+
+/// Native ARGB bits as the P4d RGBA vertex colour, each byte over 255.
+fn argb_color(color: u32) -> [f32; 4] {
+    [
+        f32::from((color >> 16) as u8) / 255.0,
+        f32::from((color >> 8) as u8) / 255.0,
+        f32::from(color as u8) / 255.0,
+        color_alpha(color),
+    ]
+}
+
+/// Expand native quad corners `(0,h) (w,h) (w,0) (0,0)` to the two
+/// triangles `(0,1,2)` and `(0,2,3)`.
+fn push_quad(
+    out: &mut Vec<ChatP4dVertex>,
+    corners: [[f32; 2]; 4],
+    uv: [[f32; 2]; 4],
+    color: [f32; 4],
+) {
+    for index in [0, 1, 2, 0, 2, 3] {
+        out.push(ChatP4dVertex {
+            position: corners[index],
+            uv: uv[index],
+            color,
+        });
+    }
+}
+
+/// Convert the native chat model to P4d RGBA vertices in model order.
+///
+/// Rectangles come first as the solid pass, then glyph quads as the textured
+/// pass. Positions use the same logical-pixel-to-clip transform as
+/// [`glyph_vertices`], so glyph geometry and RGB bits are identical; the
+/// per-vertex alpha is the native integer alpha byte of the model colour,
+/// unchanged (no global brightness increase).
+#[must_use]
+pub fn p4d_frame(frame: &ChatFrame, viewport: (u32, u32), scale: u32) -> ChatP4dFrame {
+    let mut result = ChatP4dFrame::default();
+    if !frame.rects.is_empty() {
+        let width = viewport.0.max(1) as f32;
+        let height = viewport.1.max(1) as f32;
+        let scale = scale.max(1) as f32;
+        for rect in &frame.rects {
+            let left = 2.0 * rect.x1 as f32 * scale / width - 1.0;
+            let right = 2.0 * rect.x2 as f32 * scale / width - 1.0;
+            let top = 1.0 - 2.0 * rect.y1 as f32 * scale / height;
+            let bottom = 1.0 - 2.0 * rect.y2 as f32 * scale / height;
+            push_quad(
+                &mut result.vertices,
+                [[left, bottom], [right, bottom], [right, top], [left, top]],
+                [[0.0; 2]; 4],
+                argb_color(rect.color),
+            );
+        }
+        result.rects = Some(0..result.vertices.len() as u32);
+    }
+    let start = result.vertices.len() as u32;
+    let hud_cube = glyph_vertices(frame, viewport, scale);
+    for (glyph, quad) in frame.glyphs.iter().zip(hud_cube.chunks(6)) {
+        for vertex in quad {
+            result.vertices.push(ChatP4dVertex {
+                position: vertex.position,
+                uv: vertex.uv,
+                color: [
+                    vertex.color[0],
+                    vertex.color[1],
+                    vertex.color[2],
+                    color_alpha(glyph.color),
+                ],
+            });
+        }
+    }
+    if result.vertices.len() as u32 > start {
+        result.glyphs = Some(start..result.vertices.len() as u32);
+    }
+    result
+}
+
 /// Read text from the system clipboard without adding a dependency.
 ///
 /// Tries the usual Linux clipboard tools in order; any other platform (or a
@@ -1364,5 +1508,235 @@ mod tests {
             other.lines().len(),
             "width mutation changes wrap"
         );
+    }
+
+    fn model_clip(x: f32, y: f32, viewport: (u32, u32), scale: u32) -> [f32; 2] {
+        let width = viewport.0.max(1) as f32;
+        let height = viewport.1.max(1) as f32;
+        let scale = scale.max(1) as f32;
+        [
+            2.0 * x * scale / width - 1.0,
+            1.0 - 2.0 * y * scale / height,
+        ]
+    }
+
+    fn model_color(color: u32) -> [f32; 4] {
+        let alpha = (color >> 24) as u8;
+        [
+            f32::from((color >> 16) as u8) / 255.0,
+            f32::from((color >> 8) as u8) / 255.0,
+            f32::from(color as u8) / 255.0,
+            if alpha == 0 {
+                1.0
+            } else {
+                f32::from(alpha) / 255.0
+            },
+        ]
+    }
+
+    fn model_rect(rect: ChatRect, viewport: (u32, u32), scale: u32) -> Vec<ChatP4dVertex> {
+        let corners = [
+            model_clip(rect.x1 as f32, rect.y2 as f32, viewport, scale),
+            model_clip(rect.x2 as f32, rect.y2 as f32, viewport, scale),
+            model_clip(rect.x2 as f32, rect.y1 as f32, viewport, scale),
+            model_clip(rect.x1 as f32, rect.y1 as f32, viewport, scale),
+        ];
+        [0, 1, 2, 0, 2, 3]
+            .map(|index| ChatP4dVertex {
+                position: corners[index],
+                uv: [0.0; 2],
+                color: model_color(rect.color),
+            })
+            .to_vec()
+    }
+
+    fn model_glyph(glyph: ChatGlyph, viewport: (u32, u32), scale: u32) -> Vec<ChatP4dVertex> {
+        let width = viewport.0.max(1) as f32;
+        let height = viewport.1.max(1) as f32;
+        let scale = scale.max(1) as f32;
+        let x = glyph.x as f32;
+        let y = glyph.y as f32;
+        let left = 2.0 * x * scale / width - 1.0;
+        let right = 2.0 * (x + GLYPH_SIZE) * scale / width - 1.0;
+        let top = 1.0 - 2.0 * y * scale / height;
+        let bottom = 1.0 - 2.0 * (y + GLYPH_SIZE) * scale / height;
+        let u0 = f32::from(glyph.cell % 16) * 8.0 / FONT_ATLAS_SIZE as f32;
+        let v0 = f32::from(glyph.cell / 16) * 8.0 / FONT_ATLAS_SIZE as f32;
+        let u1 = u0 + GLYPH_SIZE / FONT_ATLAS_SIZE as f32;
+        let v1 = v0 + GLYPH_SIZE / FONT_ATLAS_SIZE as f32;
+        let corners = [
+            (left, bottom, u0, v1),
+            (right, bottom, u1, v1),
+            (right, top, u1, v0),
+            (left, top, u0, v0),
+        ];
+        let color = model_color(glyph.color);
+        [0, 1, 2, 0, 2, 3]
+            .map(|index| {
+                let (px, py, u, v) = corners[index];
+                ChatP4dVertex {
+                    position: [px, py],
+                    uv: [u, v],
+                    color,
+                }
+            })
+            .to_vec()
+    }
+
+    fn assert_p4d_matches_model(frame: &ChatFrame, viewport: (u32, u32), scale: u32) {
+        let p4d = p4d_frame(frame, viewport, scale);
+        let expected: Vec<ChatP4dVertex> = frame
+            .rects
+            .iter()
+            .flat_map(|rect| model_rect(*rect, viewport, scale))
+            .chain(
+                frame
+                    .glyphs
+                    .iter()
+                    .flat_map(|glyph| model_glyph(*glyph, viewport, scale)),
+            )
+            .collect();
+        assert_eq!(p4d.vertices(), expected.as_slice());
+        assert_eq!(
+            p4d.upload().len(),
+            expected.len() * size_of::<ChatP4dVertex>()
+        );
+        let rect_len = (frame.rects.len() * 6) as u32;
+        let glyph_len = (frame.glyphs.len() * 6) as u32;
+        assert_eq!(p4d.rects(), (rect_len > 0).then_some(0..rect_len));
+        assert_eq!(
+            p4d.glyphs(),
+            (glyph_len > 0).then_some(rect_len..rect_len + glyph_len)
+        );
+    }
+
+    #[test]
+    fn p4d_vertices_are_bit_identical_to_the_chat_model() {
+        let font = font_metrics();
+        let mut hud = ChatHud::new();
+        hud.log_mut().add_message("A\u{a7}cB", &font);
+        hud.log_mut().add_message("hello", &font);
+        for _ in 0..190 {
+            hud.log_mut().tick();
+        }
+        let closed = hud.frame(&font, 320, 240);
+        assert!(!closed.rects.is_empty() && !closed.glyphs.is_empty());
+        assert_p4d_matches_model(&closed, (640, 480), 2);
+        assert!(hud.open());
+        hud.type_char('x');
+        let opened = hud.frame(&font, 320, 240);
+        assert_p4d_matches_model(&opened, (640, 480), 2);
+        assert_p4d_matches_model(&opened, (1, 1), 1);
+    }
+
+    #[test]
+    fn p4d_alpha_keeps_the_native_integer_path() {
+        // A zero high byte is the legacy "no alpha given" colour: the input
+        // text stays opaque while the chat fade uses its integer alpha.
+        assert_eq!(
+            argb_color(INPUT_TEXT_COLOR),
+            [224.0_f32 / 255.0, 224.0_f32 / 255.0, 224.0_f32 / 255.0, 1.0]
+        );
+        assert_eq!(argb_color(0x3F00_0000)[3], 63.0_f32 / 255.0);
+        let font = font_metrics();
+        let mut hud = ChatHud::new();
+        hud.log_mut().add_message("A", &font);
+        for _ in 0..190 {
+            hud.log_mut().tick();
+        }
+        let alpha = fade_alpha(190);
+        assert_eq!(alpha, 63);
+        let frame = hud.frame(&font, 320, 240);
+        let p4d = p4d_frame(&frame, (320, 240), 1);
+        // Background: native `(alpha / 2) << 24`.
+        assert_eq!(p4d.vertices()[0].color, [0.0, 0.0, 0.0, 31.0_f32 / 255.0]);
+        // Shadow and text keep the native alpha byte, never full brightness.
+        let text = &p4d.vertices()[6..];
+        assert!(
+            text.iter()
+                .all(|vertex| vertex.color[3] == 63.0_f32 / 255.0)
+        );
+        assert!(text.iter().all(|vertex| vertex.color[3] < 1.0));
+        // A `§` code switches to the opaque display-list colour.
+        hud.log_mut().clear();
+        hud.log_mut().add_message("\u{a7}cA", &font);
+        let frame = hud.frame(&font, 320, 240);
+        let p4d = p4d_frame(&frame, (320, 240), 1);
+        assert!(p4d.vertices()[6..].iter().all(|v| v.color[3] == 1.0));
+        // Open chat forces full alpha on history glyphs and the input line.
+        assert!(hud.open());
+        let frame = hud.frame(&font, 320, 240);
+        let p4d = p4d_frame(&frame, (320, 240), 1);
+        let glyphs = p4d.glyphs().expect("open chat always has glyphs");
+        assert!(
+            p4d.vertices()[glyphs.start as usize..glyphs.end as usize]
+                .iter()
+                .all(|vertex| vertex.color[3] == 1.0)
+        );
+    }
+
+    #[test]
+    fn p4d_solid_pass_draws_model_rectangles_in_order() {
+        let font = font_metrics();
+        let mut hud = ChatHud::new();
+        hud.log_mut().add_message("A", &font);
+        assert!(hud.open());
+        let frame = hud.frame(&font, 320, 240);
+        assert_eq!(frame.rects.len(), 2, "history background then input field");
+        let p4d = p4d_frame(&frame, (320, 240), 1);
+        assert_eq!(p4d.rects(), Some(0..12));
+        let history = &p4d.vertices()[..6];
+        assert!(
+            history
+                .iter()
+                .all(|vertex| vertex.color == [0.0, 0.0, 0.0, 127.0_f32 / 255.0])
+        );
+        let input = &p4d.vertices()[6..12];
+        assert!(
+            input
+                .iter()
+                .all(|vertex| vertex.color == [0.0, 0.0, 0.0, 128.0_f32 / 255.0])
+        );
+        // Input quad corners follow `ub.a`: (x1,y2) (x2,y2) (x2,y1) (x1,y1).
+        assert_eq!(input[0].position, model_clip(2.0, 238.0, (320, 240), 1));
+        assert_eq!(input[1].position, model_clip(318.0, 238.0, (320, 240), 1));
+        assert_eq!(input[2].position, model_clip(318.0, 226.0, (320, 240), 1));
+        assert_eq!(input[5].position, model_clip(2.0, 226.0, (320, 240), 1));
+    }
+
+    #[test]
+    fn p4d_path_does_not_panic_on_empty_long_or_non_ascii() {
+        let font = font_metrics();
+        // Empty frame: no vertices and no draw ranges.
+        let empty = p4d_frame(&ChatFrame::default(), (1, 1), 0);
+        assert!(empty.is_empty());
+        assert_eq!(empty.rects(), None);
+        assert_eq!(empty.glyphs(), None);
+        assert!(empty.upload().is_empty());
+
+        // A very long message wraps into the bounded history and stays finite.
+        let mut hud = ChatHud::new();
+        hud.log_mut().add_message(&"W".repeat(4000), &font);
+        let frame = hud.frame(&font, 320, 240);
+        assert_eq!(frame.rects.len(), MAX_VISIBLE_CLOSED);
+        let p4d = p4d_frame(&frame, (0, 0), 0);
+        assert!(!p4d.is_empty());
+        assert!(p4d.vertices().iter().all(|vertex| {
+            vertex.position.iter().all(|value| value.is_finite())
+                && vertex.uv.iter().all(|value| value.is_finite())
+                && vertex.color.iter().all(|value| value.is_finite())
+        }));
+
+        // Non-ASCII history and input: unsupported units are skipped, no panic.
+        let mut hud = ChatHud::new();
+        hud.log_mut().add_message("привет \u{a7}cмир 😀", &font);
+        assert!(hud.open());
+        for character in "привет😀".chars() {
+            hud.type_char(character);
+        }
+        let frame = hud.frame(&font, 320, 240);
+        let p4d = p4d_frame(&frame, (320, 240), 1);
+        assert!(!p4d.is_empty());
+        assert!(p4d.vertices().len().is_multiple_of(6));
     }
 }

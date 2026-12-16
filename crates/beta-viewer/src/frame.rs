@@ -1064,11 +1064,10 @@ impl App {
             (0, 0)
         };
         // Native chat overlay: drawn after the hotbar, before container
-        // screens. The existing HUD-cube pipeline gives per-glyph RGB and the
-        // font atlas alpha; the per-line fade alpha and the solid background
-        // rectangles stay in the numeric model because a new pipeline is
-        // outside this card's file ownership.
-        let chat_vertices = if show_hud {
+        // screens. PRESENT-011 routes it through the P4d RGBA pipelines so the
+        // per-line fade alpha and the solid background rectangles of the
+        // numeric model reach the frame; geometry and RGB bits are unchanged.
+        let chat_p4d = if show_hud {
             let font = chat::FontMetrics::from_atlas(&self.font_atlas);
             let scale =
                 hud::gui_scale_with_setting(g.config.width, g.config.height, gui_scale_setting);
@@ -1076,16 +1075,16 @@ impl App {
             let logical_height = g.config.height.div_ceil(scale) as i32;
             chat::with_hud(|hud| {
                 let frame = hud.frame(&font, logical_width, logical_height);
-                chat::glyph_vertices(&frame, (g.config.width, g.config.height), scale)
+                chat::p4d_frame(&frame, (g.config.width, g.config.height), scale)
             })
         } else {
-            Vec::new()
+            chat::ChatP4dFrame::default()
         };
-        let chat_buffer = (!chat_vertices.is_empty()).then(|| {
+        let chat_buffer = (!chat_p4d.is_empty()).then(|| {
             g.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("chat HUD vertices"),
-                    contents: bytemuck::cast_slice(&chat_vertices),
+                    label: Some("chat HUD P4d vertices"),
+                    contents: chat_p4d.upload(),
                     usage: wgpu::BufferUsages::VERTEX,
                 })
         });
@@ -1334,10 +1333,20 @@ impl App {
                             p.draw(0..count_pass.1, 0..1);
                         }
                         if let Some(buffer) = &chat_buffer {
-                            p.set_pipeline(&g.hud_cube_pipeline);
-                            p.set_bind_group(0, &g.font_bind, &[]);
                             p.set_vertex_buffer(0, buffer.slice(..));
-                            p.draw(0..chat_vertices.len() as u32, 0..1);
+                            // Solid pass first: the model order of the native
+                            // `ub.a` rectangles (history, then input field).
+                            if let Some(range) = chat_p4d.rects() {
+                                p.set_pipeline(&g.p4d_solid_pipeline);
+                                p.draw(range, 0..1);
+                            }
+                            // Textured pass: glyph quads with the native
+                            // per-line alpha byte.
+                            if let Some(range) = chat_p4d.glyphs() {
+                                p.set_pipeline(&g.p4d_pipeline);
+                                p.set_bind_group(0, &g.font_bind, &[]);
+                                p.draw(range, 0..1);
+                            }
                         }
                         // Sleep tint (`uq.a(FZII)V` 1032..1132) is the last
                         // P4d overlay, after the hotbar and popup.
