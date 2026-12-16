@@ -8,9 +8,10 @@ use beta_core::{
 
 use crate::{
     MAX_MESH_INDICES, MAX_MESH_VERTICES, MAX_SCENE_CHUNKS, WORLD_HEIGHT, cactus, crops, door,
-    farmland, fence, fluid, ladder, plant, portal, pressure_plate, rail, slab, snow, stairs,
-    tall_grass_biome_coords, torch,
+    farmland, fence, fluid, ladder, plant, portal, pressure_plate, rail, redstone, slab, snow,
+    stairs, tall_grass_biome_coords, torch,
     view::{
+        block_registry::{BlockModel, BlockRenderClass, FluidKind, classify},
         error::ViewError,
         mapping::{BlockMapping, BlockStateKey},
         vertex::{
@@ -169,13 +170,18 @@ impl Scene {
         Ok(())
     }
 
-    /// Builds a separate, bounded transparent mesh for water blocks in the scene.
-    /// The ordinary cube mesh remains unchanged and continues to own the opaque pass.
+    /// Builds the separate bounded fluid mesh for every [`FluidKind`] cell in
+    /// the scene (water and lava), all through [`fluid::mesh`].
+    ///
+    /// The ordinary cube mesh is unchanged: water stays out of the opaque pass,
+    /// while lava keeps its depth-writing opaque vertices there to preserve the
+    /// accepted pass ordering. Lava is therefore present in both meshes; the
+    /// duplicate is documented in the handoff.
     pub fn fluid_mesh(&self, limits: MeshLimits) -> Result<fluid::Mesh, ViewError> {
         self.fluid_mesh_selected(limits, None)
     }
 
-    /// Builds water geometry only for selected chunks while sampling neighbors
+    /// Builds fluid geometry only for selected chunks while sampling neighbors
     /// from the complete scene.
     pub fn fluid_mesh_chunks(
         &self,
@@ -221,25 +227,28 @@ impl Scene {
                             let block_index = usize::from(y)
                                 + usize::from(local_z) * 128
                                 + usize::from(local_x) * 2048;
-                            if !matches!(block_ids[block_index], 8 | 9) {
+                            if !matches!(
+                                classify(block_ids[block_index]),
+                                BlockRenderClass::Fluid(_)
+                            ) {
                                 continue;
                             }
                             let block = chunk.get(local_x, y, local_z)?;
-                            if !matches!(block.id, 8 | 9) {
+                            if !matches!(classify(block.id), BlockRenderClass::Fluid(_)) {
                                 continue;
                             }
                             let x = x0 + i32::from(chunk_x) * 16 + i32::from(local_x);
                             let z = z0 + i32::from(chunk_z) * 16 + i32::from(local_z);
-                            let water = self.liquid_at(x, i32::from(y), z, block)?;
-                            if mesh.vertices.len().saturating_add(water.vertices.len())
+                            let liquid = self.liquid_at(x, i32::from(y), z, block)?;
+                            if mesh.vertices.len().saturating_add(liquid.vertices.len())
                                 > vertex_limit
                             {
                                 return Err(ViewError::MeshLimitExceeded {
-                                    vertices: mesh.vertices.len() + water.vertices.len(),
-                                    indices: mesh.vertices.len() + water.vertices.len(),
+                                    vertices: mesh.vertices.len() + liquid.vertices.len(),
+                                    indices: mesh.vertices.len() + liquid.vertices.len(),
                                 });
                             }
-                            mesh.vertices.extend(water.vertices);
+                            mesh.vertices.extend(liquid.vertices);
                         }
                     }
                 }
@@ -876,475 +885,560 @@ impl Scene {
                                 continue;
                             }
                             let block = chunk.get(local_x, y, local_z)?;
-                            if matches!(block.id, 8 | 9) {
+                            let class = classify(block.id);
+                            if class.is_unsupported() {
+                                mesh.unsupported_blocks += 1;
+                                continue;
+                            }
+                            if !class.accepts_metadata(block.metadata) {
+                                // Outside the model's proven metadata domain: the whole
+                                // block is unsupported, never a partial mesh.
+                                mesh.unsupported_blocks += 1;
                                 continue;
                             }
                             let wx = x0 + i32::from(chunk_x) * 16 + i32::from(local_x);
                             let wz = z0 + i32::from(chunk_z) * 16 + i32::from(local_z);
-                            if matches!(block.id, 10 | 11) {
-                                let lava = self.liquid_at(wx, i32::from(y), wz, block)?;
-                                let count = lava.vertices.len();
-                                if mesh.vertices.len().saturating_add(count) > vertex_limit
-                                    || mesh.indices.len().saturating_add(count) > index_limit
-                                {
-                                    return Err(ViewError::MeshLimitExceeded {
-                                        vertices: mesh.vertices.len() + count,
-                                        indices: mesh.indices.len() + count,
-                                    });
+
+                            match class {
+                                BlockRenderClass::Air => continue,
+                                BlockRenderClass::Unsupported(_) => continue, // counted above
+                                BlockRenderClass::Fluid(FluidKind::Water) => {
+                                    continue;
                                 }
-                                for v in lava.vertices {
-                                    let shade = f32::from((v.color & 0xff) as u8) / 255.0;
-                                    mesh.vertices.push(Vertex {
-                                        position: v.position,
-                                        uv: v.uv,
-                                        block_light: 15,
-                                        sky_light: 0,
-                                        minimum_light: 15,
-                                        shade,
-                                        tint: [1.0; 3],
-                                        tint_after_light: false,
-                                    });
-                                    mesh.indices.push((mesh.vertices.len() - 1) as u32);
+                                BlockRenderClass::Fluid(FluidKind::Lava) => {
+                                    let lava = self.liquid_at(wx, i32::from(y), wz, block)?;
+                                    let count = lava.vertices.len();
+                                    if mesh.vertices.len().saturating_add(count) > vertex_limit
+                                        || mesh.indices.len().saturating_add(count) > index_limit
+                                    {
+                                        return Err(ViewError::MeshLimitExceeded {
+                                            vertices: mesh.vertices.len() + count,
+                                            indices: mesh.indices.len() + count,
+                                        });
+                                    }
+                                    for v in lava.vertices {
+                                        let shade = f32::from((v.color & 0xff) as u8) / 255.0;
+                                        mesh.vertices.push(Vertex {
+                                            position: v.position,
+                                            uv: v.uv,
+                                            block_light: 15,
+                                            sky_light: 0,
+                                            minimum_light: 15,
+                                            shade,
+                                            tint: [1.0; 3],
+                                            tint_after_light: false,
+                                        });
+                                        mesh.indices.push((mesh.vertices.len() - 1) as u32);
+                                    }
+                                    mesh.visible_faces += count / 6;
+                                    continue;
                                 }
-                                mesh.visible_faces += count / 6;
-                                continue;
-                            }
-                            if block.id == portal::PORTAL_BLOCK {
-                                // Drawn by the separate translucent portal pass.
-                                continue;
-                            }
-                            if block.id == 65 {
-                                let source_minimum = emission_minimum
-                                    .as_deref_mut()
-                                    .map_or(0, |minimum| minimum(block.id));
-                                ladder::append(
-                                    &mut mesh,
-                                    [wx, i32::from(y), wz],
-                                    block,
-                                    source_minimum,
-                                    limits,
-                                )?;
-                                continue;
-                            }
-                            if block.id == 20 {
-                                let source_minimum = emission_minimum
-                                    .as_deref_mut()
-                                    .map_or(0, |minimum| minimum(block.id));
-                                for face in 0..6_u8 {
-                                    let (dx, dy, dz) = face_delta(face)?;
-                                    let neighbor =
-                                        self.block(wx + dx, i32::from(y) + dy, wz + dz)?;
-                                    let above =
-                                        self.block(wx + dx, i32::from(y) + dy + 1, wz + dz)?.id;
-                                    if !glass_face_visible(
-                                        neighbor.id,
-                                        self.is_supported_cube(
+                                BlockRenderClass::Special(BlockModel::Portal, _) => {
+                                    // Drawn by the separate translucent portal pass.
+                                    continue;
+                                }
+                                BlockRenderClass::Special(BlockModel::Ladder, _) => {
+                                    let source_minimum = emission_minimum
+                                        .as_deref_mut()
+                                        .map_or(0, |minimum| minimum(block.id));
+                                    ladder::append(
+                                        &mut mesh,
+                                        [wx, i32::from(y), wz],
+                                        block,
+                                        source_minimum,
+                                        limits,
+                                    )?;
+                                    continue;
+                                }
+                                BlockRenderClass::Special(BlockModel::Stairs, _) => {
+                                    let mut opaque = [false; 6];
+                                    for face in 0..6_u8 {
+                                        let (dx, dy, dz) = face_delta(face)?;
+                                        let neighbor =
+                                            self.block(wx + dx, i32::from(y) + dy, wz + dz)?;
+                                        let above =
+                                            self.block(wx + dx, i32::from(y) + dy + 1, wz + dz)?.id;
+                                        opaque[usize::from(face)] = self.is_supported_cube(
                                             neighbor.id,
                                             neighbor.metadata,
                                             above,
-                                        ),
-                                    ) {
-                                        continue;
+                                        );
                                     }
-                                    if mesh.vertices.len().saturating_add(4) > vertex_limit
-                                        || mesh.indices.len().saturating_add(6) > index_limit
-                                    {
-                                        return Err(ViewError::MeshLimitExceeded {
-                                            vertices: mesh.vertices.len() + 4,
-                                            indices: mesh.indices.len() + 6,
-                                        });
-                                    }
-                                    append_face_tinted(
-                                        &mut mesh,
-                                        [wx, i32::from(y), wz],
-                                        face,
-                                        49,
-                                        neighbor.block_light,
-                                        neighbor.sky_light,
-                                        [1.0; 3],
-                                        source_minimum,
-                                        false,
-                                    )?;
-                                }
-                                continue;
-                            }
-                            if matches!(block.id, 53 | 67) {
-                                let mut opaque = [false; 6];
-                                for face in 0..6_u8 {
-                                    let (dx, dy, dz) = face_delta(face)?;
-                                    let neighbor =
-                                        self.block(wx + dx, i32::from(y) + dy, wz + dz)?;
-                                    let above =
-                                        self.block(wx + dx, i32::from(y) + dy + 1, wz + dz)?.id;
-                                    opaque[usize::from(face)] = self.is_supported_cube(
-                                        neighbor.id,
-                                        neighbor.metadata,
-                                        above,
-                                    );
-                                }
-                                let minimum =
-                                    emission_minimum.as_deref_mut().map_or(0, |f| f(block.id));
-                                stairs::append(
-                                    &mut mesh,
-                                    [wx, i32::from(y), wz],
-                                    block,
-                                    opaque,
-                                    minimum,
-                                    limits,
-                                )?;
-                                continue;
-                            }
-                            if matches!(block.id, 64 | 71) {
-                                let source_minimum = emission_minimum
-                                    .as_deref_mut()
-                                    .map_or(0, |minimum| minimum(block.id));
-                                door::append(
-                                    &mut mesh,
-                                    [wx, i32::from(y), wz],
-                                    block,
-                                    source_minimum,
-                                    limits,
-                                )?;
-                                continue;
-                            }
-                            if matches!(block.id, 70 | 72) {
-                                let below = self.block(wx, i32::from(y) - 1, wz)?;
-                                let below_above = self.block(wx, i32::from(y), wz)?.id;
-                                let visible =
-                                    !self.is_supported_cube(below.id, below.metadata, below_above);
-                                let source_minimum = emission_minimum
-                                    .as_deref_mut()
-                                    .map_or(0, |minimum| minimum(block.id));
-                                pressure_plate::append(
-                                    &mut mesh,
-                                    [wx, i32::from(y), wz],
-                                    block,
-                                    below,
-                                    visible,
-                                    source_minimum,
-                                    limits,
-                                )?;
-                                continue;
-                            }
-                            if block.id == 85 {
-                                let mut mask = 0;
-                                for (bit, dx, dz) in [(1, -1, 0), (2, 1, 0), (4, 0, -1), (8, 0, 1)]
-                                {
-                                    if self.block(wx + dx, i32::from(y), wz + dz)?.id == 85 {
-                                        mask |= bit;
-                                    }
-                                }
-                                let source_minimum = emission_minimum
-                                    .as_deref_mut()
-                                    .map_or(0, |minimum| minimum(block.id));
-                                fence::append(
-                                    &mut mesh,
-                                    [wx, i32::from(y), wz],
-                                    block,
-                                    mask,
-                                    source_minimum,
-                                    limits,
-                                )?;
-                                continue;
-                            }
-                            if matches!(block.id, 27 | 28 | 66) {
-                                let source_minimum = emission_minimum
-                                    .as_deref_mut()
-                                    .map_or(0, |minimum| minimum(block.id));
-                                rail::append(
-                                    &mut mesh,
-                                    [wx, i32::from(y), wz],
-                                    block,
-                                    source_minimum,
-                                    limits,
-                                )?;
-                                continue;
-                            }
-                            if block.id == 59 {
-                                let source_minimum = emission_minimum
-                                    .as_deref_mut()
-                                    .map_or(0, |minimum| minimum(block.id));
-                                crops::append(
-                                    &mut mesh,
-                                    [wx, i32::from(y), wz],
-                                    block,
-                                    source_minimum,
-                                    limits,
-                                )?;
-                                continue;
-                            }
-                            if block.id == 81 {
-                                let source_minimum = emission_minimum
-                                    .as_deref_mut()
-                                    .map_or(0, |minimum| minimum(block.id));
-                                for face in 0..6_u8 {
-                                    let (dx, dy, dz) = face_delta(face)?;
-                                    let neighbor =
-                                        self.block(wx + dx, i32::from(y) + dy, wz + dz)?;
-                                    let neighbor_above =
-                                        self.block(wx + dx, i32::from(y) + dy + 1, wz + dz)?.id;
-                                    if !cactus::is_visible(
-                                        face,
-                                        self.is_supported_cube(
-                                            neighbor.id,
-                                            neighbor.metadata,
-                                            neighbor_above,
-                                        ),
-                                    ) {
-                                        continue;
-                                    }
-                                    cactus::append_face(
+                                    let minimum =
+                                        emission_minimum.as_deref_mut().map_or(0, |f| f(block.id));
+                                    stairs::append(
                                         &mut mesh,
                                         [wx, i32::from(y), wz],
                                         block,
-                                        neighbor,
-                                        face,
-                                        source_minimum,
+                                        opaque,
+                                        minimum,
                                         limits,
                                     )?;
-                                }
-                                continue;
-                            }
-                            if block.id == 60 {
-                                let lit_block = self.render_light(wx, i32::from(y), wz)?;
-                                let source_minimum = emission_minimum
-                                    .as_deref_mut()
-                                    .map_or(0, |minimum| minimum(block.id));
-                                for face in 0..6_u8 {
-                                    let (dx, dy, dz) = face_delta(face)?;
-                                    let neighbor =
-                                        self.block(wx + dx, i32::from(y) + dy, wz + dz)?;
-                                    let neighbor_above =
-                                        self.block(wx + dx, i32::from(y) + dy + 1, wz + dz)?.id;
-                                    if !farmland::is_visible(
-                                        face,
-                                        self.is_supported_cube(
-                                            neighbor.id,
-                                            neighbor.metadata,
-                                            neighbor_above,
-                                        ),
-                                    ) {
-                                        continue;
-                                    }
-                                    farmland::append_face(
-                                        &mut mesh,
-                                        [wx, i32::from(y), wz],
-                                        lit_block,
-                                        neighbor,
-                                        face,
-                                        source_minimum,
-                                        limits,
-                                    )?;
-                                }
-                                continue;
-                            }
-                            if block.id == 78 {
-                                let source_minimum = emission_minimum
-                                    .as_deref_mut()
-                                    .map_or(0, |minimum| minimum(block.id));
-                                for face in 0..6_u8 {
-                                    let (dx, dy, dz) = face_delta(face)?;
-                                    let neighbor =
-                                        self.block(wx + dx, i32::from(y) + dy, wz + dz)?;
-                                    let neighbor_above =
-                                        self.block(wx + dx, i32::from(y) + dy + 1, wz + dz)?.id;
-                                    if !snow::is_visible(
-                                        face,
-                                        self.is_supported_cube(
-                                            neighbor.id,
-                                            neighbor.metadata,
-                                            neighbor_above,
-                                        ),
-                                    ) {
-                                        continue;
-                                    }
-                                    snow::append_face(
-                                        &mut mesh,
-                                        [wx, i32::from(y), wz],
-                                        block,
-                                        neighbor,
-                                        face,
-                                        source_minimum,
-                                        limits,
-                                    )?;
-                                }
-                                continue;
-                            }
-                            if block.id == 44 {
-                                let source_minimum = emission_minimum
-                                    .as_deref_mut()
-                                    .map_or(0, |minimum| minimum(block.id));
-                                for face in 0..6_u8 {
-                                    let (dx, dy, dz) = face_delta(face)?;
-                                    let neighbor =
-                                        self.block(wx + dx, i32::from(y) + dy, wz + dz)?;
-                                    let neighbor_above =
-                                        self.block(wx + dx, i32::from(y) + dy + 1, wz + dz)?.id;
-                                    if !slab::is_visible(
-                                        face,
-                                        neighbor.id,
-                                        self.is_supported_cube(
-                                            neighbor.id,
-                                            neighbor.metadata,
-                                            neighbor_above,
-                                        ),
-                                    ) {
-                                        continue;
-                                    }
-                                    slab::append_face(
-                                        &mut mesh,
-                                        [wx, i32::from(y), wz],
-                                        block,
-                                        neighbor,
-                                        face,
-                                        source_minimum,
-                                        limits,
-                                    )?;
-                                }
-                                continue;
-                            }
-                            if block.id == 31 {
-                                let source_minimum = emission_minimum
-                                    .as_deref_mut()
-                                    .map_or(0, |minimum| minimum(block.id));
-                                let color = if block.metadata == 0 {
-                                    [1.0; 3]
-                                } else if let Some(sample) = tint.as_deref_mut() {
-                                    let (tx, tz) = tall_grass_biome_coords(wx, i32::from(y), wz);
-                                    color_tint(sample(block.id, block.metadata, tx, tz))
-                                } else {
-                                    [1.0; 3]
-                                };
-                                plant::append_grass(
-                                    &mut mesh,
-                                    [wx, i32::from(y), wz],
-                                    block,
-                                    source_minimum,
-                                    color,
-                                    limits,
-                                )?;
-                                continue;
-                            }
-                            if matches!(block.id, 6 | 30 | 32 | 37..=40 | 83) {
-                                let source_minimum = emission_minimum
-                                    .as_deref_mut()
-                                    .map_or(0, |minimum| minimum(block.id));
-                                plant::append(
-                                    &mut mesh,
-                                    [wx, i32::from(y), wz],
-                                    block,
-                                    source_minimum,
-                                    limits,
-                                )?;
-                                continue;
-                            }
-                            if matches!(block.id, 50 | 75 | 76) {
-                                let source_minimum = emission_minimum
-                                    .as_deref_mut()
-                                    .map_or(0, |minimum| minimum(block.id));
-                                torch::append(
-                                    &mut mesh,
-                                    [wx, i32::from(y), wz],
-                                    block,
-                                    source_minimum,
-                                    limits,
-                                )?;
-                                continue;
-                            }
-                            let above_id = self.block(wx, i32::from(y) + 1, wz)?.id;
-                            let fancy_leaf = self.fancy_leaves && block.id == 18;
-                            let mapping = self.mapping_for(block.id, block.metadata, above_id);
-                            if !fancy_leaf && !mapping.is_some_and(BlockMapping::is_renderable_cube)
-                            {
-                                mesh.unsupported_blocks += 1;
-                                continue;
-                            }
-                            let block_tint = if let Some(sample) = tint.as_deref_mut() {
-                                if fancy_leaf || block.id == 2 {
-                                    Some(color_tint(sample(block.id, block.metadata, wx, wz)))
-                                } else {
-                                    None
-                                }
-                            } else {
-                                None
-                            };
-                            let source_minimum = emission_minimum
-                                .as_deref_mut()
-                                .map_or(0, |minimum| minimum(block.id));
-                            for face in 0..6_u8 {
-                                let (dx, dy, dz) = face_delta(face)?;
-                                let neighbor = self.block(wx + dx, i32::from(y) + dy, wz + dz)?;
-                                let lit_neighbor = if matches!(neighbor.id, 44 | 53 | 60 | 67) {
-                                    self.render_light(wx + dx, i32::from(y) + dy, wz + dz)?
-                                } else {
-                                    neighbor
-                                };
-                                let neighbor_above =
-                                    self.block(wx + dx, i32::from(y) + dy + 1, wz + dz)?.id;
-                                if !(self.fancy_leaves && neighbor.id == 18)
-                                    && self.is_supported_cube(
-                                        neighbor.id,
-                                        neighbor.metadata,
-                                        neighbor_above,
-                                    )
-                                {
                                     continue;
                                 }
-                                let tile = if fancy_leaf {
-                                    if block.metadata & 3 == 1 { 132 } else { 52 }
-                                } else {
-                                    mapping.expect("renderable mapping checked above").tiles
-                                        [usize::from(face)]
-                                };
-                                let top_grass = block.id == 2 && face == 1;
-                                let overlay_grass = tint.is_some()
-                                    && block.id == 2
-                                    && (2..=5).contains(&face)
-                                    && tile == 3;
-                                let face_tint = if fancy_leaf || top_grass {
-                                    block_tint.unwrap_or([1.0; 3])
-                                } else {
-                                    [1.0; 3]
-                                };
-                                if mesh.vertices.len().saturating_add(4) > vertex_limit
-                                    || mesh.indices.len().saturating_add(6) > index_limit
-                                {
-                                    return Err(ViewError::MeshLimitExceeded {
-                                        vertices: mesh.vertices.len() + 4,
-                                        indices: mesh.indices.len() + 6,
-                                    });
-                                }
-                                append_face_tinted(
-                                    &mut mesh,
-                                    [wx, i32::from(y), wz],
-                                    face,
-                                    tile,
-                                    lit_neighbor.block_light,
-                                    lit_neighbor.sky_light,
-                                    face_tint,
-                                    source_minimum,
-                                    false,
-                                )?;
-                                if overlay_grass {
-                                    if mesh.vertices.len().saturating_add(4) > vertex_limit
-                                        || mesh.indices.len().saturating_add(6) > index_limit
-                                    {
-                                        return Err(ViewError::MeshLimitExceeded {
-                                            vertices: mesh.vertices.len() + 4,
-                                            indices: mesh.indices.len() + 6,
-                                        });
-                                    }
-                                    append_face_tinted(
+                                BlockRenderClass::Special(BlockModel::Door, _) => {
+                                    let source_minimum = emission_minimum
+                                        .as_deref_mut()
+                                        .map_or(0, |minimum| minimum(block.id));
+                                    door::append(
                                         &mut mesh,
                                         [wx, i32::from(y), wz],
-                                        face,
-                                        38,
-                                        lit_neighbor.block_light,
-                                        lit_neighbor.sky_light,
-                                        block_tint.unwrap_or([1.0; 3]),
+                                        block,
                                         source_minimum,
-                                        true,
+                                        limits,
                                     )?;
+                                    continue;
+                                }
+                                BlockRenderClass::Special(BlockModel::PressurePlate, _) => {
+                                    let below = self.block(wx, i32::from(y) - 1, wz)?;
+                                    let below_above = self.block(wx, i32::from(y), wz)?.id;
+                                    let visible = !self.is_supported_cube(
+                                        below.id,
+                                        below.metadata,
+                                        below_above,
+                                    );
+                                    let source_minimum = emission_minimum
+                                        .as_deref_mut()
+                                        .map_or(0, |minimum| minimum(block.id));
+                                    pressure_plate::append(
+                                        &mut mesh,
+                                        [wx, i32::from(y), wz],
+                                        block,
+                                        below,
+                                        visible,
+                                        source_minimum,
+                                        limits,
+                                    )?;
+                                    continue;
+                                }
+                                BlockRenderClass::Special(BlockModel::Fence, _) => {
+                                    let mut mask = 0;
+                                    for (bit, dx, dz) in
+                                        [(1, -1, 0), (2, 1, 0), (4, 0, -1), (8, 0, 1)]
+                                    {
+                                        if self.block(wx + dx, i32::from(y), wz + dz)?.id == 85 {
+                                            mask |= bit;
+                                        }
+                                    }
+                                    let source_minimum = emission_minimum
+                                        .as_deref_mut()
+                                        .map_or(0, |minimum| minimum(block.id));
+                                    fence::append(
+                                        &mut mesh,
+                                        [wx, i32::from(y), wz],
+                                        block,
+                                        mask,
+                                        source_minimum,
+                                        limits,
+                                    )?;
+                                    continue;
+                                }
+                                BlockRenderClass::Special(BlockModel::Rail, _) => {
+                                    let source_minimum = emission_minimum
+                                        .as_deref_mut()
+                                        .map_or(0, |minimum| minimum(block.id));
+                                    rail::append(
+                                        &mut mesh,
+                                        [wx, i32::from(y), wz],
+                                        block,
+                                        source_minimum,
+                                        limits,
+                                    )?;
+                                    continue;
+                                }
+                                BlockRenderClass::Special(BlockModel::Crops, _) => {
+                                    let source_minimum = emission_minimum
+                                        .as_deref_mut()
+                                        .map_or(0, |minimum| minimum(block.id));
+                                    crops::append(
+                                        &mut mesh,
+                                        [wx, i32::from(y), wz],
+                                        block,
+                                        source_minimum,
+                                        limits,
+                                    )?;
+                                    continue;
+                                }
+                                BlockRenderClass::Special(BlockModel::Cactus, _) => {
+                                    let source_minimum = emission_minimum
+                                        .as_deref_mut()
+                                        .map_or(0, |minimum| minimum(block.id));
+                                    for face in 0..6_u8 {
+                                        let (dx, dy, dz) = face_delta(face)?;
+                                        let neighbor =
+                                            self.block(wx + dx, i32::from(y) + dy, wz + dz)?;
+                                        let neighbor_above =
+                                            self.block(wx + dx, i32::from(y) + dy + 1, wz + dz)?.id;
+                                        if !cactus::is_visible(
+                                            face,
+                                            self.is_supported_cube(
+                                                neighbor.id,
+                                                neighbor.metadata,
+                                                neighbor_above,
+                                            ),
+                                        ) {
+                                            continue;
+                                        }
+                                        cactus::append_face(
+                                            &mut mesh,
+                                            [wx, i32::from(y), wz],
+                                            block,
+                                            neighbor,
+                                            face,
+                                            source_minimum,
+                                            limits,
+                                        )?;
+                                    }
+                                    continue;
+                                }
+                                BlockRenderClass::Special(BlockModel::Farmland, _) => {
+                                    let lit_block = self.render_light(wx, i32::from(y), wz)?;
+                                    let source_minimum = emission_minimum
+                                        .as_deref_mut()
+                                        .map_or(0, |minimum| minimum(block.id));
+                                    for face in 0..6_u8 {
+                                        let (dx, dy, dz) = face_delta(face)?;
+                                        let neighbor =
+                                            self.block(wx + dx, i32::from(y) + dy, wz + dz)?;
+                                        let neighbor_above =
+                                            self.block(wx + dx, i32::from(y) + dy + 1, wz + dz)?.id;
+                                        if !farmland::is_visible(
+                                            face,
+                                            self.is_supported_cube(
+                                                neighbor.id,
+                                                neighbor.metadata,
+                                                neighbor_above,
+                                            ),
+                                        ) {
+                                            continue;
+                                        }
+                                        farmland::append_face(
+                                            &mut mesh,
+                                            [wx, i32::from(y), wz],
+                                            lit_block,
+                                            neighbor,
+                                            face,
+                                            source_minimum,
+                                            limits,
+                                        )?;
+                                    }
+                                    continue;
+                                }
+                                BlockRenderClass::Special(BlockModel::Snow, _) => {
+                                    let source_minimum = emission_minimum
+                                        .as_deref_mut()
+                                        .map_or(0, |minimum| minimum(block.id));
+                                    for face in 0..6_u8 {
+                                        let (dx, dy, dz) = face_delta(face)?;
+                                        let neighbor =
+                                            self.block(wx + dx, i32::from(y) + dy, wz + dz)?;
+                                        let neighbor_above =
+                                            self.block(wx + dx, i32::from(y) + dy + 1, wz + dz)?.id;
+                                        if !snow::is_visible(
+                                            face,
+                                            self.is_supported_cube(
+                                                neighbor.id,
+                                                neighbor.metadata,
+                                                neighbor_above,
+                                            ),
+                                        ) {
+                                            continue;
+                                        }
+                                        snow::append_face(
+                                            &mut mesh,
+                                            [wx, i32::from(y), wz],
+                                            block,
+                                            neighbor,
+                                            face,
+                                            source_minimum,
+                                            limits,
+                                        )?;
+                                    }
+                                    continue;
+                                }
+                                BlockRenderClass::Special(BlockModel::Slab, _) => {
+                                    let source_minimum = emission_minimum
+                                        .as_deref_mut()
+                                        .map_or(0, |minimum| minimum(block.id));
+                                    for face in 0..6_u8 {
+                                        let (dx, dy, dz) = face_delta(face)?;
+                                        let neighbor =
+                                            self.block(wx + dx, i32::from(y) + dy, wz + dz)?;
+                                        let neighbor_above =
+                                            self.block(wx + dx, i32::from(y) + dy + 1, wz + dz)?.id;
+                                        if !slab::is_visible(
+                                            face,
+                                            neighbor.id,
+                                            self.is_supported_cube(
+                                                neighbor.id,
+                                                neighbor.metadata,
+                                                neighbor_above,
+                                            ),
+                                        ) {
+                                            continue;
+                                        }
+                                        slab::append_face(
+                                            &mut mesh,
+                                            [wx, i32::from(y), wz],
+                                            block,
+                                            neighbor,
+                                            face,
+                                            source_minimum,
+                                            limits,
+                                        )?;
+                                    }
+                                    continue;
+                                }
+                                BlockRenderClass::Special(BlockModel::Torch, _) => {
+                                    let source_minimum = emission_minimum
+                                        .as_deref_mut()
+                                        .map_or(0, |minimum| minimum(block.id));
+                                    torch::append(
+                                        &mut mesh,
+                                        [wx, i32::from(y), wz],
+                                        block,
+                                        source_minimum,
+                                        limits,
+                                    )?;
+                                    continue;
+                                }
+                                BlockRenderClass::CrossPlant => {
+                                    if block.id == 31 {
+                                        let source_minimum = emission_minimum
+                                            .as_deref_mut()
+                                            .map_or(0, |minimum| minimum(block.id));
+                                        let color = if block.metadata == 0 {
+                                            [1.0; 3]
+                                        } else if let Some(sample) = tint.as_deref_mut() {
+                                            let (tx, tz) =
+                                                tall_grass_biome_coords(wx, i32::from(y), wz);
+                                            color_tint(sample(block.id, block.metadata, tx, tz))
+                                        } else {
+                                            [1.0; 3]
+                                        };
+                                        plant::append_grass(
+                                            &mut mesh,
+                                            [wx, i32::from(y), wz],
+                                            block,
+                                            source_minimum,
+                                            color,
+                                            limits,
+                                        )?;
+                                        continue;
+                                    }
+                                    let source_minimum = emission_minimum
+                                        .as_deref_mut()
+                                        .map_or(0, |minimum| minimum(block.id));
+                                    plant::append(
+                                        &mut mesh,
+                                        [wx, i32::from(y), wz],
+                                        block,
+                                        source_minimum,
+                                        limits,
+                                    )?;
+                                    continue;
+                                }
+                                BlockRenderClass::Special(BlockModel::Redstone, _) => {
+                                    let source_minimum = emission_minimum
+                                        .as_deref_mut()
+                                        .map_or(0, |minimum| minimum(block.id));
+                                    match redstone::render_at(
+                                        block.id,
+                                        block.metadata,
+                                        redstone::WireConnections::NONE,
+                                        [wx, i32::from(y), wz],
+                                    ) {
+                                        Ok(rendered) => {
+                                            let count = rendered.vertices.len();
+                                            if mesh.vertices.len().saturating_add(count)
+                                                > vertex_limit
+                                                || mesh.indices.len().saturating_add(count)
+                                                    > index_limit
+                                            {
+                                                return Err(ViewError::MeshLimitExceeded {
+                                                    vertices: mesh.vertices.len() + count,
+                                                    indices: mesh.indices.len() + count,
+                                                });
+                                            }
+                                            debug_assert_eq!(count % 6, 0, "redstone quads");
+                                            for vertex in rendered.vertices {
+                                                mesh.vertices.push(Vertex {
+                                                    position: vertex.position,
+                                                    uv: vertex.uv,
+                                                    block_light: block.block_light,
+                                                    sky_light: block.sky_light,
+                                                    minimum_light: source_minimum,
+                                                    shade: 1.0,
+                                                    tint: color_tint(vertex.color),
+                                                    tint_after_light: false,
+                                                });
+                                                mesh.indices.push((mesh.vertices.len() - 1) as u32);
+                                            }
+                                            mesh.visible_faces += count / 6;
+                                        }
+                                        Err(_) => {
+                                            // The redstone model returns no partial mesh:
+                                            // an invalid state is counted as unsupported.
+                                            mesh.unsupported_blocks += 1;
+                                        }
+                                    }
+                                    continue;
+                                }
+                                BlockRenderClass::FullCube => {
+                                    if block.id == 20 {
+                                        let source_minimum = emission_minimum
+                                            .as_deref_mut()
+                                            .map_or(0, |minimum| minimum(block.id));
+                                        for face in 0..6_u8 {
+                                            let (dx, dy, dz) = face_delta(face)?;
+                                            let neighbor =
+                                                self.block(wx + dx, i32::from(y) + dy, wz + dz)?;
+                                            let above = self
+                                                .block(wx + dx, i32::from(y) + dy + 1, wz + dz)?
+                                                .id;
+                                            if !glass_face_visible(
+                                                neighbor.id,
+                                                self.is_supported_cube(
+                                                    neighbor.id,
+                                                    neighbor.metadata,
+                                                    above,
+                                                ),
+                                            ) {
+                                                continue;
+                                            }
+                                            if mesh.vertices.len().saturating_add(4) > vertex_limit
+                                                || mesh.indices.len().saturating_add(6)
+                                                    > index_limit
+                                            {
+                                                return Err(ViewError::MeshLimitExceeded {
+                                                    vertices: mesh.vertices.len() + 4,
+                                                    indices: mesh.indices.len() + 6,
+                                                });
+                                            }
+                                            append_face_tinted(
+                                                &mut mesh,
+                                                [wx, i32::from(y), wz],
+                                                face,
+                                                49,
+                                                neighbor.block_light,
+                                                neighbor.sky_light,
+                                                [1.0; 3],
+                                                source_minimum,
+                                                false,
+                                            )?;
+                                        }
+                                        continue;
+                                    }
+                                    let above_id = self.block(wx, i32::from(y) + 1, wz)?.id;
+                                    let fancy_leaf = self.fancy_leaves && block.id == 18;
+                                    let mapping =
+                                        self.mapping_for(block.id, block.metadata, above_id);
+                                    if !fancy_leaf
+                                        && !mapping.is_some_and(BlockMapping::is_renderable_cube)
+                                    {
+                                        mesh.unsupported_blocks += 1;
+                                        continue;
+                                    }
+                                    let block_tint = if let Some(sample) = tint.as_deref_mut() {
+                                        if fancy_leaf || block.id == 2 {
+                                            Some(color_tint(sample(
+                                                block.id,
+                                                block.metadata,
+                                                wx,
+                                                wz,
+                                            )))
+                                        } else {
+                                            None
+                                        }
+                                    } else {
+                                        None
+                                    };
+                                    let source_minimum = emission_minimum
+                                        .as_deref_mut()
+                                        .map_or(0, |minimum| minimum(block.id));
+                                    for face in 0..6_u8 {
+                                        let (dx, dy, dz) = face_delta(face)?;
+                                        let neighbor =
+                                            self.block(wx + dx, i32::from(y) + dy, wz + dz)?;
+                                        let lit_neighbor =
+                                            if matches!(neighbor.id, 44 | 53 | 60 | 67) {
+                                                self.render_light(
+                                                    wx + dx,
+                                                    i32::from(y) + dy,
+                                                    wz + dz,
+                                                )?
+                                            } else {
+                                                neighbor
+                                            };
+                                        let neighbor_above =
+                                            self.block(wx + dx, i32::from(y) + dy + 1, wz + dz)?.id;
+                                        if !(self.fancy_leaves && neighbor.id == 18)
+                                            && self.is_supported_cube(
+                                                neighbor.id,
+                                                neighbor.metadata,
+                                                neighbor_above,
+                                            )
+                                        {
+                                            continue;
+                                        }
+                                        let tile = if fancy_leaf {
+                                            if block.metadata & 3 == 1 { 132 } else { 52 }
+                                        } else {
+                                            mapping.expect("renderable mapping checked above").tiles
+                                                [usize::from(face)]
+                                        };
+                                        let top_grass = block.id == 2 && face == 1;
+                                        let overlay_grass = tint.is_some()
+                                            && block.id == 2
+                                            && (2..=5).contains(&face)
+                                            && tile == 3;
+                                        let face_tint = if fancy_leaf || top_grass {
+                                            block_tint.unwrap_or([1.0; 3])
+                                        } else {
+                                            [1.0; 3]
+                                        };
+                                        if mesh.vertices.len().saturating_add(4) > vertex_limit
+                                            || mesh.indices.len().saturating_add(6) > index_limit
+                                        {
+                                            return Err(ViewError::MeshLimitExceeded {
+                                                vertices: mesh.vertices.len() + 4,
+                                                indices: mesh.indices.len() + 6,
+                                            });
+                                        }
+                                        append_face_tinted(
+                                            &mut mesh,
+                                            [wx, i32::from(y), wz],
+                                            face,
+                                            tile,
+                                            lit_neighbor.block_light,
+                                            lit_neighbor.sky_light,
+                                            face_tint,
+                                            source_minimum,
+                                            false,
+                                        )?;
+                                        if overlay_grass {
+                                            if mesh.vertices.len().saturating_add(4) > vertex_limit
+                                                || mesh.indices.len().saturating_add(6)
+                                                    > index_limit
+                                            {
+                                                return Err(ViewError::MeshLimitExceeded {
+                                                    vertices: mesh.vertices.len() + 4,
+                                                    indices: mesh.indices.len() + 6,
+                                                });
+                                            }
+                                            append_face_tinted(
+                                                &mut mesh,
+                                                [wx, i32::from(y), wz],
+                                                face,
+                                                38,
+                                                lit_neighbor.block_light,
+                                                lit_neighbor.sky_light,
+                                                block_tint.unwrap_or([1.0; 3]),
+                                                source_minimum,
+                                                true,
+                                            )?;
+                                        }
+                                    }
                                 }
                             }
                         }

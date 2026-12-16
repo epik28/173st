@@ -856,7 +856,9 @@ fn emission_minimum_is_source_block_value_on_base_and_overlay_vertices() {
 fn scene_sends_lava_to_depth_writing_opaque_pass_and_water_to_translucent() {
     let scene = blocks_scene(&[(0, 64, 0, 10, 0), (2, 64, 0, 9, 0)], vec![]);
     let solid = scene.mesh(MeshLimits::default()).unwrap();
-    let water = scene.fluid_mesh(MeshLimits::default()).unwrap();
+    let fluid = scene.fluid_mesh(MeshLimits::default()).unwrap();
+    // Lava keeps its accepted depth-writing opaque path: only lava is in the
+    // solid mesh, with the lava UV window and the source emission minimum.
     assert!(!solid.vertices.is_empty());
     assert!(
         solid
@@ -864,8 +866,10 @@ fn scene_sends_lava_to_depth_writing_opaque_pass_and_water_to_translucent() {
             .iter()
             .all(|v| v.uv[1] >= 0.875 && v.minimum_light == 15)
     );
-    assert!(!water.vertices.is_empty());
-    assert!(water.vertices.iter().all(|v| v.uv[1] < 0.875));
+    // The fluid pass now routes both families through `fluid::mesh`, so it
+    // carries water (translucent) and the same lava geometry as well.
+    assert!(fluid.vertices.iter().any(|v| v.uv[1] < 0.875));
+    assert!(fluid.vertices.iter().any(|v| v.uv[1] >= 0.875));
     assert_eq!(solid.unsupported_blocks, 0);
 }
 

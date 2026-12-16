@@ -5,6 +5,7 @@ use crate::*;
 mod atlas;
 mod camera;
 mod mesh;
+mod registry;
 mod scene;
 mod vertex;
 
