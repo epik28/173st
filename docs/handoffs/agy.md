@@ -1,5 +1,103 @@
 # Отчёт Gemini / agy
 
+## UI-PIXEL-PARITY-001-A01 (2026-12-16)
+
+- Задача: `UI-PIXEL-PARITY-001-A01` (in-game GUI scale из закреплённой
+  настройки). Worktree `/home/andrew/173st/ui-pixel-a01`, ветка
+  `agents/ui-pixel-a01`, база `7b361546a7faac4355776c738d88f0ae7fb6602f`.
+  Модель SubQ Savant 1.4 Free (opencode), без делегирования. Чужие
+  worktree/refs/status не трогались; `config/local.toml` присутствует.
+- **SHA коммита с кодом/тестами: `0f40618c7cbff6859c2eba5d750c9a5e641a9c6c`**
+  (`UI-PIXEL-PARITY-001-A01: in-game GUI scale from the pinned setting`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится из HEAD.
+- Прочитаны полностью: `docs/tasks/UI-PIXEL-PARITY-001.md` (секция A01),
+  handoff `UI-PIXEL-PARITY-001-C01` (`git show d98277f:docs/handoffs/codex.md`,
+  т.к. C01-коммит `5c9360b`/handoff `d98277f` живут на ветке
+  `agents/ui-pixel-parity-c01`, а handoff-коммит не входит в базу этого
+  worktree), `AGENTS.md`, `docs/workflow.md`.
+
+### Файлы
+
+- `crates/beta-viewer/src/hud.rs` — `gui_scale_with_setting` + unit-тесты.
+- `crates/beta-viewer/src/main.rs` — поле `App::gui_scale_setting`.
+- `crates/beta-viewer/src/scene_loader.rs` — параметр `load_world_app` и
+  инициализация поля.
+- `crates/beta-viewer/src/client.rs` — передача `Client::gui_scale_setting`
+  в оба вызова `load_world_app` (selected/create world).
+- `crates/beta-viewer/src/frame.rs` — все 20 HUD/container call sites scale.
+- `crates/beta-viewer/src/input.rs` — один click-hit-test call site.
+- этот handoff.
+
+### Почему файлов больше, чем в карточке
+
+Карточка §8 называет `hud.rs`, `main.rs`, unit-тесты; это состояние до
+`MODULARIZE-001`. В текущем дереве `main.rs` — только crate root (347 строк):
+`App` определён там, но кадр/HUD и экраны контейнеров живут в `frame.rs`,
+ввод — в `input.rs`, `App` создаётся в `scene_loader.rs`, а `Client` (который
+уже читает `guiScale` из options.txt/`BETA_MENU_GUI_SCALE`) вызывает loader в
+`client.rs`. Все изменения остались внутри `crates/beta-viewer/src/`
+(владелец A01 по шапке карточки, строка 6); поведение вне GUI scale не
+менялось.
+
+### Что сделано
+
+- `hud::gui_scale_with_setting(width, height, setting)` повторяет native `qq`
+  точно: при `setting == 0` — прежнее auto-поведение (`gui_scale`, цикл с
+  потолком 1000); иначе цикл `while scale < setting && width/(scale+1) >= 320
+  && height/(scale+1) >= 240`, то есть fixed setting является верхней границей
+  и урезается тем же циклом, а не форсируется. `gui_scale(w,h)` не изменился
+  для существующих callers (auto).
+- `kv.A guiScale` уже читается в `main.rs` (`configured_gui_scale`:
+  `BETA_MENU_GUI_SCALE` либо `guiScale:` из options.txt, 0..3) и хранится в
+  `Client::gui_scale_setting`; теперь он передаётся в `load_world_app` и лежит
+  в `App::gui_scale_setting`. HUD, hotbar, hearts/bubbles/armor, inventory,
+  crafting table, furnace, cursor, durability, counts и click-hit-test берут
+  scale через `gui_scale_with_setting` вместо auto. При setting 0 результат
+  побитово прежний.
+- 5 новых unit-тестов: закреплённые профили `854x480/GUI1 → 1`,
+  `1280x720/GUI3 → 3`, `1024x768/GUI2 → 2` и cap `854x480/GUI3 → 2`; auto
+  (`setting 0`) равен `gui_scale` на матрице размеров, включая 0 и huge;
+  `setting 1..=3` равен `min(auto, setting)` на матрице; zero/huge viewport;
+  cross-check `client_ui/layout.tsv`: `options_title` x совпадает с
+  `(width.div_ceil(scale)/2)*scale` для 854x480/GUI1 и 1024x768/GUI2
+  (у 1024x768 auto дал бы title x=513, фикстура пинит 512 — значит в layout
+  попадает именно setting 2).
+
+### Команды и результаты (все в `/home/andrew/173st/ui-pixel-a01`)
+
+```text
+cargo test --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0 (608 passed, 0 failed; hud::tests включают 8 gui_scale-тестов)
+cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+git diff --check
+  → PASS, exit 0
+```
+
+Полный `tools/check.py` по карточке намеренно не запускался. Парный GUI1
+прогон не выполнялся: это C02.
+
+### Ограничения
+
+- Это unit/integration-уровень Rust: пиксельный паритет не заявляется, GUI1-пара
+  854x480 native/Rust ещё не снималась (C02).
+- `tools/viewer_smoke.py` пока сам считает `ingame_gui_scale` как auto
+  (`ingame_gui_scale_source` явно это пишет); его переключение на закреплённую
+  настройку — файл C02/Codex, не A01. Rust-сторона теперь использует setting.
+- Покрыты только en_US и закреплённые профили; поведение при guiScale > 3 не
+  заявлено (kv допускает только 0..3).
+- `load_world_app` получил 8-й аргумент и `#[allow(clippy::too_many_arguments)]`
+  (в кодовой базе такой allow уже используется в других модулях).
+
+### Следующий шаг
+
+C02: обновить `viewer_smoke.py` на закреплённый `ingame_gui_scale` из
+`BETA_MENU_GUI_SCALE`, снять пару 854x480/GUI1 и 1280x720/GUI3, прогнать v2
+comparator и записать pixel report/verdict. Координатору: принять
+`0f40618c7cbff6859c2eba5d750c9a5e641a9c6c` и этот handoff.
+
 ## LIGHT-BATCH-001 (2026-12-16)
 
 - Задача: LIGHT-BATCH-001 (аддитивный пакетный relight без полного клона
