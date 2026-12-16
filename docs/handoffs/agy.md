@@ -104,6 +104,131 @@ cargo clippy --locked --offline -p beta-view -p beta-viewer --all-targets -- -D 
   → PASS, exit 0
 cargo fmt --all -- --check
   → PASS, exit 0
+## PRESENT-010 (C01 + A01) — dispenser GUI (`gq`/`sh`) audit и экран (эта сессия)
+
+- Задача: `PRESENT-010`, назначение объединяет `PRESENT-010-C01` (native audit) и
+  `PRESENT-010-A01` (Rust). C02 не выполнялся; Xvfb/GPU smoke не запускался.
+  Worktree `/home/andrew/173st/present010-a01`, ветка `agents/present010-a01`,
+  база `89fc711`. Модель SubQ Savant 1.4 Free (opencode), без делегирования.
+  Чужие worktree/refs/status не трогались; `docs/tasks/status/agy.json` не менялся.
+  `config/local.toml` присутствует; JAR только читался.
+- Прочитаны целиком: `docs/tasks/PRESENT-010.md`, `docs/tasks/PRESENT-005.md`,
+  `AGENTS.md`, `docs/workflow.md`, `docs/parity-testing.md`,
+  `docs/handoffs/agy.md`; байткод `gq/sh/az/id/da/dw/gp/lw/ix/gs/iz/ob/dc/
+  Minecraft/xq/sj/ji/ub` сверялся `javap -p -s -c` из закреплённого JAR.
+- **SHA коммита с кодом/тестами/фикстурами: `db40ca0`**
+  (`PRESENT-010: dispenser GUI native audit and screen`). Этот handoff
+  фиксируется следующим коммитом; его SHA выводится из HEAD.
+- Исходный мир/сохранение пользователя не открывались и не менялись: читался
+  только client JAR; никакой записи в мир не было.
+
+### Отступление о владении
+
+Карточка/назначение называет `main.rs` «hotspot маршрутизации», `redstone_runtime.rs`
+и «items atlas path». В этом дереве `main.rs` содержит только объявления модулей и
+структуру `App`, а реальная проводка контейнерных экранов живёт в
+`frame.rs`/`input.rs`/`interact.rs`/`scene_loader.rs`, атласы грузятся в
+`hud.rs` и биндятся в `init.rs`/`gpu.rs`. Поэтому минимальные правки сделаны в
+этих файлах-эквивалентах, по образцу уже принятого chest-пути; `redstone_runtime.rs`
+менять не понадобилось — он уже публикует `dispenser_items`/`set_dispenser_items`.
+`main.rs` изменён минимально: `mod dispenser_screen;`, поле `trap_atlas` и поле
+`dispenser_screen`.
+
+### Файлы
+
+- `tools/oracle/src/DispenserGuiOracle.java` (новый) — headless-оракул: настоящие
+  `sh`/`gq` над настоящими `az`/`ix`, реальные `dw.a(IIZLgs)` клики и
+  `dw.a(Lgs)` закрытие; player-stub `gs` (Unsafe) записывает вызов `gs.a(iz)`.
+- `tools/oracle/dispenser_gui_audit.py` (новый) — строгий verifier: JAR/class/
+  resource-хеши, `javap` evidence и дескрипторы, два побайтово одинаковых JVM-прогона,
+  строгий разбор `slots.tsv`/`layout.tsv`/`behavior.tsv`, пересчёт 45 слотов из
+  байткода, сверка `audit.json`/`provenance.md`, `--write` только после двух
+  идентичных прогонов.
+- `tests/fixtures/dispenser_gui/{slots.tsv,layout.tsv,behavior.tsv,audit.json,
+  provenance.md}` (новые) — только числовые/хешевые факты, без PNG/JAR.
+- `tests/python/test_dispenser_gui_audit.py` (новый) — 36 тестов: пины, строгий
+  парсинг и mutation-guards (заголовки, лишние/дублирующиеся/переставленные строки,
+  неверные координаты/UV/якоря/стеки/сценарии, мутации audit.json и provenance,
+  недетерминированный второй прогон, live round-trip).
+- `crates/beta-viewer/src/dispenser_screen.rs` (новый) — layout 176x166,
+  45 слотов, `DispenserView` (9 слотов + cursor, обычные/shift-клики, атомарные
+  отказы), `DispenserScreen` (open/close/key/focus), вершины панели/предметов/
+  прочности/cursor и 16 unit-тестов, включая replay `behavior.tsv`.
+- `crates/beta-viewer/src/hud.rs` — `TRAP_SIZE`/`TRAP_SHA256`,
+  `load_trap_atlas` и resource-тест (аддитивно).
+- `crates/beta-viewer/src/main.rs` — `mod dispenser_screen;`, поля
+  `trap_atlas` и `dispenser_screen` (минимум).
+- `crates/beta-viewer/src/scene_loader.rs` — загрузка `trap_atlas` и инициализация
+  поля (3 строки).
+- `crates/beta-viewer/src/gpu.rs`, `init.rs` — новый `trap_bind` для
+  `/gui/trap.png` (аддитивно, рядом с chest).
+- `crates/beta-viewer/src/frame.rs` — отрисовка панели/предметов/cursor/
+  прочности dispenser-экрана, guard'ы HUD/mining/controls (минимальные ветки).
+- `crates/beta-viewer/src/input.rs` — mouse/key/scroll/focus-ветки и guard'ы
+  (по образцу chest).
+- `crates/beta-viewer/src/interact.rs` — открытие экрана из
+  dispenser right-click/redstone-click (`dispenser_open_target`, release capture).
+- этот handoff.
+
+### C01 — что доказано нативной фикстурой
+
+- `gq`/`sh`/`az` классы и `/gui/trap.png` (sha256 `077b4356…bf64a`, 2121 байт,
+  256x256) закреплены хешами; JAR `af1fa04b…db4c`, размер 1465375.
+- Панель: `gq` blit `/gui/trap.png` `(0,0,176,166)`; `xSize=176`, `iSize=166`,
+  `allow_user_input=0`; заголовки `Dispenser` `(60,6)` (константа) и
+  `Inventory` `(8,72)` (`i-96+2`, из `ix.c()`).
+- Слоты `sh` (45): dispenser `0..8` `(62+18c,17+18r)`, player main `9..35`
+  `(8+18c,84+18r)`, hotbar `36..44` `(8+18c,142)`; hitbox `id.a(gp,II)Z` —
+  `[slot-1,slot+17)` 18x18.
+- Поведение: `xq.a(...)` → `gs.a(az)` → `dc.a(az)` → `new gq(inventory,tile)` →
+  `Minecraft.a(screen)`; close: `id.a(CI)` (Escape/инвентарь) → `dc.r()` →
+  `gs.r()` + `Minecraft.a(null)` → `id.h()` → `ob.a(windowId,player)` →
+  `dw.a(gs)`: cursor через `ix.i()`, вызов `gs.a(iz)` (нативный drop в мир) и
+  `ix.b(null)`.
+- `az.c()` = `Trap` (имя тайла), `az.a()` = 9; `sh.b(gs)` = `az.a_(gs)`
+  (пин байткодом: distance-проверке нужен мир).
+- 10 behavior-сценариев нативно исполнены: left/right move, split, merge до 64,
+  swap, full stack, tool damage, slot mapping `9→9`/`36→0`, outside `-999`
+  drop, close drop.
+
+### A01 — что сделано
+
+- Экран реализован по принятому container-паттерну: layout/слоты из C01,
+  panel-V вершины одним blit'ом `/gui/trap.png`, иконки/счётчики/прочность/cursor
+  через существующие `inventory_screen` helpers; неподдержанные identity не
+  подменяются.
+- 9 слотов диспенсера живут в in-memory side table redstone-runtime
+  (`dispenser_items`), открытие читает её, закрытие/focus-loss коммитит обратно.
+- Клики: обычные (left/right, split, merge, swap) и shift-transfer между
+  инвентарём игрока и 9 слотами. Невалидный индекс/стек отклоняется атомарно:
+  состояние view и инвентаря не меняется.
+- Закрытие: cursor возвращается в инвентарь через `Inventory::insert`;
+  при полном инвентаре экран остаётся открытым с cursor (no-loss policy;
+  нативный drop в мир явно не заявляется).
+- Открытие: right-click по блоку 23 через принятый redstone-click path
+  (`outcome.handled`), с release capture; закрытие по E/Escape возвращает
+  capture как chest-путь.
+
+### Команды и результаты (все в `/home/andrew/173st/present010-a01`)
+
+```text
+python3 tools/oracle/dispenser_gui_audit.py --jar ../.local/minecraft/client-b1.7.3.jar
+  → PASS, exit 0 (45 slots, 4 layout rows, 10 behavior scenarios, два
+    идентичных JVM-прогона; slots.tsv cf23b831…9acf5, layout.tsv e543b67c…07aad2,
+    behavior.tsv 425d34b2…38bc75, audit.json e6e0af94…7ff2)
+python3 -m unittest tests.python.test_dispenser_gui_audit -v
+  → PASS: Ran 36 tests … OK
+cargo test --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0 (lib 210 passed / 0 failed; bin 384 passed / 0 failed /
+    3 ignored, включая 16 dispenser_screen тестов; все integration/example
+    targets ok, 0 failed)
+cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+python3 tools/check.py
+  → PASS, exit 0 («Workspace checks passed»; python discover 938 tests,
+    OK (skipped=62); workspace check/clippy/test/doc все ok)
 git diff --check
   → PASS, exit 0
 ```
@@ -140,6 +265,34 @@ C02: принять `698f6057445a97f6b5190adc9ccba0e9d16aa941` и этот hando
 повторить `--v2`, unittest, `cargo test -p beta-view -p beta-viewer
 --all-targets`, clippy, fmt, `python3 tools/check.py`, `git diff --check` на
 чистом дереве и сверить неизменность v1-корпуса.
+### Ограничения
+
+- Нет GPU/pixel proof: dispenser-экран не снимался под Xvfb; проверены unit-тесты,
+  отрисовка вершин и компиляция. Численная проверка layout/состояний, не пиксельная.
+- Нет world tile entity: 9 слотов диспенсера живут только в памяти redstone-runtime
+  и теряются при выходе; сохранение мира не меняется.
+- Нативный close дропает cursor в мир; viewer возвращает его в инвентарь или
+  оставляет экран открытым при полном инвентаре. Это принятая no-loss policy,
+  а не нативное поведение.
+- Заголовки `Dispenser`/`Inventory`, hover-highlight, tooltips и тёмный градиент
+  не рисуются (нет container-текст-рендерера).
+- Shift-transfer порядок упрощён до «merge, затем первый пустой» (main 9..35,
+  затем hotbar 0..8); точный нативный двухпроходный порядок с main/hotbar swap
+  не заявляется. Shift с cursor отклоняется.
+- `sh.b(gs)` закреплён только байткодом: distance-проверка требует мир, который
+  headless-оракул не создаёт.
+- Проверялся только закреплённый client JAR, Linux/amd64, JDK 17.
+- `docs/tasks/status/agy.json` не обновлялся: файл вне владения A01.
+
+### Следующий шаг
+
+C02 (координатор): принять `db40ca0` и этот handoff, повторить
+`python3 tools/oracle/dispenser_gui_audit.py --jar ../.local/minecraft/client-b1.7.3.jar`,
+`python3 -m unittest tests.python.test_dispenser_gui_audit -v`,
+`cargo test --locked --offline -p beta-viewer --all-targets`,
+`cargo clippy … -D warnings`, `cargo fmt --all -- --check`,
+`python3 tools/check.py`, `git diff --check`; при наличии мира с диспенсером и
+Xvfb — smoke: открыть экран right-click'ом, перенести стек, закрыть с cursor.
 
 ## WORLDGEN-EXT-001-A01 — LargeBiomes (`ay`/`jd`) в beta-core и ext-режим probe (эта сессия)
 
