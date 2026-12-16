@@ -1,0 +1,9 @@
+#HUD_P4D_ITEM_NAME 1 af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+#geometry logical (w,h) slot s: x=w/2-90+20*s+2; y=h-19; anchor=(x+8,y+12); pinned w=320 h=240 s=0 -> x=72 y=221
+#provenance bytecode-derived from uq.a(IIIF)V offsets 0..155 with partial=0.0f; NOT a native execution
+#row time partial_bits anim_bits pushed factor_bits scale_x_bits scale_y_bits anchor_x_bits anchor_y_bits
+0	00000000	00000000	0	-	-	-	42a00000	43690000
+10	00000000	41200000	1	40400000	3eaaaaab	40000000	42a00000	43690000
+20	00000000	41a00000	1	40a00000	3e4ccccd	40400000	42a00000	43690000
+30	00000000	41f00000	1	40e00000	3e124925	40800000	42a00000	43690000
+40	00000000	42200000	1	41100000	3de38e39	40a00000	42a00000	43690000

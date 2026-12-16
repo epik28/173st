@@ -1,0 +1,213 @@
+{
+  "schema_version": 1,
+  "suite": "hud_p4d",
+  "task": "PRESENT-006-C01",
+  "reference": {
+    "jar": "../.local/minecraft/client-b1.7.3.jar",
+    "jar_sha256": "af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c",
+    "jar_size": 1465375,
+    "jar_source": "PrismLauncher local cache; verified against local Prism metadata",
+    "classes": {
+      "uq": {
+        "entry": "uq.class",
+        "sha256": "b4b61c370315e1ed95b42a24a01112afd7c2d44e387e48adc5e801edd4578f12",
+        "source_file": "SourceFile",
+        "hash_source": "reused from tests/fixtures/hud_overlay/audit.json (PRESENT-004-C01)",
+        "super": "ub"
+      },
+      "ub": {
+        "entry": "ub.class",
+        "sha256": "b06f1cd573e3564c3b6405828a6654218bb9807c694f5a45acaca70f59efb670",
+        "source_file": "SourceFile",
+        "hash_source": "reused from tests/fixtures/hud_overlay/audit.json (PRESENT-004-C01)"
+      },
+      "Minecraft": {
+        "entry": "net/minecraft/client/Minecraft.class",
+        "sha256": "db99df969e5f30d01ad4424a4d63d3b1f4a11832055dd291e65d476cfa4c38b3",
+        "source_file": "SourceFile",
+        "hash_source": "reused from tests/fixtures/hud_overlay/audit.json (PRESENT-004-C01)"
+      },
+      "sj": {
+        "entry": "sj.class",
+        "sha256": "c1bec862504ca9b390810ac6eb4e3401032614bf24560757ffb11533ddb66ad3",
+        "source_file": "SourceFile",
+        "hash_source": "computed from the pinned client JAR for PRESENT-006-C01"
+      },
+      "bb": {
+        "entry": "bb.class",
+        "sha256": "696e7e8a848ebdbc92979be779b42ab87c39b91fd9ec6b6f7a239a8dc4a792b6",
+        "source_file": "SourceFile",
+        "hash_source": "computed from the pinned client JAR for PRESENT-006-C01"
+      },
+      "uu": {
+        "entry": "uu.class",
+        "sha256": "caeaf354357d66fc168c7f03bf62bb6c6a1fe459e9be6b537d4d5d1efabd0845",
+        "source_file": "SourceFile",
+        "hash_source": "reused from tests/fixtures/hud_overlay/audit.json (PRESENT-004-C01)"
+      },
+      "dc": {
+        "entry": "dc.class",
+        "sha256": "87b04c4731fa66be8a3c6a969d2c5e434b91aa24ab81be0e45906cbc8ed29493",
+        "source_file": "SourceFile",
+        "hash_source": "computed from the pinned client JAR for PRESENT-006-C01",
+        "super": "gs"
+      },
+      "gs": {
+        "entry": "gs.class",
+        "sha256": "52e2d97748d9a306703e018822fece7d0ef9ca8ddf3448a1d0e568f2fbe29202",
+        "source_file": "SourceFile",
+        "hash_source": "computed from the pinned client JAR for PRESENT-006-C01"
+      }
+    },
+    "supporting_classes": {
+      "ak": {
+        "entry": "ak.class",
+        "sha256": "8e393149f4893f19e06508be0a54761538b267f1c4ec5364b02589175b42df62",
+        "source_file": "SourceFile",
+        "role": "Block class of uu.bf; ak.bm is the terrain tile index",
+        "hash_source": "computed from the pinned client JAR for PRESENT-006-C01"
+      },
+      "ix": {
+        "entry": "ix.class",
+        "sha256": "03eb35aef64c71087942c5dc8b2849e9b47e9482c97be825895cfc2149b8e009",
+        "source_file": "SourceFile",
+        "role": "Inventory; ix.a is the hotbar ItemStack array",
+        "hash_source": "reused from tests/fixtures/hud_overlay/audit.json (PRESENT-004-C01)"
+      },
+      "iz": {
+        "entry": "iz.class",
+        "sha256": "3e8a07bf8c43729c8367bab454af876e698505620f230e012432c04e3828d6d6",
+        "source_file": "SourceFile",
+        "role": "ItemStack; iz.b is the popup animation counter",
+        "hash_source": "reused from tests/fixtures/hud_overlay/audit.json (PRESENT-004-C01)"
+      }
+    }
+  },
+  "overlays": {
+    "portal": {
+      "method": "b",
+      "descriptor": "(FII)V",
+      "alpha_rule": "f<1 ? ((f*f)*(f*f))*0.8f+0.2f : f, every step rounded to f32",
+      "color": "1,1,1,f",
+      "blend": [
+        770,
+        771
+      ],
+      "depth_test": false,
+      "depth_mask": false,
+      "texture": "/terrain.png",
+      "uv": "u0=(bf.bm%16)/16.0f; v0=(bf.bm/16)/16.0f; u1=(bf.bm%16+1)/16.0f; v1=(bf.bm/16+1)/16.0f",
+      "uv_source": "uu.bf (ak) terrain tile index ak.bm",
+      "quad_corners": [
+        "(0,height)",
+        "(width,height)",
+        "(width,0)",
+        "(0,0)"
+      ],
+      "quad_z": -90.0
+    },
+    "sleep_tint": {
+      "gate": "dc.P() > 0",
+      "driver": "dc.P() -> gs.P() -> gs.a (SleepTimer)",
+      "card_label": "the draft calls this a damage/health tint; the pinned bytecode reads the sleep timer, and no health/prev-health field is used",
+      "factor": "f=(float)t/100.0f; if(f>1)f=1.0f-(float)(t-100)/10.0f",
+      "alpha": "(int)(220.0f*f), Java f2i truncation",
+      "color": "(alpha<<24)|1052704 (RGB 0x101020)",
+      "rect": "ub.a(0, 0, width, height, color), blend (770,771)"
+    },
+    "item_name": {
+      "method": "a",
+      "descriptor": "(IIIF)V",
+      "slot": "ix.a[i], skipped when null",
+      "animation": "anim=(float)iz.b-partial",
+      "position": "x=width/2-90+20*slot+2; y=height-19; translate=(x+8,y+12); translate back after scaling",
+      "scale": "if(anim>0){factor=1.0f+anim/5.0f; scale=(1.0f/factor,(factor+1.0f)/2.0f,1.0f)}",
+      "draw": "bb.a(sj,ji,iz,x,y) then bb.b(sj,ji,iz,x,y)"
+    }
+  },
+  "bytecode_evidence": {
+    "uq": {
+      "class_header": "public class uq extends ub {",
+      "render_method": "  public void a(float, boolean, int, int);\n    descriptor: (FZII)V",
+      "portal_method": "  private void b(float, int, int);\n    descriptor: (FII)V",
+      "item_name_method": "  private void a(int, int, int, float);\n    descriptor: (IIIF)V",
+      "portal_call_site": "     150: aload_0\n     151: getfield      #129                // Field g:Lnet/minecraft/client/Minecraft;\n     154: getfield      #115                // Field net/minecraft/client/Minecraft.h:Ldc;\n     157: getfield      #93                 // Field dc.C:F\n     160: aload_0\n     161: getfield      #129                // Field g:Lnet/minecraft/client/Minecraft;\n     164: getfield      #115                // Field net/minecraft/client/Minecraft.h:Ldc;\n     167: getfield      #92                 // Field dc.B:F\n     170: aload_0\n     171: getfield      #129                // Field g:Lnet/minecraft/client/Minecraft;\n     174: getfield      #115                // Field net/minecraft/client/Minecraft.h:Ldc;\n     177: getfield      #93                 // Field dc.C:F\n     180: fsub\n     181: fload_1\n     182: fmul\n     183: fadd\n     184: fstore        10\n     186: fload         10\n     188: fconst_0\n     189: fcmpl\n     190: ifle          203\n     193: aload_0\n     194: fload         10\n     196: iload         6\n     198: iload         7\n     200: invokespecial #205                // Method b:(FII)V",
+      "item_name_call_site": "     974: iload         15\n     976: bipush        9\n     978: if_icmpge     1024\n     981: iload         6\n     983: iconst_2\n     984: idiv\n     985: bipush        90\n     987: isub\n     988: iload         15\n     990: bipush        20\n     992: imul\n     993: iadd\n     994: iconst_2\n     995: iadd\n     996: istore        16\n     998: iload         7\n    1000: bipush        16\n    1002: isub\n    1003: iconst_3\n    1004: isub\n    1005: istore        17\n    1007: aload_0\n    1008: iload         15\n    1010: iload         16\n    1012: iload         17\n    1014: fload_1\n    1015: invokespecial #202                // Method a:(IIIF)V\n    1018: iinc          15, 1\n    1021: goto          974",
+      "sleep_tint_window": "    1032: aload_0\n    1033: getfield      #129                // Field g:Lnet/minecraft/client/Minecraft;\n    1036: getfield      #115                // Field net/minecraft/client/Minecraft.h:Ldc;\n    1039: invokevirtual #141                // Method dc.P:()I\n    1042: ifle          1135\n    1045: sipush        2929\n    1048: invokestatic  #182                // Method org/lwjgl/opengl/GL11.glDisable:(I)V\n    1051: sipush        3008\n    1054: invokestatic  #182                // Method org/lwjgl/opengl/GL11.glDisable:(I)V\n    1057: aload_0\n    1058: getfield      #129                // Field g:Lnet/minecraft/client/Minecraft;\n    1061: getfield      #115                // Field net/minecraft/client/Minecraft.h:Ldc;\n    1064: invokevirtual #141                // Method dc.P:()I\n    1067: istore        15\n    1069: iload         15\n    1071: i2f\n    1072: ldc           #18                 // float 100.0f\n    1074: fdiv\n    1075: fstore        16\n    1077: fload         16\n    1079: fconst_1\n    1080: fcmpl\n    1081: ifle          1097\n    1084: fconst_1\n    1085: iload         15\n    1087: bipush        100\n    1089: isub\n    1090: i2f\n    1091: ldc           #13                 // float 10.0f\n    1093: fdiv\n    1094: fsub\n    1095: fstore        16\n    1097: ldc           #20                 // float 220.0f\n    1099: fload         16\n    1101: fmul\n    1102: f2i\n    1103: bipush        24\n    1105: ishl\n    1106: ldc           #3                  // int 1052704\n    1108: ior\n    1109: istore        17\n    1111: aload_0\n    1112: iconst_0\n    1113: iconst_0\n    1114: iload         6\n    1116: iload         7\n    1118: iload         17\n    1120: invokevirtual #203                // Method a:(IIIII)V\n    1123: sipush        3008\n    1126: invokestatic  #183                // Method org/lwjgl/opengl/GL11.glEnable:(I)V\n    1129: sipush        2929\n    1132: invokestatic  #183                // Method org/lwjgl/opengl/GL11.glEnable:(I)V",
+      "portal_alpha": "       0: fload_1\n       1: fconst_1\n       2: fcmpg\n       3: ifge          22\n       6: fload_1\n       7: fload_1\n       8: fmul\n       9: fstore_1\n      10: fload_1\n      11: fload_1\n      12: fmul\n      13: fstore_1\n      14: fload_1\n      15: ldc           #10                 // float 0.8f\n      17: fmul\n      18: ldc           #7                  // float 0.2f\n      20: fadd\n      21: fstore_1",
+      "portal_blend": "      38: sipush        770\n      41: sipush        771\n      44: invokestatic  #179                // Method org/lwjgl/opengl/GL11.glBlendFunc:(II)V",
+      "portal_color": "      47: fconst_1\n      48: fconst_1\n      49: fconst_1\n      50: fload_1\n      51: invokestatic  #180                // Method org/lwjgl/opengl/GL11.glColor4f:(FFFF)V",
+      "portal_texture": "      54: sipush        3553\n      57: aload_0\n      58: getfield      #129                // Field g:Lnet/minecraft/client/Minecraft;\n      61: getfield      #116                // Field net/minecraft/client/Minecraft.p:Lji;\n      64: ldc           #30                 // String /terrain.png\n      66: invokevirtual #166                // Method ji.b:(Ljava/lang/String;)I\n      69: invokestatic  #178                // Method org/lwjgl/opengl/GL11.glBindTexture:(II)V",
+      "portal_uv": "      72: getstatic     #136                // Field uu.bf:Lak;\n      75: getfield      #91                 // Field ak.bm:I\n      78: bipush        16\n      80: irem\n      81: i2f\n      82: ldc           #14                 // float 16.0f\n      84: fdiv\n      85: fstore        4\n      87: getstatic     #136                // Field uu.bf:Lak;\n      90: getfield      #91                 // Field ak.bm:I\n      93: bipush        16\n      95: idiv\n      96: i2f\n      97: ldc           #14                 // float 16.0f\n      99: fdiv\n     100: fstore        5\n     102: getstatic     #136                // Field uu.bf:Lak;\n     105: getfield      #91                 // Field ak.bm:I\n     108: bipush        16\n     110: irem\n     111: iconst_1\n     112: iadd\n     113: i2f\n     114: ldc           #14                 // float 16.0f\n     116: fdiv\n     117: fstore        6\n     119: getstatic     #136                // Field uu.bf:Lak;\n     122: getfield      #91                 // Field ak.bm:I\n     125: bipush        16\n     127: idiv\n     128: iconst_1\n     129: iadd\n     130: i2f\n     131: ldc           #14                 // float 16.0f\n     133: fdiv\n     134: fstore        7",
+      "portal_quad": "     146: aload         8\n     148: dconst_0\n     149: iload_3\n     150: i2d\n     151: ldc2_w        #77                 // double -90.0d\n     154: fload         4\n     156: f2d\n     157: fload         7\n     159: f2d\n     160: invokevirtual #175                // Method nw.a:(DDDDD)V\n     163: aload         8\n     165: iload_2\n     166: i2d\n     167: iload_3\n     168: i2d\n     169: ldc2_w        #77                 // double -90.0d\n     172: fload         6\n     174: f2d\n     175: fload         7\n     177: f2d\n     178: invokevirtual #175                // Method nw.a:(DDDDD)V\n     181: aload         8\n     183: iload_2\n     184: i2d\n     185: dconst_0\n     186: ldc2_w        #77                 // double -90.0d\n     189: fload         6\n     191: f2d\n     192: fload         5\n     194: f2d\n     195: invokevirtual #175                // Method nw.a:(DDDDD)V\n     198: aload         8\n     200: dconst_0\n     201: dconst_0\n     202: ldc2_w        #77                 // double -90.0d\n     205: fload         4\n     207: f2d\n     208: fload         5\n     210: f2d\n     211: invokevirtual #175                // Method nw.a:(DDDDD)V",
+      "portal_restore": "     219: iconst_1\n     220: invokestatic  #181                // Method org/lwjgl/opengl/GL11.glDepthMask:(Z)V\n     223: sipush        2929\n     226: invokestatic  #183                // Method org/lwjgl/opengl/GL11.glEnable:(I)V\n     229: sipush        3008\n     232: invokestatic  #183                // Method org/lwjgl/opengl/GL11.glEnable:(I)V\n     235: fconst_1\n     236: fconst_1\n     237: fconst_1\n     238: fconst_1\n     239: invokestatic  #180                // Method org/lwjgl/opengl/GL11.glColor4f:(FFFF)V",
+      "item_name_scale": "      67: fconst_1\n      68: fload         7\n      70: fdiv\n      71: fload         7\n      73: fconst_1\n      74: fadd\n      75: fconst_2\n      76: fdiv\n      77: fconst_1\n      78: invokestatic  #187                // Method org/lwjgl/opengl/GL11.glScalef:(FFF)V"
+    },
+    "ub": {
+      "rect_method": "  protected void a(int, int, int, int, int);\n    descriptor: (IIIII)V",
+      "rect_blend": "     103: sipush        770\n     106: sipush        771\n     109: invokestatic  #16                 // Method org/lwjgl/opengl/GL11.glBlendFunc:(II)V"
+    },
+    "uu": {
+      "portal_block_field": "  public static final ak bf;\n    descriptor: Lak;"
+    },
+    "ak": {
+      "class_header": "public class ak extends jp {"
+    },
+    "ix": {
+      "hotbar_array": "  public iz[] a;\n    descriptor: [Liz;"
+    },
+    "iz": {
+      "animation_field": "  public int b;\n    descriptor: I"
+    },
+    "dc": {
+      "class_header": "public class dc extends gs {",
+      "portal_time_carry": "      29: aload_0\n      30: aload_0\n      31: getfield      #48                 // Field B:F\n      34: putfield      #49                 // Field C:F",
+      "portal_time_rise": "     119: aload_0\n     120: dup\n     121: getfield      #48                 // Field B:F\n     124: ldc           #2                  // float 0.0125f\n     126: fadd\n     127: putfield      #48                 // Field B:F",
+      "portal_time_cap": "     130: aload_0\n     131: getfield      #48                 // Field B:F\n     134: fconst_1\n     135: fcmpl\n     136: iflt          193\n     139: aload_0\n     140: fconst_1\n     141: putfield      #48                 // Field B:F",
+      "portal_time_decay": "     201: aload_0\n     202: getfield      #48                 // Field B:F\n     205: fconst_0\n     206: fcmpl\n     207: ifle          221\n     210: aload_0\n     211: dup\n     212: getfield      #48                 // Field B:F\n     215: ldc           #3                  // float 0.05f\n     217: fsub\n     218: putfield      #48                 // Field B:F"
+    },
+    "gs": {
+      "sleep_timer_field": "  private int a;\n    descriptor: I",
+      "sleep_timer_getter": "  public int P();\n    descriptor: ()I\n    Code:\n       0: aload_0\n       1: getfield      #121                // Field a:I\n       4: ireturn",
+      "sleep_timer_nbt_read": "      40: aload_0\n      41: aload_1\n      42: ldc           #28                 // String SleepTimer\n      44: invokevirtual #308                // Method nu.d:(Ljava/lang/String;)S\n      47: putfield      #121                // Field a:I",
+      "sleep_timer_nbt_write": "      45: aload_1\n      46: ldc           #28                 // String SleepTimer\n      48: aload_0\n      49: getfield      #121                // Field a:I\n      52: i2s\n      53: invokevirtual #305                // Method nu.a:(Ljava/lang/String;S)V",
+      "portal_time_fields": "  public float B;\n    descriptor: F\n\n  public float C;\n    descriptor: F"
+    },
+    "Minecraft": {
+      "player_field": "  public dc h;\n    descriptor: Ldc;",
+      "terrain_loader_field": "  public ji p;\n    descriptor: Lji;",
+      "font_field": "  public sj q;\n    descriptor: Lsj;"
+    },
+    "bb": {
+      "render_into_gui": "  public void a(sj, ji, iz, int, int);\n    descriptor: (Lsj;Lji;Liz;II)V",
+      "render_overlay": "  public void b(sj, ji, iz, int, int);\n    descriptor: (Lsj;Lji;Liz;II)V"
+    },
+    "sj": {
+      "string_width": "  public int a(java.lang.String);\n    descriptor: (Ljava/lang/String;)I",
+      "draw_string": "  public void b(java.lang.String, int, int, int);\n    descriptor: (Ljava/lang/String;III)V"
+    }
+  },
+  "instruction_order": {
+    "portal": "0: fload_1\n1: fconst_1\n2: fcmpg\n3: ifge 22\n6: fload_1\n7: fload_1\n8: fmul\n9: fstore_1\n10: fload_1\n11: fload_1\n12: fmul\n13: fstore_1\n14: fload_1\n15: ldc #10 // float 0.8f\n17: fmul\n18: ldc #7 // float 0.2f\n20: fadd\n21: fstore_1\n22: sipush 3008\n25: invokestatic #182 // Method org/lwjgl/opengl/GL11.glDisable:(I)V\n28: sipush 2929\n31: invokestatic #182 // Method org/lwjgl/opengl/GL11.glDisable:(I)V\n34: iconst_0\n35: invokestatic #181 // Method org/lwjgl/opengl/GL11.glDepthMask:(Z)V\n38: sipush 770\n41: sipush 771\n44: invokestatic #179 // Method org/lwjgl/opengl/GL11.glBlendFunc:(II)V\n47: fconst_1\n48: fconst_1\n49: fconst_1\n50: fload_1\n51: invokestatic #180 // Method org/lwjgl/opengl/GL11.glColor4f:(FFFF)V\n54: sipush 3553\n57: aload_0\n58: getfield #129 // Field g:Lnet/minecraft/client/Minecraft;\n61: getfield #116 // Field net/minecraft/client/Minecraft.p:Lji;\n64: ldc #30 // String /terrain.png\n66: invokevirtual #166 // Method ji.b:(Ljava/lang/String;)I\n69: invokestatic #178 // Method org/lwjgl/opengl/GL11.glBindTexture:(II)V\n72: getstatic #136 // Field uu.bf:Lak;\n75: getfield #91 // Field ak.bm:I\n78: bipush 16\n80: irem\n81: i2f\n82: ldc #14 // float 16.0f\n84: fdiv\n85: fstore 4\n87: getstatic #136 // Field uu.bf:Lak;\n90: getfield #91 // Field ak.bm:I\n93: bipush 16\n95: idiv\n96: i2f\n97: ldc #14 // float 16.0f\n99: fdiv\n100: fstore 5\n102: getstatic #136 // Field uu.bf:Lak;\n105: getfield #91 // Field ak.bm:I\n108: bipush 16\n110: irem\n111: iconst_1\n112: iadd\n113: i2f\n114: ldc #14 // float 16.0f\n116: fdiv\n117: fstore 6\n119: getstatic #136 // Field uu.bf:Lak;\n122: getfield #91 // Field ak.bm:I\n125: bipush 16\n127: idiv\n128: iconst_1\n129: iadd\n130: i2f\n131: ldc #14 // float 16.0f\n133: fdiv\n134: fstore 7\n136: getstatic #121 // Field nw.a:Lnw;\n139: astore 8\n141: aload 8\n143: invokevirtual #176 // Method nw.b:()V\n146: aload 8\n148: dconst_0\n149: iload_3\n150: i2d\n151: ldc2_w #77 // double -90.0d\n154: fload 4\n156: f2d\n157: fload 7\n159: f2d\n160: invokevirtual #175 // Method nw.a:(DDDDD)V\n163: aload 8\n165: iload_2\n166: i2d\n167: iload_3\n168: i2d\n169: ldc2_w #77 // double -90.0d\n172: fload 6\n174: f2d\n175: fload 7\n177: f2d\n178: invokevirtual #175 // Method nw.a:(DDDDD)V\n181: aload 8\n183: iload_2\n184: i2d\n185: dconst_0\n186: ldc2_w #77 // double -90.0d\n189: fload 6\n191: f2d\n192: fload 5\n194: f2d\n195: invokevirtual #175 // Method nw.a:(DDDDD)V\n198: aload 8\n200: dconst_0\n201: dconst_0\n202: ldc2_w #77 // double -90.0d\n205: fload 4\n207: f2d\n208: fload 5\n210: f2d\n211: invokevirtual #175 // Method nw.a:(DDDDD)V\n214: aload 8\n216: invokevirtual #174 // Method nw.a:()V\n219: iconst_1\n220: invokestatic #181 // Method org/lwjgl/opengl/GL11.glDepthMask:(Z)V\n223: sipush 2929\n226: invokestatic #183 // Method org/lwjgl/opengl/GL11.glEnable:(I)V\n229: sipush 3008\n232: invokestatic #183 // Method org/lwjgl/opengl/GL11.glEnable:(I)V\n235: fconst_1\n236: fconst_1\n237: fconst_1\n238: fconst_1\n239: invokestatic #180 // Method org/lwjgl/opengl/GL11.glColor4f:(FFFF)V\n242: return",
+    "item_name": "0: aload_0\n1: getfield #129 // Field g:Lnet/minecraft/client/Minecraft;\n4: getfield #115 // Field net/minecraft/client/Minecraft.h:Ldc;\n7: getfield #102 // Field dc.c:Lix;\n10: getfield #103 // Field ix.a:[Liz;\n13: iload_1\n14: aaload\n15: astore 5\n17: aload 5\n19: ifnonnull 23\n22: return\n23: aload 5\n25: getfield #105 // Field iz.b:I\n28: i2f\n29: fload 4\n31: fsub\n32: fstore 6\n34: fload 6\n36: fconst_0\n37: fcmpl\n38: ifle 97\n41: invokestatic #185 // Method org/lwjgl/opengl/GL11.glPushMatrix:()V\n44: fconst_1\n45: fload 6\n47: ldc #12 // float 5.0f\n49: fdiv\n50: fadd\n51: fstore 7\n53: iload_2\n54: bipush 8\n56: iadd\n57: i2f\n58: iload_3\n59: bipush 12\n61: iadd\n62: i2f\n63: fconst_0\n64: invokestatic #188 // Method org/lwjgl/opengl/GL11.glTranslatef:(FFF)V\n67: fconst_1\n68: fload 7\n70: fdiv\n71: fload 7\n73: fconst_1\n74: fadd\n75: fconst_2\n76: fdiv\n77: fconst_1\n78: invokestatic #187 // Method org/lwjgl/opengl/GL11.glScalef:(FFF)V\n81: iload_2\n82: bipush 8\n84: iadd\n85: ineg\n86: i2f\n87: iload_3\n88: bipush 12\n90: iadd\n91: ineg\n92: i2f\n93: fconst_0\n94: invokestatic #188 // Method org/lwjgl/opengl/GL11.glTranslatef:(FFF)V\n97: getstatic #126 // Field d:Lbb;\n100: aload_0\n101: getfield #129 // Field g:Lnet/minecraft/client/Minecraft;\n104: getfield #117 // Field net/minecraft/client/Minecraft.q:Lsj;\n107: aload_0\n108: getfield #129 // Field g:Lnet/minecraft/client/Minecraft;\n111: getfield #116 // Field net/minecraft/client/Minecraft.p:Lji;\n114: aload 5\n116: iload_2\n117: iload_3\n118: invokevirtual #139 // Method bb.a:(Lsj;Lji;Liz;II)V\n121: fload 6\n123: fconst_0\n124: fcmpl\n125: ifle 131\n128: invokestatic #184 // Method org/lwjgl/opengl/GL11.glPopMatrix:()V\n131: getstatic #126 // Field d:Lbb;\n134: aload_0\n135: getfield #129 // Field g:Lnet/minecraft/client/Minecraft;\n138: getfield #117 // Field net/minecraft/client/Minecraft.q:Lsj;\n141: aload_0\n142: getfield #129 // Field g:Lnet/minecraft/client/Minecraft;\n145: getfield #116 // Field net/minecraft/client/Minecraft.p:Lji;\n148: aload 5\n150: iload_2\n151: iload_3\n152: invokevirtual #140 // Method bb.b:(Lsj;Lji;Liz;II)V\n155: return",
+    "sleep_alpha": "1069: iload 15\n1071: i2f\n1072: ldc #18 // float 100.0f\n1074: fdiv\n1075: fstore 16\n1077: fload 16\n1079: fconst_1\n1080: fcmpl\n1081: ifle 1097\n1084: fconst_1\n1085: iload 15\n1087: bipush 100\n1089: isub\n1090: i2f\n1091: ldc #13 // float 10.0f\n1093: fdiv\n1094: fsub\n1095: fstore 16\n1097: ldc #20 // float 220.0f\n1099: fload 16\n1101: fmul\n1102: f2i\n1103: bipush 24\n1105: ishl\n1106: ldc #3 // int 1052704\n1108: ior\n1109: istore 17"
+  },
+  "capture": {
+    "native_execution": false,
+    "reason": "the three P4d private methods are not GL-free: the portal and item-name methods call GL11/RenderItem and the sleep tint calls GL11 through ub.a(IIIII)V; the tables are bytecode-derived, not a native numeric capture"
+  },
+  "scenarios": [
+    "classes",
+    "bytecode_evidence",
+    "instruction_order",
+    "portal_table",
+    "damage_table",
+    "item_name_table"
+  ],
+  "row_counts": {
+    "portal": 6,
+    "damage": 111,
+    "item_name": 5
+  },
+  "verifier": "python3 tools/oracle/hud_p4d_audit.py --jar ../.local/minecraft/client-b1.7.3.jar"
+}
