@@ -1,5 +1,117 @@
 # Отчёт Codex
 
+## REDSTONE-RENDER-001-C01 — native Tessellator oracle геометрии redstone-блоков (эта сессия)
+
+- Задача: `REDSTONE-RENDER-001-C01` только (Rust A01/A02 и C02 не выполнялись).
+  Worktree `/home/andrew/173st/redstone-render-c01`, ветка
+  `agents/redstone-render-c01`; модель SubQ Savant 1.4 Free (opencode), без
+  делегирования. Чужие worktree/refs/status не трогались;
+  `docs/tasks/status/codex.json` не менялся: записи REDSTONE-RENDER-001 в
+  `docs/tasks/queue.json` этого worktree нет.
+- **SHA коммита с кодом/фикстурами/тестами: `c30fa16603afadfac54500931de709be5c9107b1`**
+  (`REDSTONE-RENDER-001-C01: native Tessellator redstone render oracle and pinned corpus`);
+  этот handoff зафиксирован следующим коммитом, его SHA выводится из HEAD.
+- Прочитаны полностью: `docs/tasks/REDSTONE-RENDER-001.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/parity-testing.md`, `docs/handoffs/codex.md`.
+  `config/local.toml` присутствует. JAR SHA до/после:
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`.
+
+### Файлы
+
+- `tools/oracle/src/RedstoneRenderOracle.java` (новый) — прямой вызов
+  настоящего `cv.b(uu,int,int,int)` для каждого состояния на синтетическом
+  `xp`-proxy с семантикой настоящего `fd`: `a(III)` id, `a(IIII)` light,
+  `c` brightness, `e` metadata, `f` material, `g` = `block.c()`,
+  `h` = `material.h() && block.d()`, `b` tile entity = null, `a()` = null.
+  Захватывается сырой `nw.g` (8 int words на вершину), `nw.o` сбрасывается
+  перед каждым case. JAR SHA и CodeSource проверяются для всех 19 классов.
+- `tests/fixtures/redstone_render/{native.tsv,audit.json,input.tsv}` (новые).
+- `tests/python/test_redstone_render_corpus.py` (новый) — строгий ASCII/TSV
+  parser, audit/`fixture_check`, live-захват двумя независимыми JVM с
+  `--live/--write`, mutation guard'ы и unittest'ы.
+- этот handoff.
+
+### Что покрыто (188 cases, 4362 vertices, native.tsv 4562 строк)
+
+- wire 55: meta 0..15 × `{isolated,north,east,south,west,cross-wire,cross-solid}`
+  = 112;
+- torch 75/76: meta 1..5 (4 стены + пол) = 10;
+- lever 69: meta 1..6 = 6; button 77: meta 1..6 = 6;
+- repeater 93/94: meta 0..3 = 8;
+- piston 33/29: meta 0..5 и 8..13 (extended) = 24;
+- head 34/36: meta 0..5 = 12; dispenser 23: meta 0..5 = 6; chest 54: meta 0..3 = 4.
+
+### Команды и результаты
+
+```text
+python3 tests/python/test_redstone_render_corpus.py --live --write   # один раз
+  → PASS: 188 cases, 4362 vertices; два независимых JVM-прогона побайтово равны;
+    native_sha256_runs = [de3ce33a…6ecc, de3ce33a…6ecc]
+python3 tests/python/test_redstone_render_corpus.py
+  → exit 0 (offline: strict parse + audit pins)
+python3 -m unittest tests.python.test_redstone_render_corpus -v
+  → Ran 11 tests … OK (skipped=1: live требует BETA_LIVE_REDSTONE_RENDER=1)
+git diff --cached --check → PASS, exit 0
+git diff --check → PASS, exit 0
+```
+
+Полный `python3 tools/check.py` по карточке намеренно не запускался.
+
+### Хеши (SHA-256)
+
+```text
+native.tsv                    de3ce33a655164b58c55cce55e802f23e68c616255d465e876204a07e5c76ecc
+audit.json                    819d1f3b249569bc92c0db583541fc94e943953753611f0d86c758d20dc3be79
+input.tsv                     c8656252467dcfa6f68231fca23735372bf720db3c6d85213503ca2f3232c6b6
+RedstoneRenderOracle.java     e75ddd8ea85f5f1409daf40909ac234fed95e54eb4d0c92003d0f4b6ce0117b6
+test source                   b0a8cc655496f5c3508940b9cb97d13dc1c1f976af4fc43b0cc8fdf8e8778487
+LWJGLException stub           cce94ebd4d32eb889a9150e0faf4bdbd1a0964ffe7b494a4f1e4a52629e4023a
+suite                         e874fcd7a16011fe4b240e3d38c459a3508de59ec993c34ee657ee971ab545de
+client JAR                    af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+```
+
+Классы закреплены в заголовке и audit: `uu cv nw xp sm db xr oi wo jq h ut xq e
+vm rw ln jj bt` (19 SHA-256 + CodeSource каждого = закреплённый JAR).
+
+### Что доказано (native execution)
+
+- Настоящий `cv.b` исполнен из закреплённого JAR 188 раз; вершины получены из
+  реального `nw`-буфера, а не переписанной формулы. GL draw/flush не
+  вызывались, native World/Chunk не загружались.
+- Все 188 состояний, кроме закреплённых пустых, дают вершины. `head-36-*`
+  (`ut`, render type -1) через `cv.b` возвращает `false` и 0 вершин; это
+  зафиксировано как единственные пустые cases, а не ослабление фикстуры.
+- `chest 54` через `cv.b` рисует обычный 30-вершинный куб; настоящая
+  tile-entity модель сундука этим путём не захватывается.
+- wire 55: metadata 0..15 меняет цвет вершин (напр. `ff00004c` → `ff0032ff`),
+  но не позиции; боковые соединения меняют UV. Закреплённый рендерер не
+  воспроизводит заявленную в карточке «высоту по мете»; это честный native факт.
+- Два независимых JVM-прогона побайтово равны; любая мутация вершины, порядка
+  cases, счётчика, заголовка или world-call отклоняется parser'ом/audit'ом.
+
+### Ограничения
+
+- Синтетический `xp`-proxy, а не полный World/Chunk: brightness постоянная
+  1.0, нет освещения/погоды/redstone-обновлений; соседи — только stone или wire
+  с meta 0. Активное поле `sm.a` не симулируется; захваченный render path его
+  не читает для wire-соседа (ветка `sm.e` по id).
+- Сравнивается только геометрия Tessellator (позиции/UV/цвет/normal/light),
+  не пиксельный паритет.
+- C02-команда `python3 tools/oracle/redstone_render_corpus.py` в этом worktree
+  не существует: ownership C01 ограничен `tests/python/test_redstone_render_corpus.py`,
+  поэтому checker/CLI живёт в нём (`python3 tests/python/test_redstone_render_corpus.py`).
+  Координатору нужно либо использовать этот путь, либо явно назначить
+  `tools/oracle/redstone_render_corpus.py`.
+
+### Следующий шаг
+
+A01: `crates/beta-view/src/redstone.rs` + `redstone_probe`, побитово
+воспроизводящий `tests/fixtures/redstone_render/native.tsv` (все 188 cases,
+включая 6 пустых head-36). A02: подключение к `render.rs` и block-mapping
+только доказанных состояний. C02: strict `cargo test --locked --offline -p
+beta-view -p beta-viewer --all-targets`, затем `python3 tools/check.py`.
+Координатору: принять `c30fa16603afadfac54500931de709be5c9107b1` и этот handoff.
+
 ## UI-PIXEL-PARITY-001-C02 — финальный парный прогон GUI1/GUI3 и закрытие (эта сессия)
 
 - Задача: `UI-PIXEL-PARITY-001-C02` только. Worktree
