@@ -5,9 +5,16 @@
 //! carving and the chunk height map. `WorldType::Hell` is the native
 //! `xa.a(-1)` / `wd` / `qn` pipeline: seven Perlin octave generators, the
 //! Nether density cube, the bedrock/lava/soul-sand/gravel column pass and Hell
-//! caves (`pk`). Population, ores, structures and persistence are out of
-//! scope. Floating-point operation order and `java.util.Random` consumption
-//! follow the pinned client so that the observable arrays match bit for bit.
+//! caves (`pk`). `WorldType::LargeBiomes` is the native `xa.a(1)` / `ay` /
+//! `jd` pipeline: the same climate manager (`xv`) and cave generator (`sq`),
+//! but a 3×33×3 density cube sampled on a horizontally stretched noise grid
+//! and a simpler terrain/surface pass. Beta 1.7.3 has no Flat world type
+//! (`xa.a(int)` maps -1/0/1 and returns null otherwise; `docs/tasks` and the
+//! WORLDGEN-EXT-001 fixture record that as an unsupported determination), so
+//! no Flat generator exists here. Population, ores, structures and persistence
+//! are out of scope. Floating-point operation order and `java.util.Random`
+//! consumption follow the pinned client so that the observable arrays match
+//! bit for bit.
 
 use crate::{
     java_random::JavaRandom,
@@ -38,12 +45,13 @@ const HELL_LAVA: u8 = 11;
 const NOISE_WIDTH: usize = 5;
 const NOISE_HEIGHT: usize = 17;
 
-/// World kinds supported by the generator: `Normal` (`rh`/`yf`) and
-/// `Hell` (`wd`/`qn`, the Nether).
+/// World kinds supported by the generator: `Normal` (`rh`/`yf`),
+/// `Hell` (`wd`/`qn`, the Nether) and `LargeBiomes` (`ay`/`jd`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorldType {
     Normal,
     Hell,
+    LargeBiomes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +117,25 @@ pub struct GeneratedHellChunkDetail {
     pub noise: HellNoise,
 }
 
+/// Raw native octave arrays `jd.g/e/f/h/d` for LargeBiomes: `g`/`h` are the
+/// 3×3 horizontal samples and `d`/`e`/`f` the 3×33×3 density samples.
+#[derive(Clone, Debug)]
+pub struct LargeBiomesNoise {
+    pub g: [f64; 9],
+    pub h: [f64; 9],
+    pub d: [f64; 297],
+    pub e: [f64; 297],
+    pub f: [f64; 297],
+}
+
+/// `generate_large_biomes_chunk_detail` result: the chunk plus the native
+/// arrays the WORLDGEN-EXT probe prints.
+#[derive(Clone, Debug)]
+pub struct GeneratedLargeBiomesChunkDetail {
+    pub chunk: GeneratedChunk,
+    pub noise: LargeBiomesNoise,
+}
+
 /// Generates one chunk for `kind`.
 ///
 /// `WorldType::Hell` uses the Nether generator (`qn`): the returned
@@ -126,6 +153,7 @@ pub fn generate_chunk(
     match kind {
         WorldType::Normal => generate_chunk_detail(seed, cx, cz, kind).map(|detail| detail.chunk),
         WorldType::Hell => Ok(generate_hell_chunk_detail(seed, cx, cz).chunk),
+        WorldType::LargeBiomes => Ok(generate_large_biomes_chunk_detail(seed, cx, cz).chunk),
     }
 }
 
@@ -148,6 +176,16 @@ pub fn generate_chunk_detail(
 /// Generates one Nether chunk with the native `qn` density and column arrays.
 pub fn generate_hell_chunk_detail(seed: i64, cx: i32, cz: i32) -> GeneratedHellChunkDetail {
     HellGenerator::new(seed).generate(cx, cz)
+}
+
+/// Generates one LargeBiomes chunk (`xa.a(1)` → `ay.b()` → `jd`) with the
+/// native `jd.g/h/d/e/f` octave arrays.
+pub fn generate_large_biomes_chunk_detail(
+    seed: i64,
+    cx: i32,
+    cz: i32,
+) -> GeneratedLargeBiomesChunkDetail {
+    LargeBiomesGenerator::new(seed).generate(cx, cz)
 }
 
 struct Generator {
@@ -636,6 +674,453 @@ impl Generator {
 
 fn noise_index(x: usize, y: usize, z: usize) -> usize {
     (x * NOISE_WIDTH + z) * NOISE_HEIGHT + y
+}
+
+/// Native LargeBiomes density grid: `jd` samples 3×33×3 values.
+const LARGE_BIOMES_WIDTH: usize = 3;
+const LARGE_BIOMES_HEIGHT: usize = 33;
+
+fn large_biomes_index(x: usize, y: usize, z: usize) -> usize {
+    (x * LARGE_BIOMES_WIDTH + z) * LARGE_BIOMES_HEIGHT + y
+}
+
+/// Native `jd` (the LargeBiomes chunk provider reached through `ay.b()`).
+///
+/// `jd` builds the same eight Perlin octave generators in the same RNG order
+/// as `yf`, but:
+/// - the density cube is 3×33×3 sampled at 2-block horizontal resolution with
+///   the horizontal noise scale doubled (`684.412 * 2`) while the vertical
+///   scale stays `684.412`;
+/// - the density formula discards its erosion term and its vertical term, so
+///   the density is `blend(d,e,f) - 8.0` with the native top/bottom flattening;
+/// - the terrain pass writes only stone/air (no water or ice);
+/// - the surface pass has no bedrock and no water fill and takes `kd.p/q`;
+/// - caves are the shared `sq` generator, and the height map is `lm.c()`.
+///
+/// The climate manager is the plain `xv` (the oracle constructs it directly,
+/// exactly as `xa` does for the normal world type), so climate and biome arrays
+/// are identical to `WorldType::Normal` for the same seed/chunk.
+struct LargeBiomesGenerator {
+    temperature: WeirdOctaveNoise,
+    rainfall: WeirdOctaveNoise,
+    mixing: WeirdOctaveNoise,
+    terrain_0: PerlinOctaveNoise,
+    terrain_1: PerlinOctaveNoise,
+    terrain_2: PerlinOctaveNoise,
+    thickness: PerlinOctaveNoise,
+    terrain_3: PerlinOctaveNoise,
+    terrain_4: PerlinOctaveNoise,
+    seed: i64,
+    biome_ids: [u8; 13],
+    climate_temperature: [f64; 256],
+    climate_rainfall: [f64; 256],
+    climate_mixing: [f64; 256],
+    noise_g: [f64; 9],
+    noise_h: [f64; 9],
+    noise_d: [f64; 297],
+    noise_e: [f64; 297],
+    noise_f: [f64; 297],
+    density: [f64; 297],
+}
+
+impl LargeBiomesGenerator {
+    /// Native `jd(fd, long)` constructor: same `Random(seed)` octave order as
+    /// `yf` (16, 16, 8, 4, 4, 10, 16, 8).
+    fn new(seed: i64) -> Self {
+        let mut climate_random = JavaRandom::new(seed.wrapping_mul(9_871));
+        let temperature = WeirdOctaveNoise::new(&mut climate_random, 4);
+        let mut climate_random = JavaRandom::new(seed.wrapping_mul(39_811));
+        let rainfall = WeirdOctaveNoise::new(&mut climate_random, 4);
+        let mut climate_random = JavaRandom::new(seed.wrapping_mul(543_321));
+        let mixing = WeirdOctaveNoise::new(&mut climate_random, 2);
+
+        let mut random = JavaRandom::new(seed);
+        let terrain_0 = PerlinOctaveNoise::new(&mut random, 16);
+        let terrain_1 = PerlinOctaveNoise::new(&mut random, 16);
+        let terrain_2 = PerlinOctaveNoise::new(&mut random, 8);
+        // Native `jd` also builds the 4-octave `n` generator here and samples it
+        // for sand/gravel arrays the surface pass never reads; constructing it
+        // keeps the native RNG consumption, and it is otherwise discarded.
+        let _sand_gravel = PerlinOctaveNoise::new(&mut random, 4);
+        let thickness = PerlinOctaveNoise::new(&mut random, 4);
+        let terrain_3 = PerlinOctaveNoise::new(&mut random, 10);
+        let terrain_4 = PerlinOctaveNoise::new(&mut random, 16);
+        let _feature_noise = PerlinOctaveNoise::new(&mut random, 8);
+
+        Self {
+            biome_ids: [88, 72, 49, 49, 49, 49, 49, 49, 49, 49, 57, 57, 49],
+            seed,
+            temperature,
+            rainfall,
+            mixing,
+            terrain_0,
+            terrain_1,
+            terrain_2,
+            thickness,
+            terrain_3,
+            terrain_4,
+            climate_temperature: [0.0; 256],
+            climate_rainfall: [0.0; 256],
+            climate_mixing: [0.0; 256],
+            noise_g: [0.0; 9],
+            noise_h: [0.0; 9],
+            noise_d: [0.0; 297],
+            noise_e: [0.0; 297],
+            noise_f: [0.0; 297],
+            density: [0.0; 297],
+        }
+    }
+
+    /// Native `jd.b(int,int)` terrain-only path: climate, terrain, surface,
+    /// caves and the `lm.c()` height map. Population is out of scope.
+    fn generate(mut self, cx: i32, cz: i32) -> GeneratedLargeBiomesChunkDetail {
+        let block_x = cx.wrapping_mul(16);
+        let block_z = cz.wrapping_mul(16);
+
+        let biomes = self.fill_biomes(block_x, block_z);
+        self.fill_climate(block_x, block_z);
+
+        let mut random = JavaRandom::new(
+            (i64::from(cx).wrapping_mul(341_873_128_712))
+                .wrapping_add(i64::from(cz).wrapping_mul(132_897_987_541)),
+        );
+
+        let mut blocks = Box::new([0_u8; 32_768]);
+        self.fill_terrain(cx, cz, &mut blocks);
+        self.fill_surface(cx, cz, &mut blocks, &mut random, &biomes);
+        carve_caves(cx, cz, &mut blocks, self.seed);
+
+        let height_map = recompute_height_map(&blocks);
+        let mut native_biomes = [0_u8; 256];
+        for (index, biome) in biomes.iter().enumerate() {
+            native_biomes[index] = self.biome_ids[*biome as usize];
+        }
+        let noise = LargeBiomesNoise {
+            g: self.noise_g,
+            h: self.noise_h,
+            d: self.noise_d,
+            e: self.noise_e,
+            f: self.noise_f,
+        };
+        GeneratedLargeBiomesChunkDetail {
+            chunk: GeneratedChunk {
+                blocks,
+                // Terrain-only generation never writes metadata nibbles.
+                metadata: Box::new([0_u8; 16_384]),
+                height_map,
+                biomes: native_biomes,
+                temperature: self.climate_temperature,
+                rainfall: self.climate_rainfall,
+                mixing: self.climate_mixing,
+            },
+            noise,
+        }
+    }
+
+    /// `xv.a(kd[], sx, sz, 16, 16)`: raw climate octaves plus biome lookup.
+    fn fill_biomes(&mut self, block_x: i32, block_z: i32) -> [u8; 256] {
+        let mut temperature = [0.0_f64; 256];
+        let mut rainfall = [0.0_f64; 256];
+        let mut mixing = [0.0_f64; 256];
+        self.temperature.gen_2d(
+            &mut temperature,
+            block_x,
+            block_z,
+            16,
+            16,
+            0.025_000_000_372_529_03,
+            0.025_000_000_372_529_03,
+            0.25,
+        );
+        self.rainfall.gen_2d(
+            &mut rainfall,
+            block_x,
+            block_z,
+            16,
+            16,
+            0.050_000_000_745_058_06,
+            0.050_000_000_745_058_06,
+            1.0 / 3.0,
+        );
+        self.mixing.gen_2d(
+            &mut mixing,
+            block_x,
+            block_z,
+            16,
+            16,
+            0.25,
+            0.25,
+            0.588_235_294_117_647_1,
+        );
+
+        let mut biomes = [0_u8; 256];
+        for index in 0..256 {
+            let wetness = mixing[index] * 1.1 + 0.5;
+            let mut temp = (temperature[index] * 0.15 + 0.7) * (1.0 - 0.01) + wetness * 0.01;
+            temp = 1.0 - (1.0 - temp) * (1.0 - temp);
+            temp = temp.clamp(0.0, 1.0);
+            let mut rain = (rainfall[index] * 0.15 + 0.5) * (1.0 - 0.002) + wetness * 0.002;
+            rain = rain.clamp(0.0, 1.0);
+            let biome = biome_index(temp, rain);
+            biomes[index] = biome as u8;
+            self.climate_rainfall[index] = rain;
+        }
+        biomes
+    }
+
+    /// `xv.a(double[], sx, sz, 16, 16)`: recomputes temperature and mixing.
+    fn fill_climate(&mut self, block_x: i32, block_z: i32) {
+        let mut temperature = [0.0_f64; 256];
+        let mut mixing = [0.0_f64; 256];
+        self.temperature.gen_2d(
+            &mut temperature,
+            block_x,
+            block_z,
+            16,
+            16,
+            0.025_000_000_372_529_03,
+            0.025_000_000_372_529_03,
+            0.25,
+        );
+        self.mixing.gen_2d(
+            &mut mixing,
+            block_x,
+            block_z,
+            16,
+            16,
+            0.25,
+            0.25,
+            0.588_235_294_117_647_1,
+        );
+        for index in 0..256 {
+            let wetness = mixing[index] * 1.1 + 0.5;
+            let mut temp = (temperature[index] * 0.15 + 0.7) * (1.0 - 0.01) + wetness * 0.01;
+            temp = 1.0 - (1.0 - temp) * (1.0 - temp);
+            self.climate_temperature[index] = temp.clamp(0.0, 1.0);
+            self.climate_mixing[index] = mixing[index];
+        }
+    }
+
+    /// Native `jd.a(double[], int, int, int, int, int, int)`: fills the
+    /// 3×33×3 density cube. The native erosion and vertical terms are computed
+    /// but discarded (`erosion` is overwritten with zero and the vertical value
+    /// is never read), so only the observable formula is reproduced.
+    fn fill_density(&mut self, cx: i32, cz: i32) {
+        let origin_x = cx.wrapping_mul(2);
+        let origin_z = cz.wrapping_mul(2);
+        self.terrain_3.gen_2d(
+            &mut self.noise_g,
+            origin_x,
+            origin_z,
+            LARGE_BIOMES_WIDTH,
+            LARGE_BIOMES_WIDTH,
+            1.121,
+            1.121,
+        );
+        self.terrain_4.gen_2d(
+            &mut self.noise_h,
+            origin_x,
+            origin_z,
+            LARGE_BIOMES_WIDTH,
+            LARGE_BIOMES_WIDTH,
+            200.0,
+            200.0,
+        );
+        let horizontal = 684.412 * 2.0;
+        self.terrain_2.gen_3d(
+            &mut self.noise_d,
+            origin_x,
+            0,
+            origin_z,
+            LARGE_BIOMES_WIDTH,
+            LARGE_BIOMES_HEIGHT,
+            LARGE_BIOMES_WIDTH,
+            horizontal / 80.0,
+            684.412 / 160.0,
+            horizontal / 80.0,
+        );
+        self.terrain_0.gen_3d(
+            &mut self.noise_e,
+            origin_x,
+            0,
+            origin_z,
+            LARGE_BIOMES_WIDTH,
+            LARGE_BIOMES_HEIGHT,
+            LARGE_BIOMES_WIDTH,
+            horizontal,
+            684.412,
+            horizontal,
+        );
+        self.terrain_1.gen_3d(
+            &mut self.noise_f,
+            origin_x,
+            0,
+            origin_z,
+            LARGE_BIOMES_WIDTH,
+            LARGE_BIOMES_HEIGHT,
+            LARGE_BIOMES_WIDTH,
+            horizontal,
+            684.412,
+            horizontal,
+        );
+
+        let mut index = 0;
+        for _ in 0..LARGE_BIOMES_WIDTH {
+            for _ in 0..LARGE_BIOMES_WIDTH {
+                // Native `jd` reads the climate arrays here to derive a
+                // continental/erosion pair and a vertical term from it, but
+                // discards the erosion (sets it to zero) and never reads the
+                // vertical value; none of that arithmetic can reach the chunk,
+                // so it is not reproduced. The climate arrays themselves are
+                // captured for the probe.
+                for y in 0..LARGE_BIOMES_HEIGHT {
+                    let lower = self.noise_e[index] / 512.0;
+                    let upper = self.noise_f[index] / 512.0;
+                    let blend = (self.noise_d[index] / 10.0 + 1.0) / 2.0;
+                    let mut value = if blend < 0.0 {
+                        lower
+                    } else if blend > 1.0 {
+                        upper
+                    } else {
+                        lower + (upper - lower) * blend
+                    };
+                    value -= 8.0;
+                    let mut cap = 32_usize;
+                    if y > LARGE_BIOMES_HEIGHT - cap {
+                        let factor = (y - (LARGE_BIOMES_HEIGHT - cap)) as f32 / (cap - 1) as f32;
+                        let factor = f64::from(factor);
+                        value = value * (1.0 - factor) + (-30.0 * factor);
+                    }
+                    cap = 8;
+                    if y < cap {
+                        let factor = (cap - y) as f32 / (cap - 1) as f32;
+                        let factor = f64::from(factor);
+                        value = value * (1.0 - factor) + (-30.0 * factor);
+                    }
+                    self.density[index] = value;
+                    index += 1;
+                }
+            }
+        }
+    }
+
+    /// Native `jd.a(int, int, byte[], kd[], double[])`: interpolates the
+    /// density cube 8×4×8 per cell (2×2×32 cells) and writes stone above zero.
+    fn fill_terrain(&mut self, cx: i32, cz: i32, blocks: &mut [u8; 32_768]) {
+        self.fill_density(cx, cz);
+        for x in 0..2 {
+            for z in 0..2 {
+                for y in 0..32 {
+                    let mut corner_00 = self.density[large_biomes_index(x, y, z)];
+                    let mut corner_01 = self.density[large_biomes_index(x, y, z + 1)];
+                    let mut corner_10 = self.density[large_biomes_index(x + 1, y, z)];
+                    let mut corner_11 = self.density[large_biomes_index(x + 1, y, z + 1)];
+                    let y_step_00 =
+                        (self.density[large_biomes_index(x, y + 1, z)] - corner_00) * 0.25;
+                    let y_step_01 =
+                        (self.density[large_biomes_index(x, y + 1, z + 1)] - corner_01) * 0.25;
+                    let y_step_10 =
+                        (self.density[large_biomes_index(x + 1, y + 1, z)] - corner_10) * 0.25;
+                    let y_step_11 =
+                        (self.density[large_biomes_index(x + 1, y + 1, z + 1)] - corner_11) * 0.25;
+                    for sub_y in 0..4 {
+                        let mut level_00 = corner_00;
+                        let mut level_01 = corner_01;
+                        let x_step_00 = (corner_10 - corner_00) * 0.125;
+                        let x_step_01 = (corner_11 - corner_01) * 0.125;
+                        for sub_x in 0..8 {
+                            let mut block_index =
+                                ((sub_x + x * 8) << 11) | ((z * 8) << 7) | (y * 4 + sub_y);
+                            let mut value = level_00;
+                            let z_step = (level_01 - level_00) * 0.125;
+                            for _ in 0..8 {
+                                blocks[block_index] = if value > 0.0 { STONE } else { AIR };
+                                block_index += 128;
+                                value += z_step;
+                            }
+                            level_00 += x_step_00;
+                            level_01 += x_step_01;
+                        }
+                        corner_00 += y_step_00;
+                        corner_01 += y_step_01;
+                        corner_10 += y_step_10;
+                        corner_11 += y_step_11;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Native `jd.a(int, int, byte[], kd[])`: column pass without bedrock or
+    /// water. The native method also samples the 4-octave `n` generator twice
+    /// for unused sand/gravel arrays; those samples have no side effects and are
+    /// not read by this pass, so they are omitted.
+    fn fill_surface(
+        &self,
+        cx: i32,
+        cz: i32,
+        blocks: &mut [u8; 32_768],
+        random: &mut JavaRandom,
+        biomes: &[u8; 256],
+    ) {
+        let mut thickness = [0.0_f64; 256];
+        let block_x = cx.wrapping_mul(16);
+        let block_z = cz.wrapping_mul(16);
+        let scale = 1.0 / 32.0;
+        self.thickness.gen_3d(
+            &mut thickness,
+            block_x,
+            block_z,
+            0,
+            16,
+            16,
+            1,
+            scale * 2.0,
+            scale * 2.0,
+            scale * 2.0,
+        );
+
+        for z in 0..16_usize {
+            for x in 0..16_usize {
+                let column = x * 16 + z;
+                let top_thickness =
+                    (thickness[column] / 3.0 + 3.0 + random.next_double() * 0.25) as i32;
+                let mut remaining = -1_i32;
+                let biome = biomes[column];
+                // Native `kd.p/q`: 12/12 for Desert and Ice Desert, 2/3 for
+                // every other biome in the pinned JAR.
+                let (mut top, mut filler) = if biome == 8 || biome == 10 {
+                    (SAND, SAND)
+                } else {
+                    (GRASS, DIRT)
+                };
+                for y in (0..128_usize).rev() {
+                    let index = (x << 11) | (z << 7) | y;
+                    match blocks[index] {
+                        AIR => remaining = -1,
+                        STONE => {
+                            if remaining == -1 {
+                                if top_thickness <= 0 {
+                                    top = AIR;
+                                    filler = STONE;
+                                }
+                                remaining = top_thickness;
+                                blocks[index] = top;
+                            } else if remaining > 0 {
+                                remaining -= 1;
+                                blocks[index] = filler;
+                                if remaining == 0 && filler == SAND {
+                                    remaining = random.next_int_bound(4).unwrap();
+                                    filler = SANDSTONE;
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Native `kd.a(double, double)` biome table, built with the native f32 lookup.
@@ -1676,9 +2161,13 @@ mod tests {
     }
 
     #[test]
-    fn only_normal_worlds_are_supported() {
-        // The enum has one variant; pattern-match makes the check exhaustive.
-        let kind = WorldType::Normal;
-        assert!(generate_chunk(0, 0, 0, kind).is_ok());
+    fn every_world_type_is_supported() {
+        for kind in [WorldType::Normal, WorldType::Hell, WorldType::LargeBiomes] {
+            assert!(generate_chunk(0, 0, 0, kind).is_ok(), "{kind:?}");
+        }
+        // The detail API stays Normal-only; the other providers have their own
+        // detail entry points.
+        assert!(generate_chunk_detail(0, 0, 0, WorldType::Hell).is_err());
+        assert!(generate_chunk_detail(0, 0, 0, WorldType::LargeBiomes).is_err());
     }
 }
