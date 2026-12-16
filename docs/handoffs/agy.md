@@ -8792,6 +8792,113 @@ cargo test --locked --offline -p beta-viewer --all-targets
     3 ignored; все integration/example targets ok, 0 failed; в lib
     30 hud_overlay-тестов, из них 20 новых P4d)
 cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
+## BLOCK-REGISTRY-003-A01 (2026-12-16) — явный реестр блоков на 256 ID
+
+- Задача: `BLOCK-REGISTRY-003-A01` только (C02 не выполнялся). Worktree
+  `/home/andrew/173st/block-registry-a03`, ветка `agents/block-registry-a03`.
+  Модель SubQ Savant 1.4 Free (opencode), без делегирования. Чужие
+  worktree/refs/status не трогались; `docs/tasks/status/agy.json` не менялся;
+  push не делался. `config/local.toml` присутствует, JAR только читался.
+- **SHA коммита с кодом/тестами: `3bddbfed155c370fa51d69d958300d55e2035757`**
+  (`BLOCK-REGISTRY-003-A01: explicit 256-entry block render registry in beta-view`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится из HEAD.
+- Прочитаны полностью: `docs/tasks/BLOCK-REGISTRY-003.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/parity-testing.md`, `docs/handoffs/agy.md`,
+  `crates/beta-view/src/view/scene.rs`, модули beta-view и их фикстуры,
+  `tests/fixtures/view/*`, `docs/tasks/LAVA-RENDER-001.md`,
+  `docs/tasks/FLUID-001.md`, `docs/tasks/REDSTONE-RENDER-001.md`.
+
+### Файлы
+
+- `crates/beta-view/src/view/block_registry.rs` (новый) — `BlockRenderClass`
+  (`Air`, `FullCube`, `Fluid(Water|Lava)`, `CrossPlant`, `Special(model,
+  MetadataDomain)`, `Unsupported(reason)`), `BlockModel` (14 моделей),
+  `MetadataDomain` (16-битная маска), `UnsupportedReason` с сообщениями,
+  `REGISTRY: [..; 256]` и `classify(id)`.
+- `crates/beta-view/src/view/scene.rs` — диспетчеризация `mesh()` и
+  `fluid_mesh()` переведена на реестр; подключены chest 54 и lava 10/11 в
+  fluid-меш.
+- `crates/beta-view/src/view/tests/registry.rs` (новый) + `tests/mod.rs` —
+  exhaustive-тесты реестра.
+- `crates/beta-view/src/view/tests/mesh.rs` — обновлён один принятый тест
+  (см. ниже).
+- `crates/beta-view/src/view/mod.rs` — одна строка `pub mod block_registry;`
+  и `pub use block_registry::*;`.
+- этот handoff.
+
+### Отступление о владении
+
+`lib.rs` не менялся: там уже есть `pub use view::*`, поэтому реестр
+экспортируется как `beta_view::block_registry` и через реэкспорт типов без
+правки crate root. Объявить модуль может только родитель (`view/mod.rs`),
+поэтому добавлена одна строка там — это минимально необходимое место, а не
+расширение задачи.
+
+### Что сделано
+
+- Реестр классифицирует ровно 256 ID один раз. Для 0..=96 каждая запись
+  назначена явно; `Unsupported(NotInBetaRegistry)` по умолчанию остаётся
+  только у 97..=255 (в закреплённом клиенте `uu.m[id] == null`), тест падает,
+  если хоть один ID < 97 остался на этом значении. Нет `_ => air` и нет
+  default-куба: `mesh()` сначала берёт класс из реестра, `Unsupported`
+  считается счётчиком, `Air` пропускается.
+- `mesh()` теперь строится как `match` по классу: существующие ветки
+  (cactus, crops, door, farmland, fence, ladder, plant/tall grass,
+  pressure_plate, rail, slab, snow, stairs, torch, portal, cube/glass/fancy
+  leaves, lava) перенесены с теми же телами и в том же порядке; их условия
+  заменены вариантами реестра. Тест `native_render_types_agree_with_the_cube_classification`
+  сверяет FullCube с `render_type == 0` из `view/block-registry-meta0.tsv`.
+- Chest 54: `Special(Redstone, 0..=3)`; вызов принятого
+  `redstone::render_at(54, meta, NONE, origin)` конвертируется в `Vertex`
+  (`tint = color_tint(argb)`, `shade = 1.0`, свет — из блока). Тест
+  побитово сверяет позиции/UV/tint всех 30 вершин каждого meta 0..=3 с
+  `tests/fixtures/redstone_render/native.tsv` (`chest-0..3`).
+- Lava 10/11: `fluid_mesh` сканирует через реестр `Fluid(Water|Lava)` и для
+  каждой клетки вызывает принятый `fluid::mesh` (через `liquid_at`). Тест
+  сверяет `Scene::fluid_mesh` с прямым `fluid::mesh` для ID 8/9/10/11.
+  Opaque-путь лавы в `mesh()` сохранён без изменений (см. ограничения).
+- Metadata domain: перед любой моделью проверяется `accepts_metadata`.
+  Сужены только доказанные домены: stairs 53/67 `0..=3`, ladder 65 `2..=5`,
+  chest 54 `0..=3`, moving piston 36 `0..=5`; остальные special-модели
+  `ALL` (0..=15). Вне домена блок целиком считается unsupported: без
+  вершин, без индексов, без паники (тест на всех special-ID × 0..=15).
+- `UnsupportedReason`: `NotInBetaRegistry` (97..=255), `RenderTypeNotIntegrated`
+  (26 bed, 51 fire, 63/68 sign), `PartialModelNotProven` (92 cake, 96 trapdoor),
+  `NeighborContextRequired` (55 wire), `ModelNotIntegrated` (29/33 piston,
+  34 head, 69 lever, 77 button, 93/94 repeater).
+- Обновлён принятый тест `scene_sends_lava_to_depth_writing_opaque_pass_and_water_to_translucent`:
+  opaque-инвариант (только lava, UV >= 0.875, `minimum_light == 15`) сохранён
+  дословно; для fluid-меша вместо «только вода» теперь проверяется наличие и
+  воды (UV < 0.875), и лавы (UV >= 0.875). Это следствие требования карточки
+  подключить 10/11 к fluid-пути, а не ослабление native-фикстуры.
+
+### Тесты
+
+- `every_block_id_is_classified_exactly_once` — 256 записей, 0 = Air,
+  97..=255 = NotInBetaRegistry, 0..=96 не на default.
+- `native_render_types_agree_with_the_cube_classification` — сверка с native TSV.
+- `narrowed_metadata_domains_are_pinned_to_the_proven_values` — точный список
+  суженных доменов (`0x003f`, `0x000f`, `0x000f`, `0x003c`, `0x000f`).
+- `no_accepted_render_module_is_dormant` — все 16 модулей (включая plant
+  через CrossPlant и fluid) встречаются в реестре.
+- `every_routed_id_has_a_native_fixture_proof` — для каждого routed ID есть
+  `case`-запись в native-фикстуре модуля (`include_str!`, пропавшая фикстура
+  = ошибка компиляции); 31 и 90 подтверждены не-ID-записями с явной причиной.
+- `special_metadata_outside_its_domain_is_atomically_unsupported` — 22 special
+  ID × 16 metadata.
+- `no_non_air_id_is_silently_dropped` — ни один ID 1..=255 не исчезает без
+  вершин и без счётчика (кроме явно пустых water/portal/36).
+- `chest_54_reproduces_the_pinned_redstone_chest_model`,
+  `lava_10_11_reach_the_fluid_mesh_through_the_accepted_path`.
+
+### Команды и результаты (все в `/home/andrew/173st/block-registry-a03`)
+
+```text
+cargo test --locked --offline -p beta-view -p beta-viewer --all-targets
+  → PASS на чистом коммите: beta-view lib 100 passed; redstone 3; mob probe 3;
+    beta-viewer lib 182; bin 338 passed / 3 ignored; все integration targets ok,
+    0 failed
+cargo clippy --locked --offline -p beta-view -p beta-viewer --all-targets -- -D warnings
   → PASS, exit 0
 cargo fmt --all -- --check
   → PASS, exit 0
@@ -8834,3 +8941,64 @@ C02: принять `4e77eacae9af5e4c1c4843098a116c095e4878e6` и этот hando
 неизменность фикстур. Отдельная будущая карточка — per-vertex-alpha HUD
 пайплайн и поля `App` для SleepTimer/`iz.b`, после чего оттенок сна и popup
 подключаются без изменения уже проверенной математики.
+python3 tools/parity/run.py fluid --strict
+  → pass: all captured native water vertices match exactly
+python3 tools/check.py
+  → FAIL: 1 pre-existing failure вне моих файлов:
+    test_entities_corpus.EntitiesV2CorpusTests.test_v2_runner_never_passes_without_v2_probe_document
+    (ожидает not_implemented от tools/parity/entities_run.py --v2, но probe v2 уже
+    принят ENTITIES-004-A01; тест из ENTITIES-004-C01 устарел). Остальные
+    python-тесты, fmt/check/clippy и cargo-тесты в этом прогоне не дошли до
+    запуска из-за раннего exit 1; соответствующие cargo-команды выше прошли.
+```
+
+### Xvfb smoke
+
+```text
+env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1280x720x24" \
+  python3 tools/viewer_smoke.py --enter-world --binary target/debug/beta-viewer \
+  --output /tmp/opencode/block-registry-smoke
+  → result "opened disposable world preview in the same window";
+    same_window=true, single_window=true, window 854x480, gui_scale_setting=0
+```
+
+Снимки в `/tmp/opencode/block-registry-smoke/` (main-menu, world-list,
+world-preview). Это проверка запуска и рендера реальной сцены через новый
+реестр, без паник wgpu; pixel parity не заявляется.
+
+### Ограничения
+
+- Lava теперь дважды: depth-writing opaque (как и было, ради порядка
+  отрисовки) и в fluid-меше. Квады идентичны по геометрии, поэтому повторная
+  отрисовка не меняет цвет, но это лишняя работа; убрать opaque-дубль нельзя
+  без изменения принятого порядка прозрачности.
+- Redstone-модель подключена только для chest 54 и moving piston 36. Wire 55
+  (нужен neighbour-context соединений), lever 69, button 77, repeater 93/94,
+  pistons 29/33, head 34, dispenser 23 остаются явными Unsupported с
+  причинами: их scene-интеграция (culling против соседей, wire-маски) не
+  доказана принятым корпусом. Dispenser 23 при этом идёт как FullCube через
+  mapping-путь, как и все прочие render-type-0 полные кубы.
+- Chest рисуется всеми 5 квадами корпуса независимо от соседей (корпус снят
+  с воздухом вокруг и каменным полом); direction-dependent culling соседей не
+  моделируется.
+- `FullCube` без принятого mapping по-прежнему увеличивает
+  `unsupported_blocks`: реестр фиксирует native-модель, а отсутствие
+  mapping/atlas — состояние данных сцены; такие блоки не выдумываются.
+- Metadata вне домена и Unsupported только считаются счётчиком; детального
+  per-reason счётчика в `Mesh` нет (структура vertex.rs не входит во
+  владение A01).
+- Визуальный smoke со специальной сценой из special-блоков не снят: у viewer
+  нет CLI загрузить произвольную сцену, а создавать мир в Prism-инстанции
+  пользователя нельзя. Special-маршруты доказаны in-process тестами и сверкой
+  с native-фикстурами, не скриншотом.
+- Только закреплённый client JAR, Linux/amd64; JAR в Git не добавлен.
+
+### Следующий шаг
+
+C02: принять `3bddbfed155c370fa51d69d958300d55e2035757` и этот handoff,
+прогнать точный набор карточки (`cargo test -p beta-view -p beta-viewer
+--all-targets`, clippy `-D warnings`, `cargo fmt --check`, `python3
+tools/check.py`, `git diff --check`) и подтвердить, что единственный сбой
+`tools/check.py` — устаревший entities-тест, не связанный с этим коммитом.
+Отдельная будущая карточка: wire-маски redstone 55 и culling соседей для
+redstone-моделей, чтобы расширить домен без изменения принятых фикстур.
