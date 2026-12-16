@@ -1,5 +1,129 @@
 # Отчёт Gemini / agy
 
+## WORLDGEN-EXT-001-A01 — LargeBiomes (`ay`/`jd`) в beta-core и ext-режим probe (эта сессия)
+
+- Задача: `WORLDGEN-EXT-001-A01` только (C02 не выполнялся). Worktree
+  `/home/andrew/173st/worldgen-ext-a02`, ветка `agents/worldgen-ext-a02`.
+  Модель SubQ Savant 1.4 Free (opencode), без делегирования. Предпосылка
+  `WORLDGEN-EXT-001-C01` принята и не переоткрывалась: корпус
+  `tests/fixtures/worldgen_ext/` не изменялся (`native.tsv` SHA-256
+  `2653265e6d24d42df32d2cf4bbd4069d5eb850d249ebbc4f1cc59ff5be39df32`,
+  30 кейсов). Чужие worktree/refs/status не трогались;
+  `docs/tasks/status/agy.json` не менялся (вне владения). `config/local.toml`
+  присутствует; JAR только читался (`javap`/`unzip` во временный каталог).
+- **SHA коммита с кодом/тестами: `4c81424b2533e22b0ebc7d58b767413a73d23df9`**
+  (`WORLDGEN-EXT-001-A01: LargeBiomes jd generator and ext probe mode`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится из HEAD.
+- Прочитаны: `docs/tasks/WORLDGEN-EXT-001.md` целиком, `AGENTS.md`,
+  `docs/workflow.md`, `docs/parity-testing.md`, релевантные записи
+  `docs/handoffs/agy.md` (включая `WORLDGEN-001-A01`) и handoff
+  `WORLDGEN-EXT-001-C01` в `docs/handoffs/codex.md`; нативная семантика
+  дополнительно сверена по байткоду закреплённого JAR (`jd`, `ay`, `xv`, `xa`,
+  `hd`, `kd`, `uu`).
+
+### Файлы
+
+- `crates/beta-core/src/worldgen.rs` (аддитивно) — `WorldType::LargeBiomes`,
+  `LargeBiomesNoise` (g/h 3×3, d/e/f 3×33×3), `GeneratedLargeBiomesChunkDetail`,
+  `generate_large_biomes_chunk_detail`, `LargeBiomesGenerator`; существующие
+  `generate_chunk`/`Generator`/`HellGenerator` не переписаны (только новая
+  ветка match и обновлённый enum-тест).
+- `crates/beta-core/examples/worldgen_probe.rs` (аддитивно) — режим
+  `WORLDGEN_EXT_INPUT	1	large`: печатает `WORLDGEN_EXT_NATIVE` header с
+  пинами JAR/large/ay/jd и те же 6 строк на кейс; обычный вход без header
+  работает как раньше.
+- `crates/beta-core/tests/worldgen_ext.rs` (новый) — 3 теста: пины header/
+  строк, побайтовое воспроизведение всех массивов 30 кейсов, negative-case
+  Flat.
+- этот handoff.
+
+Фикстуры, `tools/`, `Cargo.toml`/lockfile, `docs/tasks/status/*` и чужие
+worktree не изменялись.
+
+### Что сделано (семантика `jd`)
+
+- `xa.a(1)` → `ay`; `ay.b()` → `jd(world, world.s())`. Климат — тот же `xv`
+  (оракул C01 конструирует его напрямую, как `xa` для normal), поэтому
+  temperature/rainfall/mixing и biome IDs побитово совпадают с Normal для тех
+  же seed/чанка; это зафиксировано фикстурой, а не предположено.
+- `jd` строит те же восемь `uf` в том же порядке RNG (16,16,8,4,4,10,16,8),
+  но сетка плотности 3×33×3 при шаге 2 блока: горизонтальный масштаб шума
+  удвоен (`684.412*2`), вертикальный остаётся `684.412`; интерполяция
+  2×2×32 ячеек по 8×4×8.
+- По байткоду: erosion обнуляется, а vertical-член не читается, поэтому
+  плотность — `blend(d,e,f) - 8.0` с нативным сглаживанием сверху/снизу;
+  terrain пишет только stone/air (без воды/льда), surface не ставит bedrock и
+  воду и берёт `kd.p/q` (12/12 у Desert/Ice Desert, 2/3 иначе); пещеры — общий
+  `sq`, height map — `lm.c()`.
+
+### Команды и результаты
+
+```text
+cargo test --locked --offline -p beta-core --all-targets
+  → PASS, exit 0 (все targets ok, 0 failed; tests/worldgen_ext.rs 3 passed;
+    tests/worldgen.rs и tests/worldgen_hell.rs не регрессировали)
+cargo clippy --locked --offline -p beta-core --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+python3 tools/parity/run.py worldgen --strict --timeout 300
+  → pass: all native chunk fields match exactly; exit 0
+    (report artifacts/parity/worldgen/run-nhe12atx/report.json,
+     case_count=30, mismatch_count=0)
+python3 tools/parity/worldgen_run.py --ext --strict --timeout 300
+  → pass: all native LargeBiomes chunk fields match exactly; exit 0
+    (report artifacts/parity/worldgen-ext/run-musjs7i8/report.json,
+     case_count=30, mismatch_count=0,
+     reference/rust output SHA-256 = 2653265e...39df32)
+git diff --check
+  → PASS, exit 0
+```
+
+Прямое сравнение probe с фикстурами (до коммита):
+
+```text
+./target/debug/examples/worldgen_probe < tests/fixtures/worldgen_ext/input.tsv | cmp - tests/fixtures/worldgen_ext/native.tsv
+  → байт-в-байт (SHA-256 2653265e...39df32)
+./target/debug/examples/worldgen_probe < tests/fixtures/worldgen/input.tsv | cmp - tests/fixtures/worldgen/native.tsv
+  → байт-в-байт (SHA-256 a6a58269...25c0)
+```
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением).
+
+### Что доказано
+
+- 30/30 кейсов C01 воспроизводятся побайтово: block IDs, packed metadata,
+  height map, biome IDs, raw IEEE-754 биты climate и все октавные массивы
+  `jd.g/h/d/e/f`; strict runner сравнивает native и Rust поле в поле
+  (mismatch_count=0), а не только визуально.
+- Группа `worldgen` (Normal) не регрессировала: прежний native-корпус снова
+  проходит strict-runner.
+- Flat — отрицательный кейс: в Beta 1.7.3 нет flat-провайдера
+  (`xa.a(2)` отсутствует), поэтому реализация не выдумывалась; `flat.tsv`
+  (`supported=false`) закреплён тестом.
+
+### Ограничения
+
+- Только terrain-only, как в C01: без populate, руд, структур, сущностей и
+  сохранения.
+- `jd` в этой задаче работает через обычный `xv` (так его строит C01-оракул),
+  поэтому climate/biome совпадают с Normal; «большие биомы» здесь не
+  масштабируют климат через `hd`.
+- Мёртвые вычисления нативного `jd` (erosion/vertical) не воспроизведены: они
+  не могут повлиять на выход; sand/gravel-массивы тоже не читаются, но генератор
+  `n` всё равно создаётся (RNG-порядок сохранён).
+- Проверялся только закреплённый client JAR, Linux/amd64, JDK 17.
+- `docs/tasks/status/agy.json` не обновлялся: файл вне владения A01.
+
+### Следующий шаг
+
+C02: принять `4c81424b2533e22b0ebc7d58b767413a73d23df9` и этот handoff,
+повторить `cargo test -p beta-core --all-targets`, clippy `-D warnings`,
+`cargo fmt --check`, `python3 tools/parity/run.py worldgen --strict`,
+`python3 tools/parity/worldgen_run.py --ext --strict` и `git diff --check`;
+при желании зарегистрировать группу `worldgen-ext` в `tools/parity/run.py`
+(владение координатора).
+
 ## WORLD-STREAMING-001-A01 — динамическое окно чанков вокруг игрока (эта сессия)
 
 - Задача: `WORLD-STREAMING-001-A01` (C02 не выполнялся; Xvfb smoke не запускался).
