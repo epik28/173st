@@ -1,5 +1,121 @@
 # Отчёт Gemini / agy
 
+## LAVA-RENDER-001-A01 — нативная геометрия лавы в beta-view (эта сессия)
+
+- Задача: `LAVA-RENDER-001-A01` только (C02 не выполнялся; группа `lava` в
+  parity runner не регистрировалась). Worktree `/home/andrew/173st/lava-render-a01`,
+  ветка `agents/lava-render-a01`, база `7995b2a`. Модель SubQ Savant 1.4 Free
+  (opencode), без делегирования. Предпосылка `LAVA-RENDER-001-C01`
+  (handoff `fc7fd7ae…`, `native.tsv` SHA-256
+  `cf8fe02bc872ce8848456d63877e2527561a7b52d887f5470032c0656ee1f3d2`,
+  44 основных кейса / 1242 вершины + 4 Nether кейса / 54 вершины) принята и не
+  переоткрывалась; фикстуры не изменялись. Чужие worktree/refs/status не
+  трогались; `docs/tasks/status/agy.json` не менялся. `config/local.toml`
+  присутствует.
+- **SHA коммита с кодом/тестами: `3dc488829ab9ecb39612d8dd06c9185586d6bbf6`**
+  (`LAVA-RENDER-001-A01: native lava fluid geometry in beta-view`). Этот
+  handoff зафиксирован следующим коммитом; его SHA выводится из HEAD.
+- Прочитаны полностью: `docs/tasks/LAVA-RENDER-001.md` (A01), handoff
+  `LAVA-RENDER-001-C01` в `docs/handoffs/codex.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/handoffs/agy.md`,
+  `tests/fixtures/lava_render/{provenance.md,input.tsv}`, `native.tsv`,
+  `tools/oracle/lava_render_corpus.py`, нативный `LavaOracle.java`.
+
+### Файлы
+
+- `crates/beta-view/src/fluid.rs` (единственный изменённый файл) — аддитивный
+  нативный путь лавы ID 10/11 и тест, воспроизводящий весь `native.tsv`.
+- этот handoff.
+
+`crates/beta-view/src/lib.rs`, `crates/beta-view/src/view/scene.rs`, фикстуры и
+`tools/parity/run.py` не менялись: `fluid` уже объявлен в `lib.rs`, а scene и
+parity runner вне владения A01.
+
+### Что сделано
+
+- `mesh` теперь диспетчеризует по ID: 8/9 → прежний water-путь (его тело не
+  менялось, только вынесено в `water_mesh`), 10/11 → новый `lava_mesh`,
+  любой другой ID → `ViewError::UnsupportedFluid(id)`. Metadata > 15 для лавы →
+  `ViewError::InvalidMetadata(metadata)` (как и раньше через рекурсию).
+- `lava_corner` повторяет нативный `cv.l`: высоты углов интерполируются только
+  по лаве (10/11); water-сосед ведёт себя как воздух (прибавляет 1.0), solid —
+  не прибавляет ничего, lava сверху даёт 1.0.
+- `lava_face_visible`: lava-сосед скрывает грань, water-сосед не скрывает;
+  прочие непустые блоки считаются непрозрачным кубом (в bounded neighborhood
+  нет таблицы материалов). Тот же предикат для нижней грани.
+- `lava_flow_angle` — нативный наклон по lava-соседям.
+- `push_lava_bottom` — нативная нижняя грань: позиции `(x,y,z+1)`, `(x,y,z)`,
+  `(x+1,y,z)`, `(x+1,y,z+1)`, порядок индексов `0,1,2,0,2,3`, цвет
+  `0xff7f7f7f`, UV-окно still-lava с `TILE_INSET` на максимальных краях.
+- Все V верхней и боковых граней сдвигаются на `0.125` (32/256, два tile-ряда
+  ниже воды) — это нативный lava-сдвиг; порядок вершин: top, bottom, затем
+  north/south/west/east.
+- Тест `lava_native_fixture_all_vertices` переписан: читает `input.tsv`
+  (точное равенство замороженной `LAVA_SUITE`), строго парсит `native.tsv`
+  (счётчики кейсов, привязка вершин, 8 слов), собирает все 48 сцен (44
+  основных из water-корпуса с lava-ID и каменным полом как в oracle +
+  flow-column с lava снизу; 4 Nether сцены с netherrack-полом, кроме дна мира
+  y=0) и сравнивает вершины по порядку. Ошибки копятся и выводятся одним
+  итоговым assert'ом (без частичного вывода до конца).
+
+### Команды и результаты (все в `/home/andrew/173st/lava-render-a01`)
+
+```text
+cargo test --locked --offline -p beta-view --all-targets
+  → PASS, exit 0 (lib 83 passed / 0 failed; mob_model_probe 3 passed;
+    остальные targets 0 passed; fluid-тесты: 5 passed, включая
+    lava_native_fixture_all_vertices)
+cargo clippy --locked --offline -p beta-view --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+git diff --check
+  → PASS, exit 0
+python3 tools/oracle/lava_render_corpus.py
+  → PASS (offline strict parse + audit); native_sha256
+    cf8fe02bc872ce8848456d63877e2527561a7b52d887f5470032c0656ee1f3d2
+```
+
+Полный `python3 tools/check.py` намеренно не запускался.
+
+### Побайтовое сравнение
+
+`lava_native_fixture_all_vertices` разбирает `native.tsv` целиком: 48 кейсов,
+1296 вершин (1242 основных + 54 Nether), по 8 raw-слов на вершину. Шесть
+моделируемых слов (`x,y,z,u,v,color`) сравниваются побитово и по порядку: **0
+расхождений**. Слова 6/7 (normal/light) `fluid::Vertex` не моделирует; тест
+требует, чтобы в фикстуре они были нулевыми, и это выполнено для всех 1296
+вершин. Фикстура не ослаблялась: сравнение идёт с неизменённым `native.tsv`
+(SHA-256 выше), а `input.tsv` проверяется на точное совпадение.
+
+### Ограничения
+
+- Только геометрия и атрибуты вершин: без GPU/pixel parity, симуляции потока,
+  движения лавы, света и частиц.
+- Nether-строки — это координаты и окружение (y=32/126/0): `FluidNeighborhood`
+  не несёт dimension, а `xp`/`cv.b` не имеют dimension accessor, поэтому
+  dimension -1 не наблюдается и не влияет на геометрию.
+- Непрозрачность соседей приближена как «любой непустой не-жидкостный ID»
+  (как в принятом water-пути): стекло и другие прозрачные блоки скроют грань,
+  хотя нативно не скрывают; таблицы материалов в bounded neighborhood нет.
+- Нижняя грань реализована только в lava-пути, чтобы не менять принятое
+  поведение FLUID-001 воды; нативный `cv.l` рисует её и для воды при
+  неполной опоре снизу, но water-фикстура такого кейса не содержит.
+- Смешанные water/lava соседи реализованы по нативным пробам (вода не скрывает
+  lava-грань, corner учитывает её как воздух), но закреплённая фикстура таких
+  сцен не содержит, поэтому это не часть побайтового доказательства.
+- Подключение к `mesh_cache.rs`/scene не менялось (вне владения): lava уже
+  попадает в opaque pass существующим `liquid_at`, а `fluid_mesh` по-прежнему
+  обходит только water-ID 8/9.
+
+### Следующий шаг
+
+C02 (координатор): принять `3dc488829ab9ecb39612d8dd06c9185586d6bbf6` и этот
+handoff, зарегистрировать группу `lava` в parity runner, прогнать
+`cargo test --locked --offline -p beta-view -p beta-viewer --all-targets`,
+`python3 tools/check.py` и light/lava-регрессии. При необходимости подключить
+lava к `fluid_mesh` в `view/scene.rs` отдельной карточкой.
+
 ## NET-003-A01 — viewer network runtime (эта сессия)
 
 - Задача: `NET-003-A01` только (C02 не выполнялся). Worktree
