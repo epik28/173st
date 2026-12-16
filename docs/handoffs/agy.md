@@ -6827,3 +6827,89 @@ arbitrary world/environment queries.
   перенести scene-loading тесты в `scene_loader.rs`, сузить оставшиеся
   `pub(crate)`, убрать неиспользуемые импорты `main.rs` и перевести
   `scene_loader.rs` на канонические пути модулей.
+
+## MODULARIZE-001-M1b (2026-12-16)
+
+- Задача: MODULARIZE-001-M1b (возобновление прерванного прогона), исполнитель
+  M1b, worktree `/home/andrew/173st/modularize-a01c`, ветка
+  `agents/modularize-a01c`, база/возобновление с WIP `68c9a59`. Владелец:
+  `crates/beta-viewer/src/{main,entities,frame,init,input,interact,tick,meshing,save_ui,client}.rs`
+  и эта запись. Чужие worktree/refs, `docs/tasks/status`, тесты не трогались.
+  Модель DeepSeek V4.1 Flash (opencode), без делегирования.
+- Результат: **PASS**. Оставшиеся `impl App`-методы `main.rs` механически
+  разложены по модулям; `main.rs` больше не содержит `impl App`. Перенос
+  побайтовый: 39/39 методов из базы WIP найдены, тела совпадают с точностью до
+  `pub(crate) `, отступов и переносов rustfmt (сверка нормализованным текстом);
+  `mod tests` (1740 строк) и `mod viewer_save_tests` (48 строк) побайтово
+  идентичны прежним. Логика не менялась.
+- **SHA коммита с кодом: `1bcfde3411fca79e6253e80c14b2783cad769a97`**
+  (`MODULARIZE-001-M1b: finish splitting remaining impl App into modules`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Шаг 1, оценка WIP `68c9a59`: `cargo check --locked --offline -p beta-viewer
+  --all-targets` → **FAIL**: 38 × E0624 «method is private» (вызовы методов
+  между одноуровневыми модулями: `frame`, `interact`, `mining_increment`,
+  `update_aimed_target`, `tick_*`, `spawn_supported_drop*`, `handle_window_event`,
+  `init`, `screen_open` и др.). Других ошибок не было. `cargo test` на WIP
+  отдельно не запускался: та же цель не компилировалась, поэтому test упал бы
+  на этой же сборке. Это чисто механическая поломка видимости; логика WIP не
+  откатывалась: WIP-переносы 30 методов в `entities/frame/init/input/interact/tick`
+  приняты после сверки с базой.
+- Что сделано:
+  - WIP-модули: всем `impl App`-методам добавлен `pub(crate)` (вызовы из
+    соседних модулей и `client.rs`); поведение и тела не менялись.
+  - `tick.rs`: перенесены `note_random_report`, `schedule_sand_after_edit`
+    (план A08; вызываются из `tick.rs`/`interact.rs`).
+  - `meshing.rs` (новый файл, план A09 `meshing.rs`): перенесены
+    `rebuild_dirty_chunks`, `prepare_portal_meshes`, `publish_portal_meshes`,
+    `upload_dirty_meshes`; добавлен `mod meshing;` в `main.rs`.
+  - `save_ui.rs` (план, save-методы): перенесены `save_disposable_copy`,
+    `save_disposable_copy_inner`; добавлен `impl App`.
+  - `client.rs` (целевая раскладка): перенесён `render_menu_overlay`; добавлен
+    `impl App` и импорт `depth` + `wgpu::util::DeviceExt`.
+  - `main.rs`: импорты save-хелперов, нужные только тестам, перенесены в
+    существующий `#[cfg(test)] use crate::{...}`; `save_level_long` из
+    `main.rs` убран (в `main.rs` не использовался). `main.rs` оставлен с
+    `mod`-объявлениями, импортами, константами, `main`, `run`, `struct App`,
+    `mod viewer_save_tests`, `mod tests`. Тесты не переносились.
+- Файлы и строки (итог):
+  - `main.rs` 2762 → **2144** (до возобновления WIP; в базе WIP `68c9a59^`
+    было 7120): 403 строки не-тестового кода + 1740 `mod tests` + 48
+    `viewer_save_tests` (с учётом `#[cfg(test)]`/пустых строк);
+  - `entities.rs` 353 (без изменений по строкам, только `pub(crate)`);
+  - `frame.rs` 1106 (только `pub(crate)`);
+  - `init.rs` 990 (только `pub(crate)`);
+  - `input.rs` 485 (только `pub(crate)`);
+  - `interact.rs` 762 → 765 (rustfmt-перенос сигнатуры `interact` из-за
+    `pub(crate) `);
+  - `tick.rs` 680 → 742 (+62: два метода и `pub(crate)`);
+  - `meshing.rs` новый, 232;
+  - `save_ui.rs` 68 → 326 (+258: два save-метода);
+  - `client.rs` 724 → 810 (+86: `render_menu_overlay`, импорты; остальное —
+    существовавший код M1).
+- Точные команды и результаты (итоговое дерево):
+  - `cargo test --locked --offline -p beta-viewer --all-targets` → **PASS**,
+    exit 0: lib `173 passed`, binary `292 passed; 3 ignored`, все
+    integration/example targets ok, 0 failed — те же числа, что в handoff M1/M2;
+  - `cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings`
+    → **PASS**, exit 0 (0 предупреждений);
+  - `cargo fmt --all -- --check` → **PASS**, exit 0;
+  - `git diff --check` → **PASS**, exit 0;
+  - промежуточно: `cargo check --locked --offline -p beta-viewer --all-targets`
+    → PASS, 0 ошибок/предупреждений; полный `tools/check.py` намеренно не
+    запускался (запрещён назначением).
+- Что осталось в `main.rs` намеренно: только `mod tests` и
+  `mod viewer_save_tests` (перенос тестов — отдельный шаг A16 по условию
+  «Do not move the tests yet»). Диапазонов `impl App` в `main.rs` не осталось;
+  неоднозначных диапазонов нет. `meshing.rs` создан сверх шести WIP-файлов,
+  потому что план (A09, целевая раскладка) назначает эти четыре метода именно
+  ему, а `main.rs` по условию не должен содержать `impl App`.
+- Ограничения: во всех затронутых модулях по-прежнему `use crate::*;` (M2
+  заменит на явные импорты); `pub(crate)` выставлен всем `impl App`-методам
+  модулей, а не минимальному набору (минимизация — M2); `frame.rs` остаётся
+  монолитным оркестратором (подшаги A12a–A12e не делались); `save_ui.rs`
+  содержит save-методы, но не save-тесты; комментарий в `client.rs` о том,
+  что «задача не владеет main.rs», оставлен как был (не часть переноса).
+- Следующий шаг: координатору принять `1bcfde34…` и handoff-коммит; затем M2
+  (явные импорты и минимальная видимость по модулям) и последовательные
+  подшаги A12 (frame → world_render/hud_ui/inventory_ui/container_ui), A13
+  (input по arms) и A16 (распределение тестов, чистка `main.rs` до ~200 строк).
