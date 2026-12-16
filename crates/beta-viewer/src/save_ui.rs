@@ -1,4 +1,7 @@
-use crate::*;
+use crate::{App, world_create};
+use beta_core::items::Inventory;
+use beta_viewer::loader;
+use std::{collections::BTreeMap, fs};
 /// Build the bounded player save state from live viewer state. The
 /// controller position is the feet point; the saved `Pos` is the eye point
 /// (`feet.y + (double) 1.62f`, exactly as native `sn.d` writes it).
@@ -56,10 +59,7 @@ pub(crate) fn parse_region_coords(name: &str) -> Option<(i32, i32)> {
     let (x, z) = body.split_once('.')?;
     Some((x.parse().ok()?, z.parse().ok()?))
 }
-pub(crate) fn save_level_long(
-    root: &beta_core::nbt::NamedTag,
-    name: &'static str,
-) -> Result<i64, String> {
+fn save_level_long(root: &beta_core::nbt::NamedTag, name: &'static str) -> Result<i64, String> {
     let fields = beta_core::save::level_data_fields(root).map_err(|error| error.to_string())?;
     match beta_core::save::compound_field(fields, name).map_err(|error| error.to_string())? {
         beta_core::nbt::Tag::Long(value) => Ok(*value),
@@ -91,7 +91,7 @@ impl App {
         }
     }
 
-    pub(crate) fn save_disposable_copy_inner(&self) -> Result<std::path::PathBuf, String> {
+    fn save_disposable_copy_inner(&self) -> Result<std::path::PathBuf, String> {
         #[cfg(not(target_os = "linux"))]
         {
             let _ = self;
