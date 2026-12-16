@@ -9538,3 +9538,114 @@ clippy `-D warnings`, `cargo fmt --check`, `git diff --check` и Xvfb smoke
 с нажатием F3 (строки видны, F3 выключает). Возможная отдельная карточка:
 вынести F3-состояние из thread-local в поле `App` и добавить недостающие
 счётчики (chunk updates, entity count), чтобы убрать `?`-строки.
+
+## PRESENT-011-A01 (2026-12-16)
+
+- Задача: `PRESENT-011-A01` только (C02 не выполнялся; GPU/Xvfb smoke не
+  запускался). Worktree `/home/andrew/173st/present011-a01`, ветка
+  `agents/present011-a01`, база `6ecb018`. Модель SubQ Savant 1.4 Free
+  (opencode), без делегирования. Чужие worktree/refs/status не трогались;
+  `docs/tasks/status/agy.json` не менялся. `config/local.toml` присутствует;
+  JAR в этой сессии не перечитывался.
+- Предпосылки PRESENT-007 (численная модель чата) и PRESENT-009 (P4d
+  RGBA-пайплайн) приняты и не переоткрывались: фикстуры
+  `tests/fixtures/chat_p4b/` не изменялись (211 fade / 20 layout / 13 blink /
+  16 color / 256 font / 14 wrap строк), порядок строк из PRESENT-007 сохранён.
+- **SHA коммита с кодом/тестами: `20188b08c5590bc331250073b59433569c5d1db0`**
+  (`PRESENT-011-A01: chat RGBA P4d pipeline with fade and background rects`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится из HEAD.
+- Прочитаны только назначенные файлы: `docs/tasks/PRESENT-011.md`,
+  `docs/tasks/PRESENT-007.md`, `crates/beta-viewer/src/chat.rs`, chat draw
+  block в `frame.rs`, P4d-определения `hud_overlay.rs` и setup в
+  `init.rs`/`gpu.rs`.
+
+### Файлы
+
+- `crates/beta-viewer/src/chat.rs` (аддитивно) — `ChatP4dVertex` (alias на
+  принятый 32-байтный `hud_overlay::P4dVertex`), `ChatP4dFrame` с диапазонами
+  solid/textured draw, `p4d_frame`, `color_alpha`/`argb_color`, `push_quad`;
+  существующие `ChatFrame`, `ChatVertex`, `glyph_vertices` и все raw-bits
+  тесты не изменены; 4 новых теста.
+- `crates/beta-viewer/src/frame.rs` (минимально) — chat draw path заменён с
+  `hud_cube_pipeline` (RGB) на `p4d_solid_pipeline` для прямоугольников и
+  `p4d_pipeline` + `font_bind` для глифов; буфер чата по-прежнему per-frame.
+- этот handoff.
+
+`hud_overlay.rs`, `init.rs`, `gpu.rs`, фикстуры и `tools/` не изменялись:
+P4d-пайплайн и 32-байтная вершина уже приняты в PRESENT-009.
+
+### Что сделано
+
+- `p4d_frame(&ChatFrame, viewport, gui_scale)` конвертирует принятую численную
+  модель в P4d RGBA-вершины: сначала все `ub.a(IIIII)` прямоугольники в
+  порядке модели (история сверху вниз, затем поле ввода), затем глифы в
+  порядке модели (shadow pass, затем основной pass, построчно). Геометрия и
+  RGB берутся из уже принятого `glyph_vertices` (побитово те же), alpha
+  добавляется из ARGB-байта модели.
+- Per-line fade alpha не пересчитывается: `hud.frame()` уже применяет
+  `fade_alpha(age)` из таблицы; в вершину уходит ровно старший байт цвета
+  (`alpha as f32 / 255.0`) без повышения яркости. Background rect остаётся
+  `(alpha / 2) << 24`.
+- Нулевой старший байт цвета трактуется как «alpha не задана» → непрозрачный
+  (legacy-конвенция фиксированного пайплайна): `INPUT_TEXT_COLOR = 0x00E0E0E0`
+  иначе был бы полностью прозрачным. Ненулевой байт используется как есть.
+- Порядок draw: solid-диапазон, затем textured. Нативные прямоугольники не
+  перекрывают текстовые quad'ы, поэтому это пиксельно эквивалентно нативному
+  чередованию rect/shadow/text внутри строки; порядок внутри каждого класса
+  точный (модель разделяет rects и glyphs).
+
+### Тесты (chat.rs)
+
+- `p4d_vertices_are_bit_identical_to_the_chat_model` — независимо
+  пересчитывает ожидаемые вершины из `ChatFrame` (позиции, UV, RGBA) и
+  сравнивает с GPU-путём побитово через `assert_eq!` на f32; проверяет размер
+  upload (32 байта/вершина) и диапазоны draw. Закрытый чат с fade и открытый с
+  вводом; viewport 640x480/scale 2 и вырожденный (1,1)/scale 1.
+- `p4d_alpha_keeps_the_native_integer_path` — age 190 → alpha 63: background
+  31/255, текст 63/255 (< 1.0, без глобального повышения), §-код даёт opaque
+  1.0, открытый чат форсирует 255; `0x00E0E0E0` → alpha 1.0.
+- `p4d_solid_pass_draws_model_rectangles_in_order` — история (127/255), затем
+  поле ввода (128/255); углы quad'а `(x1,y2)(x2,y2)(x2,y1)(x1,y1)`.
+- `p4d_path_does_not_panic_on_empty_long_or_non_ascii` — пустой кадр,
+  `"W".repeat(4000)` (10 видимых строк), вырожденный viewport (0,0)/scale 0 и
+  не-ASCII история+ввод; все координаты finite.
+
+### Команды и результаты (все в `/home/andrew/173st/present011-a01`)
+
+```text
+python3 -m unittest tests.python.test_chat_p4b_audit -v
+  → PASS: Ran 43 tests in 39.302s ... OK
+cargo test --locked --offline -p beta-viewer --all-targets
+  → PASS, exit 0 (bin 390 passed / 0 failed / 3 ignored; lib 210 passed;
+    все integration/example targets ok, 0 failed)
+cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+git diff --check
+  → PASS, exit 0
+```
+
+Полный `python3 tools/check.py` намеренно не запускался (запрещён назначением).
+
+### Ограничения
+
+- GPU-кадр не снимался: Xvfb/wgpu smoke не запускался; проверка численная
+  (вершины), не пиксельная. P4d-пайплайны создавались при старте ещё в
+  PRESENT-009, но чат под ними в реальном окне не наблюдался.
+- `ChatFrame` хранит rects и glyphs раздельно, поэтому точное нативное
+  чередование rect/text внутри строки из модели не восстанавливается;
+  отрисовка двумя пассами эквивалентна, пока прямоугольники не перекрывают
+  текст (для принятой геометрии это так).
+- Нулевой alpha-байт → opaque: это интерпретация legacy-цвета
+  `0x00E0E0E0`; нативная ветка glColor для нулевой alpha отдельным oracle не
+  перепроверялась (вне границ карточки).
+- Проверялся только Linux/amd64.
+
+### Следующий шаг
+
+C02: принять `20188b08c5590bc331250073b59433569c5d1db0` и этот handoff,
+прогнать `python3 -m unittest tests.python.test_chat_p4b_audit -v`,
+`cargo test --locked --offline -p beta-viewer --all-targets`, clippy
+`-D warnings`, `cargo fmt --all -- --check`, `git diff --check` и, при
+возможности, Xvfb smoke с открытым чатом и затухающими строками.
