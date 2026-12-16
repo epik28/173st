@@ -171,6 +171,90 @@
 - Следующий шаг: координатору принять `ffe901a0fb4c75b6f6122359d2e644ab394586f5`
   и этот handoff; далее M2-cleanup остальных модулей своими исполнителями,
   а перенос атласных тестов — в последовательном шаге распределения тестов.
+## MODULARIZE-001-M2-gpu (2026-12-16)
+
+- Задача: MODULARIZE-001-M2-gpu (M2-cleanup волны MODULARIZE-001),
+  исполнитель M2 только для `crates/beta-viewer/src/gpu.rs`. Worktree
+  `/home/andrew/173st/m2-gpu`, ветка `agents/m2-gpu`. Предыдущий запуск
+  прервался на WIP-коммите `db55a0b`; WIP заменён итоговым коммитом
+  (WIP-сообщение убрано после верификации, тот же приём, что в M2-atlas).
+  Модель SubQ Savant 1.4 Free (opencode), без делегирования. Чужие
+  worktree/refs/status не трогались; `config/local.toml` присутствует.
+  Прочитаны полностью `docs/tasks/MODULARIZE-001.md`, `AGENTS.md`,
+  `docs/workflow.md`.
+- **SHA коммита с кодом: `0ff197de6cabb0ad1a1307720c5c736450f43a21`**
+  (`MODULARIZE-001-M2-gpu: explicit imports in gpu`). Этот handoff
+  зафиксирован следующим коммитом; его SHA выводится Git.
+- Владение: только `crates/beta-viewer/src/gpu.rs` (финальное состояние
+  относительно WIP) и эта запись. `main.rs`, другие модули, тесты,
+  fixtures и docs не менялись.
+- Что изменено (diff относительно базового `86b14bb` — только import-блок,
+  +4/−1 строк; единственное сужение из WIP откатано):
+  - Wildcard `use crate::*;` заменён явными импортами ровно
+    используемых имён: `use crate::{MENU_SHADER, backend, menu};`,
+    `use std::{collections::BTreeMap, sync::Arc};`,
+    `use wgpu::util::DeviceExt;` (трейт для `create_buffer_init`),
+    `use winit::{event_loop::ActiveEventLoop, window::Window};`.
+    Остальные импорты (`crate::mesh_cache::SectionMeshKey`,
+    `crate::render::preferred_surface_format`) уже были полными и не менялись.
+  - Видимость: каждый из 73 `pub(crate)` элементов проверен отдельно
+    (временно убрать `pub(crate) ` → `cargo check --locked --offline
+    -p beta-viewer --all-targets`): все они требуют `pub(crate)` —
+    4 struct (`GpuCore`, `ChooserGpu`, `Gpu`, `GpuChunkMesh`),
+    поля `GpuCore` (instance, adapter, device, queue), все поля
+    `Gpu` (58), поля `GpuChunkMesh` (vertex, index, index_count) и
+    методы (`GpuCore::new`, `ChooserGpu::new`, `ChooserGpu::resize`,
+    `ChooserGpu::render_vertices`). Единственное сужение из WIP
+    откатано: `portal_vertex` снова `pub(crate)`, т.к. `main.rs`
+    использует его в struct-литерале `Gpu { … portal_vertex, … }`
+    (main.rs:3659) и в обращениях (`gpu.portal_vertex = vertex;` в
+    main.rs:1625, `g.portal_vertex.slice(..)` в main.rs:4744). Без
+    правки `main.rs` сузить нельзя.
+  - Мёртвых импортов нет: удаление любого из 10 импортируемых имён
+    (SectionMeshKey, preferred_surface_format, MENU_SHADER, backend,
+    menu, BTreeMap, Arc, DeviceExt, ActiveEventLoop, Window) даёт
+    exit 101 → каждый импорт обязателен.
+  - Тесты: явно gpu-тестов нет (grep по `GpuCore|ChooserGpu|Gpu\b|
+    GpuChunkMesh` в коде тестов `main.rs`, `client.rs`, `render.rs`
+    находит только не-тестовое использование). Перенос тестов из
+    `mod tests` `main.rs` в `#[cfg(test)]` gpu.rs требует правки
+    `main.rs`, что вне владения M2-gpu (тот же приём, что в M2-mesh,
+    M2-scene, M2-atlas, M2-render); имена тестов не менялись, перенос
+    не выполнялся.
+- Точные команды и результаты (все в `/home/andrew/173st/m2-gpu`):
+  - `git show db55a0b` → диф WIP: замена wildcard-импорта и
+    ошибочное сужение `portal_vertex` до private;
+  - `cargo check --locked --offline -p beta-viewer --all-targets`
+    на WIP-дереве → **FAIL** (exit 101): E0616 `field
+    'portal_vertex' of struct 'Gpu' is private` (main.rs:1625,
+    main.rs:4744);
+  - после восстановления `pub(crate) portal_vertex`:
+    `cargo check --locked --offline -p beta-viewer --all-targets` →
+    **PASS** (exit 0);
+  - 73 пробы сужения видимости (каждая: удалить `pub(crate)` у одного
+    элемента, затем `cargo check --locked --offline -p beta-viewer
+    --all-targets`) → все 73 дают exit 101 (элемент требует
+    `pub(crate)`);
+  - 10 проб удаления импортов → все дают exit 101 (импорты обязательны);
+  - `cargo test --locked --offline -p beta-viewer --all-targets` →
+    **PASS** (exit 0): lib `173 passed; 0 failed`, binary
+    `292 passed; 0 failed; 3 ignored`, остальные targets ok,
+    суммарно 0 failed;
+  - `cargo clippy --locked --offline -p beta-viewer --all-targets
+    -- -D warnings` → **PASS** (exit 0, 0 предупреждений);
+  - `cargo fmt --all -- --check` → **PASS** (exit 0);
+  - `git diff --check` → **PASS** (exit 0);
+  - полный `python3 tools/check.py` намеренно не запускался (запрещён
+    назначением).
+- Ограничения: минимальная видимость gpu.rs достигнута при текущем
+  расположении потребителей (`main.rs`, `client.rs`, `render.rs`);
+  без правки этих файлов сузить нельзя. Тесты не двигались (перенос
+  требует правки `main.rs`); после распределения тестов (шаг A16)
+  часть `pub(crate)` может стать private (test-only).
+- Следующий шаг: координатору принять
+  `0ff197de6cabb0ad1a1307720c5c736450f43a21` и этот handoff; далее
+  M2-cleanup остальных модулей своими исполнителями, а перенос тестов
+  — в последовательном шаге распределения тестов.
 
 ## MODULARIZE-001-M2-tickworld (2026-12-16)
 
