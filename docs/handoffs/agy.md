@@ -10025,3 +10025,88 @@ python3 tools/check.py (на чистом коммите 27220fb)
 C02/интеграция: принять коммит, проверить в реальном окне переходы
 Options → Video/Controls → Done → Options для main menu и pause;
 при появлении binding-таблицы в `input` подключить remap.
+## BLOCK-ORIENT-003-A01: нативная metadata special-блоков
+
+**Задача:** `BLOCK-ORIENT-003-A01`. **Коммит:** `b7f4174`.
+**Файлы:** `crates/beta-core/src/block/edit.rs`,
+`crates/beta-core/src/block/tests/edit.rs`,
+`crates/beta-viewer/src/placement_runtime.rs`,
+`crates/beta-viewer/src/edit_support.rs`.
+**C01-эталон:** `tests/fixtures/block_orient/native.tsv` (2 112 кейсов,
+JAR SHA-256 `af1fa04b...db4c`), см. раздел C01 в `docs/handoffs/codex.md`.
+
+### Что сделано
+
+- В `beta-core` добавлено правило `special_placement`: ровно снятые нативные
+  правила для 22 принятых Special-ID. Учитываются сторона клика, yaw, целевая
+  клетка и семь соседей; pitch не входит, потому что корпус доказал его
+  нулевое влияние для -90/0/90. Поддержка проверяется через тот же
+  `FullCubeStates`, что передаёт `place_block`.
+- `BlockScene::place_special_block` сначала читает все соседи (незагруженный
+  сосед = `None`, без паники), а затем одной операцией меняет блок; отказ
+  оставляет блок и revision нетронутыми. `place_block` маршрутизирует special-ID
+  в это правило. Лестницы (53/67) явно отклоняются здесь: их ориентация
+  зависит от yaw, которого в вызове `interact` нет.
+- `placement_runtime::selected_block` теперь выбирает снятые special-предметы:
+  slab 44 (damage 0..2), а также 27, 28, 54, 60, 64, 65, 66, 70, 71, 72, 75,
+  76, 78, 81, 85, 90.
+- Тест `special_placement_matches_every_native_block_orient_row` проходит все
+  2 112 нативных строк через публичный API и сверяет accepted, итоговый
+  ID+metadata и расход предмета. Дополнительно проверены атомарность отказа,
+  stale hit, занятая цель, незагруженный сосед, маршрутизация `place_block`,
+  домены metadata из `block_registry`, синхронизация в render-чанк и dirty
+  chunks.
+
+### Команды и результаты (в `/home/andrew/173st/block-orient-a01`)
+
+```text
+python3 tools/oracle/block_orient_corpus.py --jar ../.local/minecraft/client-b1.7.3.jar
+  → PASS: 2112 cases, sha256 2ebfd613..., repeat_identical true
+python3 -m unittest tests.python.test_block_orient_corpus -v
+  → PASS: Ran 8 tests ... OK
+cargo test --locked --offline -p beta-core -p beta-viewer --all-targets
+  → PASS, exit 0 (все target'ы, 0 failed; beta-core lib 299 passed,
+    beta-viewer bin: включая 9 placement-тестов)
+cargo clippy --locked --offline -p beta-core -p beta-viewer --all-targets -- -D warnings
+  → PASS, exit 0
+cargo fmt --all -- --check
+  → PASS, exit 0
+git diff --check
+  → PASS, exit 0
+python3 tools/check.py
+  → PASS, exit 0 («Workspace checks passed. Parity coverage must be checked separately.»)
+```
+
+### Что доказано
+
+- Для всех снятых контекстов (2 112 строк) Rust-правило совпадает с нативным
+  клиентом по accepted/rejected, итоговому ID+metadata и расходу предмета.
+- Отказ атомарен: блок, соседи и revision не меняются.
+- Незагруженный сосед не вызывает паники.
+- Размещённое состояние входит в принятый metadata-домен `block_registry`,
+  а изменённый чанк попадает в `dirty_chunks` и синхронизируется в render-сцену.
+
+### Ограничения
+
+- Полная интеграция в RMB-путь для лестниц (53/67) невозможна в границах
+  владения: `interact.rs` не передаёт yaw. Правило и тест для yaw есть, но
+  игровой путь эти ID явно отклоняет.
+- Отдельный маршрут `ItemDoor` (предметы 324/330) не снят; корпус покрывает
+  block-item `gm.c[64]`/`gm.c[71]`, который ставит одну нижнюю половину.
+- `interaction_shape` по-прежнему не описывает ray-shape большинства special-
+  блоков (лестница, рельсы, сундук, плита и т.д.): после установки они
+  рендерятся, но прицеливание по ним ограничено существующим набором. Это
+  не ослаблено и не расширено в этой карточке.
+- Снежный no-op (`78` в `78:0` сверху) нативно accepted без расхода, но edit
+  API не умеет «успех без изменения», поэтому этот кейс отклоняется с
+  `TargetOccupied`; в чистом правиле он промоделирован.
+- Инвентарь `beta-core` пока не знает часть special-ID (36, 59, 60, 64, 71,
+  75, 78, 81, 90), поэтому игровой путь для них недоступен до расширения
+  реестра предметов; правило при этом покрыто тестом через `BlockScene`.
+
+### Следующий шаг
+
+C02: принять коммит `b7f4174` (плюс коммит с этими handoff-записями),
+перепроверить корпус и Rust-правило, прогнать полный `tools/check.py` и,
+если нужно, расширить `interact.rs`/items-реестр отдельной карточкой для yaw-
+зависимых лестниц и `ItemDoor`.

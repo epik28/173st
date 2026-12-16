@@ -7321,3 +7321,42 @@ python3 -m unittest tests.python.test_video_controls_audit -v
 C02: принять `27220fb6e50742a357f2288a53beff84bac02187` и этот handoff,
 прогнать команды приёмки карточки и подтвердить, что `tests/fixtures/client_ui/`
 не изменился.
+## BLOCK-ORIENT-003-C01 native special-block placement metadata
+
+- Task: `BLOCK-ORIENT-003-C01`, implementation commit `b7f4174`.
+- Native oracle: `tools/oracle/block_orient_corpus.py` compiles
+  `tests/fixtures/block_orient/BlockOrientOracle.java` against the pinned JAR
+  and drives `ob.a(gs, fd, iz, x, y, z, side)` in disposable byte-array chunks
+  (no world constructor, no save access). Every case also replays the native
+  metadata pipeline (`world.b` + `Block.e(onBlockPlaced)` +
+  `Block.a(onBlockAdded)`) in a second fresh memory world.
+- Matrix: the 22 `BlockRenderClass::Special` IDs of the accepted registry
+  (27, 28, 36, 44, 50, 53, 54, 59, 60, 64, 65, 66, 67, 70, 71, 72, 75, 76, 78,
+  81, 85, 90), slab damages 0..2, sides 0..5, yaws 0/90/180/270, pitches
+  -90/0/90, neighbours air/solid_below/sand_below/same_target. Support variants
+  are not generated for side 1 because that cell is the aimed stone. Total
+  2,112 cases, captured twice per JVM run and twice more by `verify()`.
+- Fixture: `tests/fixtures/block_orient/native.tsv`
+  (SHA-256 `2ebfd613adb759640953563f388b100fc3299fffe5c88347f1f4e31a8bee1f54`)
+  and `audit.json`. The audit pins the JAR SHA-256, the class hashes
+  (fd, lm, uu, gm, ck, en, iz, ob, gs, sn), the rotation fields `sn.aS` yaw /
+  `sn.aT` pitch, zero world constructors, no save access, the oracle source
+  hash and the untouched accepted `block`/`block-placement` fixture hashes.
+- Captured rules: pitch never changes a result; stairs rotate with yaw
+  (0->2, 90->1, 180->3, 270->0); torches use side 5/4/3/2/1 for
+  top/south/north/west/east; slabs keep the item damage; ladders use the wall
+  face 2..5; rails/plates/snow/fence need floor support; doors occupy one
+  captured cell; snow stacking is an accepted no-consumption no-op.
+- Checks: `python3 tools/oracle/block_orient_corpus.py --jar
+  ../.local/minecraft/client-b1.7.3.jar` -> 2,112 cases, repeat identical;
+  `python3 -m unittest tests.python.test_block_orient_corpus -v` -> 8 tests
+  OK; `python3 tools/check.py` -> PASS (exit 0). The Rust rule match and the
+  remaining targeted commands are recorded in the A01 section
+  (`docs/handoffs/agy.md`).
+- Limitations: the separate `ItemDoor` route (items 324/330) is not covered;
+  only the block item registered at `gm.c[64]`/`gm.c[71]` is captured. The
+  scene is anchored inside one chunk because raw cross-chunk chunk writes
+  trigger native relight side effects in the setup itself. Unsupported
+  registry IDs and post-placement block behaviour (ticks, drops, redstone)
+  remain out of scope.
+- Next: C02 accepts the corpus and the Rust rule match in the A01 section.
