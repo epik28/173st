@@ -1,5 +1,123 @@
 # Отчёт Codex
 
+## WORLD-REBASELINE-001-A01 — baseline локального мира обновлён; region-корпус и view-parity заблокированы пинами вне ownership (эта сессия)
+
+- Задача: `WORLD-REBASELINE-001` (A01 executor) только. Worktree
+  `/home/andrew/173st/world-rebaseline-a01`, ветка `agents/world-rebaseline-a01`;
+  модель SubQ Savant 1.4 Free (opencode), без делегирования. Чужие
+  worktree/refs/status не трогались, push не выполнялся. `save`/`save-full`
+  не запускались: одноразового клона Prism-инстанса нет.
+- **SHA коммита с фикстурами: `cb50ef464d9f193cbec7e11284dc57aa226e9a54`**
+  (`WORLD-REBASELINE-001-A01: rebaseline local world manifests and view pin`);
+  этот handoff зафиксирован следующим коммитом, его SHA выводится из HEAD.
+
+### Мир: прежний pin → текущий мир (SHA-256, размер, present)
+
+```text
+level.dat       411 B                    2711d16242afd13909575955d4a34502da01f6f666ee79341fe1c1ba96c8a960
+                                     →  8c243f2e32d9147995e10e43adb0c4592e44871ee67aa691e1764bcb94ca8139
+r.-1.-1.mcr     761856 B, present 172    b41220e2e389bf303984fa7211192debc7e1db3e49b89c168101a3ed748c435f
+                → 851968 B, present 196  8671b7d88e2ddf74bfa6d11f315733ae4f01346fe1707dc18c331dab4073e714
+r.-1.0.mcr      843776 B, present 196    e189d75077763fd00813f5929a14a9de85704b55ef8042afb8fd2fb2f5801004
+                → 843776 B, present 196  ffbf3720e547aed1f121af927778573ab0a85580a57723bb39e2c93503c3bf3d
+r.0.-1.mcr      1019904 B, present 184   59ce84edc6afcec1f962e0d88f519e359137c7245b688a58ab340414b12eb0ba
+                → 1060864 B, present 196  953007924891856823cb51d89ecaa8f0f763cc975c8e0d5d09665c4170ca0ae7
+r.0.0.mcr       782336 B, present 152    67f39f4c77538f178fa7acb155030908f84c079b70f27d44d85f4a20fe965b7a
+                → 995328 B, present 196   f48c1f9016a841bd3b1b7bd9e086fa577305800757e63d1a2584d68ec8d208d9
+```
+
+- Present-итог: **704 → 784** (по 196 на каждый region-файл).
+- Все пять файлов хешированы дважды: в начале сессии и после всех прогонов.
+  Значения совпали; Prism-инстанс и мир байт-идентичны. Корпуса только
+  снапшотят мир в `artifacts/` и сверяют хеши до/после.
+
+### Изменённые файлы
+
+- `tests/fixtures/region/sources.json` — size/SHA-256/present по текущему миру.
+- `tests/fixtures/world/sources.json` — то же плюс `level.dat`.
+- `tests/fixtures/world/audit.json`, `tests/fixtures/world/generated.json` —
+  перегенерированы штатным `world_corpus.py --write` (source-пины текущего мира;
+  покрытие осталось прежним, см. «Ограничения»).
+- `tests/fixtures/view/audit.json`, `tests/fixtures/view/live.tsv` —
+  перегенерированы штатным `view_corpus.py --write` (режим задокументирован в
+  `--help`: «write the reviewed native result to the tracked fixture»);
+  `scene.tsv`/`synthetic.tsv` не изменились.
+- `docs/handoffs/codex.md` — этот отчёт.
+
+### Команды и результаты
+
+```text
+python3 tools/oracle/region_corpus.py --write
+  → ValueError: live occupied count differs from contract
+    (tools/oracle/region_corpus.py:96; фактически present = 784 = 196×4,
+     контракт жёстко 704)
+python3 tools/oracle/world_corpus.py --write
+  → PASS: 749 live rows, chunk_present=704, chunk_absent=44,
+    ij_b_DataInput=705, qj_a_int_int=748, native_chunk_loads=0,
+    reference_sha256=989f452a57cfd7faf965e3db8245d840c5837686e5f5cb6d4ab0b02f60464694
+python3 tools/oracle/view_corpus.py --write
+  → PASS: scene_chunks=25, unique_states=43, mapping_cases=47,
+    unique_neighbor_pairs=1513, supported=20, unsupported=27,
+    native_calls_tile=282, native_calls_visibility=1795, repeatable=true
+python3 tools/parity/run.py region --strict --timeout 900
+  → pass: all records match exactly
+python3 tools/parity/run.py world --strict --timeout 900
+  → pass: all records match exactly
+python3 tools/parity/run.py view --strict --timeout 900
+  → error: rust-run: exit 1
+    rust-run.stderr: view_probe: invalid input: copied level.dat size/hash mismatch
+python3 -m unittest tests.python.test_region_corpus tests.python.test_world_corpus -v
+  → Ran 8 tests ... OK
+python3 tools/check.py
+  → exit 0: Workspace checks passed. Parity coverage must be checked separately.
+git diff --check
+  → PASS (exit 0)
+```
+
+### Блокеры (вне ownership карточки; не чинились)
+
+1. `tools/oracle/region_corpus.py` жёстко требует 704 present-чанка
+   (`if sum(v["present"] ...) != 704`, строки 95–96; затем повторно
+   `audit["present"] != 704` и `"present": 704` в записываемом `audit.json`).
+   Текущий мир даёт 784, поэтому `--write` падает до запуска native oracle.
+2. `crates/beta-viewer/src/loader/mod.rs:29–55` жёстко пинит прежний мир
+   (`FILES`: `level.dat` 411 B / `2711d162…` и четыре `.mcr`). `view_probe`
+   отвергает текущий мир (`copied level.dat size/hash mismatch`), поэтому
+   `view --strict` = error, хотя native reference уже побайтово совпадает с
+   перегенерированной фикстурой
+   (`reference_output_sha256 = expected_fixture_sha256 = 195559b69202bc16d69b32872a80c6e707afc89b807470ca658f4040f7a9e4ce`).
+3. Из-за (1) `tests/fixtures/region/live.tsv` остался прежним, поэтому
+   `world_corpus.py --write` обновил source-хеши в audit, но прогнал старые
+   749 координат (704 present), а не все 784 текущих чанка. `sources.json`
+   при этом уже содержит фактический present 196×4.
+
+### Что доказано
+
+- Мир прочитан read-only и не изменён: два замера SHA-256 всех пяти файлов
+  совпали; `artifacts/`-снапшоты сверяют исходные и скопированные хеши.
+- `region` и `world` parity проходят на текущем мире после обновления
+  манифестов.
+- `view` native-эталон для текущего мира перегенерирован и воспроизводим;
+  оставшийся сбой — не расхождение фикстуры, а жёсткий source-pin в Rust-пробе.
+
+### Ограничения
+
+- `region`/`world` native-корпуса не перегенерированы в полном объёме;
+  world-audit покрывает старые координаты.
+- `view --strict` не проходит; причина вне ownership карточки.
+- `save`/`save-full` не запускались (нет одноразового клона инстанса).
+- Только локальный baseline пользователя; фикстуры native-derived.
+
+### Следующий шаг
+
+- Владельцу `tools/oracle/region_corpus.py`: вывести 704 (и связанные
+  `749/748/705` в `world_corpus.py`) из текущего мира/манифеста, затем
+  повторить `region_corpus.py --write` и `world_corpus.py --write`.
+- Владельцу `crates/beta-viewer/src/loader/mod.rs`: обновить `FILES` под
+  текущий мир (или брать пин из манифеста), затем `view --strict`.
+- После этого повторить весь набор проверок и принять
+  `cb50ef464d9f193cbec7e11284dc57aa226e9a54` вместе с этим handoff.
+
 ## WORLDGEN-EXT-001-C01 — native LargeBiomes oracle, pinned corpus и определение Flat (эта сессия)
 
 - Задача: `WORLDGEN-EXT-001-C01` только (Rust A01 и C02 не выполнялись). Worktree
