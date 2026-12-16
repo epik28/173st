@@ -1,5 +1,155 @@
 # Отчёт Codex
 
+## WORLDGEN-EXT-001-C01 — native LargeBiomes oracle, pinned corpus и определение Flat (эта сессия)
+
+- Задача: `WORLDGEN-EXT-001-C01` только (Rust A01 и C02 не выполнялись). Worktree
+  `/home/andrew/173st/worldgen-ext-a01`, ветка `agents/worldgen-ext-a01`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. Чужие worktree/refs/status
+  не трогались; `docs/tasks/status/codex.json` не менялся: записи
+  WORLDGEN-EXT-001 в `docs/tasks/queue.json` этого worktree нет. Карточка
+  `docs/tasks/WORLDGEN-EXT-001.md` в этом worktree отсутствует, поэтому она
+  прочитана read-only из `/home/andrew/173st/codex/docs/tasks/WORLDGEN-EXT-001.md`.
+- **SHA коммита с кодом/фикстурами/тестами: `33d8d8b41b758fc89539527e9ab77abbd8f62bae`**
+  (`WORLDGEN-EXT-001-C01: native LargeBiomes oracle, pinned corpus and Flat determination`);
+  этот handoff зафиксирован следующим коммитом, его SHA выводится из HEAD.
+- Прочитаны полностью: карточка WORLDGEN-EXT-001, `AGENTS.md`,
+  `docs/workflow.md`, `docs/parity-testing.md`, `docs/handoffs/codex.md`.
+  `config/local.toml` присутствует. JAR SHA до/после:
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`
+  (1465375 байт).
+
+### Файлы
+
+- `tools/oracle/src/WorldGenExtOracle.java` (новый) — аддитивный native oracle:
+  режим `large` исполняет `xa.a(1)` → `ay`, `ay.b()` → `jd`, `xv`-климат,
+  `jd.a` terrain/surface, `fv.a` через настоящий `sq`, `lm` + `lm.c()`; режим
+  `flat` проверяет runtime-маппинг типов мира и печатает закреплённый факт
+  отсутствия Flat (exit 3, без stdout). JAR SHA, CodeSource и class SHA-256
+  всех 22 классов проверяются общим `WorldGenOracle.guard`.
+- `tests/fixtures/worldgen_ext/{input.tsv,native.tsv,native.audit,flat.tsv,summary.json,provenance.md}` (новые).
+- `tools/oracle/worldgen_corpus.py` — аддитивно: `--ext` suite, strict-парсеры
+  ext-документов, `ext_write_fixtures`/`ext_check_fixtures`, guard-мутации;
+  `parse_output` получил необязательный `field_hex=FIELD_HEX` (старое поведение
+  по умолчанию не изменилось).
+- `tools/parity/worldgen_run.py` — аддитивно: `--ext` и
+  `run_worldgen_ext_suite` (точное сравнение, probe без ext-режима даёт
+  `not_implemented`, никогда не `pass`).
+- `tests/python/test_worldgen_ext_corpus.py` (новый) — 13 тестов: размеры/шапки,
+  два JVM-прогона, audit/counts/array SHA, неизменность legacy-фикстуры и
+  oracle, javap-доказательство Flat, мутации документов/audit/summary,
+  runner-сравнение, live-класс под `BETA_LIVE_WORLDGEN_EXT=1`.
+- этот handoff.
+
+### Flat: точное определение по javap (не предположение)
+
+```
+javap -p -c -cp client-b1.7.3.jar xa
+  → a(int): -1 → new wd; 0 → new rh; 1 → new ay; иначе aconst_null/areturn
+javap -p -c -cp client-b1.7.3.jar wd   → b(): new qn
+javap -p -c -cp client-b1.7.3.jar ay   → b(): new jd
+javap -p -c -cp client-b1.7.3.jar xa   → b(): new yf
+```
+
+`qn` — `HellRandomLevelSource`; `wd`/`qn` это Nether (dimension -1), а не Flat.
+Класса Flat-провайдера в JAR нет: единственные реализации `cl` с генерацией
+террейна — `jd`, `yf`, `qn` (плюс обёртки); `xa.a(2)` отсутствует; в меню
+создания мира нет выбора типа мира; в `en_US.lang` нет flat/large-biomes строк.
+`flat.tsv` фиксирует эту таблицу и SHA-256 `qn`; `WorldGenExtOracle ... flat`
+повторно проверяет маппинг в runtime и завершается с exit 3 и строкой
+`WORLDGEN_EXT_FLAT ... supported=false ... flat_provider=none nether_provider=qn dimension=-1`.
+
+### Команды и результаты
+
+```text
+python3 tools/oracle/worldgen_corpus.py --ext --write   # один раз
+  → PASS: wrote/verified WORLDGEN-EXT-001 fixtures; cases=30;
+    native_sha256=2653265e6d24d42df32d2cf4bbd4069d5eb850d249ebbc4f1cc59ff5be39df32
+    (два независимых JVM-прогона побайтово равны до записи)
+python3 tools/oracle/worldgen_corpus.py --ext
+  → PASS: WORLDGEN-EXT-001 fixtures; cases=30; native_sha256=2653265e...
+python3 tools/oracle/worldgen_corpus.py
+  → PASS: WORLDGEN-001 fixtures; cases=30; native_sha256=a6a5826901f3223e... (старая группа не изменилась)
+python3 -m unittest tests.python.test_worldgen_ext_corpus -v
+  → Ran 13 tests ... OK (skipped=2: live требует BETA_LIVE_WORLDGEN_EXT=1)
+BETA_LIVE_WORLDGEN_EXT=1 python3 -m unittest tests.python.test_worldgen_ext_corpus.LiveWorldgenExtTests -v
+  → Ran 2 tests ... OK (fresh JVM capture равен committed fixture; flat exit 3)
+python3 -m unittest tests.python.test_worldgen_corpus -v
+  → Ran 9 tests ... OK (skipped=2)
+python3 tools/parity/run.py worldgen --strict --timeout 300
+  → pass: all native chunk fields match exactly; exit 0
+python3 tools/parity/worldgen_run.py --ext --strict --timeout 300
+  → not_implemented: Rust worldgen_probe rejected the WORLDGEN-EXT document;
+    large-biomes mode is not implemented; exit 1 (честно, не pass)
+git diff --check → PASS
+```
+
+Полный `python3 tools/check.py` по карточке намеренно не запускался.
+
+### Счётчики и хеши (SHA-256)
+
+```text
+кейсы/строки native            30 / 180 (181 строка с шапкой)
+block/metadata/height/biome  32768 / 16384 / 256 / 256
+climate temp/rain/mix         256 / 256 / 256
+raw density g/h/d/e/f         9 / 9 / 297 / 297 / 297 f64
+native.tsv                    2653265e6d24d42df32d2cf4bbd4069d5eb850d249ebbc4f1cc59ff5be39df32
+native_repeat_sha256          2653265e6d24d42df32d2cf4bbd4069d5eb850d249ebbc4f1cc59ff5be39df32
+native.audit                  0c7a2fcc7d8a629d2f8ae12d6f0f95b162752e4156094144f4afcdaedc1975cc
+input.tsv                     bf08fa4e9455aae446408f61c44f1a5b9799b52e9cf7f36668c11682580bc1b0
+flat.tsv                      8d9b7b892a4141403ce312ead8e78fca8414214e8250a3bc83178c901f0cdee3
+summary.json                  6252c4f4bff4425aa4d4619d3f5f3801abb3ec5d1fe0698b2dcf5e551efeaf64
+provenance.md                 9e080a6f1c3b153ee0cc340953f7d76ac2bca7e14374d39df48fe5f81cd1c747
+WorldGenExtOracle.java        614417bb28da0bf1fd058fff851a5707d00532b8c5a61058c69652a606e20fa0
+worldgen_corpus.py            76c241b9b246b26088375bb00e2f2351a30e61c04dec38b3d765d16ec6ca8871
+worldgen_run.py               e986b61d8191857434097375f09a9a1e29d7d52e7d61dbb6fde690d9c5422cf3
+test source                   98791f1060d9c8c4c7c90eb87c43edeca794c62de672130ce91abf93a2ab6c37
+client JAR                    af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+```
+
+### Что доказано (native execution)
+
+- Настоящие `xa.a(1)`, `ay.b()`, `xv` climate/biome, `jd.a` (оба прохода),
+  `fv.a` и `lm.c()` исполнены из закреплённого JAR для 30 кейсов; блоки,
+  metadata, height, биомы, климат и raw density получены из настоящих объектов,
+  а не из переписанных формул.
+- LargeBiomes native: `g/h` = 3x3, `d/e/f` = 3x33x3 (зафиксировано файлом, а
+  не предположено); первые биомы чанка (0,0) seed 0 — Forest.
+- Два независимых JVM-прогона побайтово равны (`native_repeat_sha256` равен
+  `native_sha256`); повторный live-прогон совпал с committed fixture.
+- Пин JAR/классов/CodeSource: все 22 класса из закреплённого JAR; bootstrap
+  28 байт (`16 achievements\n151 recipes\n`).
+- Старые WORLDGEN-001 fixtures не изменены: их summary/oracle-пины сходятся с
+  `legacy_oracle_sha256` новой фикстуры, `worldgen --strict` проходит.
+
+### Ограничения
+
+- **Flat в Beta 1.7.3 отсутствует.** Нативного flat-провайдера и слоёв нет;
+  `wd`/`qn` из прежней разведки оказались Nether. Поэтому flat-документ
+  фиксирует отсутствие, а не слои. Если координатор ожидал flat-генерацию, её
+  нельзя получить из закреплённого клиента без изобретённой формулы.
+- **Отклонение от ownership:** расширение положено в новый
+  `tools/oracle/src/WorldGenExtOracle.java`, а не в `WorldGenOracle.java`,
+  потому что SHA последнего закреплён карточкой WORLDGEN-001, и требование
+  «старые фикстуры и группа worldgen не меняются» иначе нарушается. Новый файл
+  не трогает существующий oracle; `WorldGenOracle.java` байтово не изменён.
+- Rust-сторона не расширена: `worldgen_probe` не поддерживает ext-документ,
+  поэтому strict `worldgen-ext` честно `not_implemented` (exit 1).
+- Группа `worldgen-ext` не зарегистрирована в `tools/parity/run.py`
+  (ownership координатора); runner доступен как
+  `python3 tools/parity/worldgen_run.py --ext`.
+- В фикстуре хранится один native capture; второй прогон закреплён хешем в
+  `summary.json` (`native_repeat_sha256`), оба были побайтово равны при записи.
+- Только закреплённый client JAR, Linux/amd64, JDK 17; без populate, структур,
+  руд, сущностей и сохранения.
+
+### Следующий шаг
+
+A01: аддитивно `WorldType::LargeBiomes` в `crates/beta-core/src/worldgen.rs` и
+режим `worldgen_probe`, побайтово воспроизводящий `tests/fixtures/worldgen_ext/native.tsv`
+(все 30 кейсов; `Normal` и `Hell` не регрессируют). Координатору: при
+интеграции зарегистрировать `worldgen-ext` в `tools/parity/run.py` и принять
+`33d8d8b41b758fc89539527e9ab77abbd8f62bae` вместе с этим handoff.
+
 ## REDSTONE-RENDER-001-C01 — native Tessellator oracle геометрии redstone-блоков (эта сессия)
 
 - Задача: `REDSTONE-RENDER-001-C01` только (Rust A01/A02 и C02 не выполнялись).
