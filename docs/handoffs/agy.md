@@ -1,5 +1,89 @@
 # Отчёт Gemini / agy
 
+## MODULARIZE-001-A16 (2026-12-16)
+
+- Задача: MODULARIZE-001-A16 (финальное распределение остатка тестов
+  `beta-viewer/main.rs` по модулям), исполнитель A16. Worktree
+  `/home/andrew/173st/modularize-a16`, ветка `agents/modularize-a16`, база
+  `2675a9a` (после всех M1/M1b/M2-разрезов). Модель Muse Ember 1.1 Free
+  (opencode), без делегирования. Чужие worktree/refs/status не трогались;
+  `config/local.toml` присутствует. Прочитаны полностью
+  `docs/tasks/MODULARIZE-001.md`, `AGENTS.md`, `docs/workflow.md`.
+- **SHA коммита с кодом: `d8d9210b34f5af1ee8119992569094709764ce50`**
+  (`MODULARIZE-001-A16: distribute main.rs tests into module test blocks`).
+  Этот handoff зафиксирован следующим коммитом; его SHA выводится Git.
+- Владение: только `crates/beta-viewer/src/**` плюс эта запись. Файлы:
+  `main.rs`, `atlas.rs`, `client.rs`, `edit_support.rs`, `interact.rs`,
+  `mesh_cache.rs`, `meshing.rs`, `render.rs`, `save_ui.rs`,
+  `scene_loader.rs` (10 файлов, +1839/−1802).
+- Что сделано (move-only; логика, имена и утверждения тестов не менялись):
+  все 52 теста из `main.rs` (50 в `mod tests` + 2 в `mod viewer_save_tests`)
+  распределены в `#[cfg(test)] mod tests` модуля, определяющего первичную
+  тестируемую функцию/тип: `render.rs` — 14, `mesh_cache.rs` — 13,
+  `edit_support.rs` — 11, `atlas.rs` — 6, `scene_loader.rs` — 3,
+  `save_ui.rs` — 2, `client.rs` — 1, `meshing.rs` — 1, `interact.rs` — 1.
+  В `tick.rs`/`entities.rs`/`frame.rs`/`init.rs`/`input.rs`/`tick_world.rs`/
+  `gpu.rs` тестов не ушло: ни один тест не конструирует `App` и не имеет
+  первичной темы в этих модулях. Из `main.rs` удалены также test-only
+  re-exports (строки 139–149 исходника), ставшие ненужными: импорты теперь
+  прямые в тестовых модулях назначения. В `main.rs` не осталось ни одного
+  `#[test]`/`mod tests` (проверено grep): остались только объявления
+  модулей, `main`/`run`, константы и `struct App`.
+  - Тела тестов перенесены дословно: сверка скриптом с исходным `HEAD`
+    показала байт-идентичность всех 52 тестов и 4 test-helper'ов после
+    только префиксных замен путей `super::` → `crate::` для
+    `drop_runtime`/`dropped_item_mesh` и `crate::render::…` в
+    `edit_support` (разрешённое изменение `use`-путей; ни одно утверждение
+    не тронуто). Единственное дублирование: helper `block_scene_with`
+    дословно продублирован в `interact.rs` (второй пользователь —
+    `ore_blocks_place_on_all_native_supported_faces`), первый экземпляр в
+    `edit_support.rs`; остальные helper'ы (`scene_chunks_at`,
+    `vertex_for_benchmark`, `native_test_atlas`) в единственном экземпляре.
+  - Смешанные тесты ушли в доминантный модуль (первичная функция):
+    drop-гейты с вторичным `drop_runtime::spawn` — в `render.rs`
+    (`torch_drop_…`, `native_leaf_drops_…`, `gravel_flint_…`,
+    `mined_coal_and_diamonds_…`); selection/support с вторичным
+    drop-гейтом — в `edit_support.rs` (`farmland_…`, `sapling_selection_…`,
+    `wheat_selection_…`, `leaves_can_be_targeted_…`); `furnace_tick_gate_…` —
+    в `render.rs` (функция `furnace_should_tick` определена там; вызов из
+    `tick.rs` вторичен). Три теста без viewer-функции: `options_…` — в
+    `client.rs` (владелец options-flow и поля `settings::Options`;
+    тестируется lib-парсер), `benchmark_full_chunk_and_single_section_…` —
+    в `meshing.rs` (production-потребитель обоих замеряемых методов —
+    `rebuild_dirty_chunks`), `ore_blocks_place_…` — в `interact.rs`
+    (placement — `interact`, вызов `place_block` там); `section_gpu_key_…`
+    — в `mesh_cache.rs` (тип ключей `SectionMeshCache`/`SectionMeshKey`
+    определён там, тест проверяет порядок ключей BTreeMap).
+- Строки `main.rs`: **2144 → 342** (`wc -l`, до/после).
+- Точные команды и результаты (все в `/home/andrew/173st/modularize-a16`):
+  - `cargo test --locked --offline -p beta-viewer --all-targets` → **PASS**
+    (exit 0): binary `292 passed; 0 failed; 3 ignored` (ignored — три
+    benchmark-теста), остальные targets ok, суммарно 0 failed;
+  - `cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings`
+    → **PASS** (exit 0, 0 предупреждений);
+  - `cargo fmt --all -- --check` → **PASS** (exit 0; промежуточно один раз
+    применён `cargo fmt --all` для нормализации добавленных заголовков,
+    baseline до перемещения также был fmt-чист);
+  - `git diff --check` → **PASS** (exit 0);
+  - список тестов: до `cargo test --locked --offline -p beta-viewer -- --list
+    2>/dev/null | grep ': test$' | sort` → 567 строк; после точной командой
+    `cargo test -p beta-viewer -- --list 2>/dev/null | grep ': test$' | sort`
+    → 567 строк; **leaf-name diff пустой** (`diff` отсортированных листьев
+    без префиксов модулей — пустой вывод): ни одного переименования,
+    удаления или добавления; полные пути выросли сегментами по модулям
+  - полный `python3 tools/check.py` намеренно не запускался (запрещён
+    назначением).
+- Ограничения: move-only, наблюдаемое поведение не менялось; полные пути
+  тестов сменились с `tests::…`/`viewer_save_tests::…` на
+  `<module>::tests::…` (ожидаемо, проверено leaf-diff). Три benchmark-теста
+  по-прежнему `#[ignore]`. Дублирование helper'а `block_scene_with`
+  (edit_support + interact) — осознанное следствие move-only без общих
+  test-утилит; при желании выносится отдельным шагом.
+- Следующий шаг: координатору проверить и принять коммит кода
+  `d8d9210b34f5af1ee8119992569094709764ce50` и этот handoff; далее
+  итоговая приёмка MODULARIZE-001 координатором (включая полный
+  `tools/check.py` после merge SAVE-002-C01).
+
 ## MODULARIZE-001-M2-save (2026-12-16)
 
 - Задача: MODULARIZE-001-M2-save (M2-cleanup волны MODULARIZE-001),
