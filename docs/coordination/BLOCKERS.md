@@ -76,3 +76,14 @@
 ### B10. Огромные файлы (RESOLVED в основном)
 - `main.rs` 10 516 → 342, `beta-view/lib.rs` 3524 → 96, `mob.rs`, `menu.rs`, `loader.rs`,
   `block.rs` разбиты. Остаток: `frame.rs` монолитен, под-состояния `App` не выделены.
+
+### B11. SAVE-002 остаточные ограничения (OPEN)
+- **Что мешает:** полный save работает, но (a) меню каталога артефактов не
+  показывает сохранённый мир — reopen идёт через снапшот+loader, не кликом;
+  (b) runtime-мобы/дропы и содержимое печей не сохраняются (только opaque
+  source entities/tile entities); (c) light/opacity-changing правки отклоняют
+  сохранение целиком.
+- **Как решать:** (a) добавить `artifacts`-каталог в world list (menu/client);
+  (b) сериализация runtime entity lists и furnace TE через принятые модели;
+  (c) подключить height/light reconciliation из SAVE-002 core к произвольным
+  правкам.
