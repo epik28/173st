@@ -1,5 +1,79 @@
 # Отчёт Gemini / agy
 
+## MODULARIZE-001-M2-atlas (2026-12-16)
+
+- Задача: MODULARIZE-001-M2-atlas (M2-cleanup волны MODULARIZE-001),
+  исполнитель M2 только для `atlas.rs`. Worktree
+  `/home/andrew/173st/m2-atlas`, ветка `agents/m2-atlas`, база `86b14bb`
+  (после M2-scene). Предыдущий запуск прервался на WIP-коммите `bcf5d98`;
+  работа продолжена с него без рестарта: та же единственная дифф-строка
+  перезаписана amend'ом в итоговый коммит (WIP-сообщение убрано после
+  верификации). Модель Muse Ember 1.1 Free (opencode), без делегирования.
+  Чужие worktree/refs/status не трогались; `config/local.toml` присутствует.
+  Прочитаны полностью `docs/tasks/MODULARIZE-001.md`, `AGENTS.md`,
+  `docs/workflow.md`.
+- **SHA коммита с кодом: `ffe901a0fb4c75b6f6122359d2e644ab394586f5`**
+  (`MODULARIZE-001-M2-atlas: minimal visibility in atlas.rs`; тот же diff,
+  что в WIP `bcf5d98`). Этот handoff зафиксирован следующим коммитом; его
+  SHA выводится Git.
+- Владение: только `crates/beta-viewer/src/atlas.rs` плюс эта запись.
+  `main.rs`, другие модули, фикстуры и docs не менялись.
+- Что изменено (move-only, поведение не менялось; diff 1 строка):
+  - `NATIVE_ATLAS_DIMENSION`: `pub(crate)` → private. Это единственное
+    сужение видимости: константа используется только внутри `atlas.rs`
+    (`PaddedAtlas::from_native`). Шаг 1: `git show bcf5d98` показал ровно
+    эту строку; `cargo check --locked --offline -p beta-viewer
+    --all-targets` на WIP-дереве → PASS.
+  - Остальные 22 элемента `pub(crate)` проверены по одному: каждый
+    временно делался приватным, после чего запускался
+    `cargo check --locked --offline -p beta-viewer --all-targets`; все 22
+    дали exit 101 (E0603/E0616/E0624, для `MipWrite` — также
+    private-interfaces warnings), файл после каждой пробы восстанавливался
+    побайтово. Оставлены `pub(crate)`: константы `NATIVE_TILE_SIZE`,
+    `PADDED_ATLAS_DIMENSION`, `PADDED_TILE_PITCH`, `PADDED_TILE_GUTTER`,
+    `ATLAS_MIP_LEVELS`; функции `terrain_mipmapped`, `downsample_half`,
+    `upload_atlas_subregion`, `build_atlas_mips`; `MipWrite` и все 4 поля;
+    `PaddedAtlas` (+`levels`, `from_native`, `update_tile`);
+    `NativeAtlasMips` (+`levels`, `from_base`, `update_tile`).
+    Потребители — `main.rs` (non-test и тесты), `scene_loader.rs`
+    (`from_native`/`from_base`).
+  - Wildcard-импортов в `atlas.rs` нет и не было: модуль не содержит ни
+    одного `use`, все пути полные (`image::…`, `wgpu::…`,
+    `beta_view::TERRAIN_MIP_LEVELS`). Менять нечего; мёртвых импортов нет.
+  - Тесты: явно атласные тесты остаются в `mod tests` `main.rs` без
+    переименования — `atlas_mips_preserve_tile_colors_without_neighbor_bleed`,
+    `padded_atlas_geometry_matches_beta_view_constants`,
+    `padded_atlas_centers_are_native_tiles_and_gutters_clone_edges`,
+    `padded_atlas_mips_never_mix_neighbouring_tiles`,
+    `padded_atlas_animation_rebuilds_one_cell_and_leaves_others_identical`,
+    `native_atlas_animation_rebuilds_one_tile_and_leaves_others_identical`
+    (плюс helper `native_test_atlas`). Их перенос в `#[cfg(test)]` этого
+    модуля требует правки `main.rs`, который вне владения M2-atlas
+    (тот же приём, что в принятых M2-mesh/M2-scene).
+  - Логика не менялась; rustfmt переформатирования не потребовал.
+- Точные команды и результаты (все в `/home/andrew/173st/m2-atlas`):
+  - `cargo test --locked --offline -p beta-viewer --all-targets` → **PASS**
+    (exit 0): lib `173 passed`, binary `292 passed; 0 failed; 3 ignored`,
+    остальные targets ok, суммарно 0 failed;
+  - `cargo clippy --locked --offline -p beta-viewer --all-targets -- -D warnings`
+    → **PASS** (exit 0, 0 предупреждений);
+  - `cargo fmt --all -- --check` → **PASS** (exit 0);
+  - `git diff --check` → **PASS** (exit 0);
+  - промежуточно: `cargo check --locked --offline -p beta-viewer --all-targets`
+    → PASS на WIP-дереве; 22 пробы сужения видимости → exit 101 каждая;
+  - полный `python3 tools/check.py` намеренно не запускался (запрещён
+    назначением).
+- Ограничения: достигнут минимально возможный при текущем расположении
+  тестов уровень видимости. После распределения тестов (шаг A16)
+  кандидатны на сужение до private (внешнее использование только тестами
+  `main.rs`): `PADDED_TILE_PITCH`, `PADDED_TILE_GUTTER`, `downsample_half`,
+  `build_atlas_mips`, поля `MipWrite::{x,y,size}` (non-test `main.rs`
+  читает только `level`); одновременно уйдут test-only re-exports в
+  `main.rs`. В этой сессии тесты не двигались по владению, см. выше.
+- Следующий шаг: координатору принять `ffe901a0fb4c75b6f6122359d2e644ab394586f5`
+  и этот handoff; далее M2-cleanup остальных модулей своими исполнителями,
+  а перенос атласных тестов — в последовательном шаге распределения тестов.
+
 ## MODULARIZE-001-M2-tickworld (2026-12-16)
 
 - Задача: MODULARIZE-001-M2-tickworld (M2-cleanup волны MODULARIZE-001),
