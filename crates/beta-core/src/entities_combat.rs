@@ -581,7 +581,9 @@ impl MobCombatState {
 pub const fn mob_attack_damage(kind: MobKind) -> i32 {
     match kind {
         MobKind::Zombie => 5,
-        MobKind::Creeper | MobKind::Pig | MobKind::Sheep => 0,
+        // `fr`/`cn` keep the `gz` constructor damage; `gb` only ignites a fuse.
+        MobKind::Skeleton | MobKind::Spider => 2,
+        MobKind::Creeper | MobKind::Pig | MobKind::Sheep | MobKind::Chicken | MobKind::Cow => 0,
     }
 }
 

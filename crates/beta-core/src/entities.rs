@@ -13,20 +13,33 @@
 
 /// Mob type registry as captured from the native `jc` maps.
 pub mod registry {
-    /// The four mob types that are actually implemented in this layer.
+    /// The mob types implemented by this layer: the four ENTITIES-001 types
+    /// plus the four ENTITIES-004 v2 types.
+    ///
+    /// The declaration order keeps the v1 variants first so
+    /// [`Self::ALL`] and every existing v1 consumer stay unchanged.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
     pub enum MobKind {
         Creeper,
         Pig,
         Sheep,
         Zombie,
+        Chicken,
+        Cow,
+        Skeleton,
+        Spider,
     }
 
     impl MobKind {
-        /// All in-scope mobs, in the corpus' lexicographic order.
+        /// The four in-scope mobs of the frozen ENTITIES-001 corpus, in its
+        /// lexicographic order.
         pub const ALL: [Self; 4] = [Self::Creeper, Self::Pig, Self::Sheep, Self::Zombie];
 
-        /// Parses one of the four exact native registry names.
+        /// The four mobs of the frozen ENTITIES-004 v2 corpus, in the
+        /// document's lexicographic order.
+        pub const V2_CORPUS: [Self; 4] = [Self::Chicken, Self::Cow, Self::Skeleton, Self::Spider];
+
+        /// Parses one of the eight exact native registry names.
         #[must_use]
         pub fn parse(name: &str) -> Option<Self> {
             match name {
@@ -34,6 +47,10 @@ pub mod registry {
                 "Pig" => Some(Self::Pig),
                 "Sheep" => Some(Self::Sheep),
                 "Zombie" => Some(Self::Zombie),
+                "Chicken" => Some(Self::Chicken),
+                "Cow" => Some(Self::Cow),
+                "Skeleton" => Some(Self::Skeleton),
+                "Spider" => Some(Self::Spider),
                 _ => None,
             }
         }
@@ -46,13 +63,20 @@ pub mod registry {
                 Self::Pig => "Pig",
                 Self::Sheep => "Sheep",
                 Self::Zombie => "Zombie",
+                Self::Chicken => "Chicken",
+                Self::Cow => "Cow",
+                Self::Skeleton => "Skeleton",
+                Self::Spider => "Spider",
             }
         }
 
         /// True for the hostile mobs (native `gz` subclasses).
         #[must_use]
         pub const fn is_monster(self) -> bool {
-            matches!(self, Self::Creeper | Self::Zombie)
+            matches!(
+                self,
+                Self::Creeper | Self::Zombie | Self::Skeleton | Self::Spider
+            )
         }
 
         /// Hurt sound emitted by native `ls.a(sn,int)`.
@@ -63,10 +87,17 @@ pub mod registry {
                 Self::Pig => "sound:mob.pig",
                 Self::Sheep => "sound:mob.sheep",
                 Self::Zombie => "sound:mob.zombiehurt",
+                Self::Chicken => "sound:mob.chickenhurt",
+                Self::Cow => "sound:mob.cowhurt",
+                Self::Skeleton => "sound:mob.skeletonhurt",
+                Self::Spider => "sound:mob.spider",
             }
         }
 
         /// Item id dropped by native `ls.q()` in the frozen setup.
+        ///
+        /// The ENTITIES-004 v2 document has no drops row, so the four v2 types
+        /// return `-1` (not captured) instead of inventing an item id.
         #[must_use]
         pub const fn drop_item_id(self) -> i32 {
             match self {
@@ -74,6 +105,40 @@ pub mod registry {
                 Self::Pig => 319,     // raw porkchop
                 Self::Sheep => 35,    // wool
                 Self::Zombie => 288,  // rotten flesh
+                Self::Chicken | Self::Cow | Self::Skeleton | Self::Spider => -1,
+            }
+        }
+
+        /// Native constructor size and max health, as pinned by the C01 oracle.
+        ///
+        /// `None` for the v1 types (their sizes were never part of a frozen
+        /// document); the values for the v2 types come from `mobV2` in
+        /// `tools/oracle/src/EntityMobOracle.java`, which observes the real
+        /// constructors of the pinned JAR.
+        #[must_use]
+        pub const fn v2_profile(self) -> Option<super::v2::MobProfile> {
+            match self {
+                Self::Chicken => Some(super::v2::MobProfile {
+                    width: 0.3,
+                    height: 0.4,
+                    health: 4,
+                }),
+                Self::Cow => Some(super::v2::MobProfile {
+                    width: 0.9,
+                    height: 1.3,
+                    health: 10,
+                }),
+                Self::Skeleton => Some(super::v2::MobProfile {
+                    width: 0.6,
+                    height: 1.8,
+                    health: 20,
+                }),
+                Self::Spider => Some(super::v2::MobProfile {
+                    width: 1.4,
+                    height: 0.9,
+                    health: 20,
+                }),
+                _ => None,
             }
         }
     }
@@ -520,6 +585,11 @@ pub mod mob {
                 result.events.push("sound:random.hurt".to_string());
             }
             MobKind::Pig | MobKind::Sheep => unreachable!(),
+            MobKind::Chicken | MobKind::Cow | MobKind::Skeleton | MobKind::Spider => {
+                // ENTITIES-004 types are covered by the `v2` models; this v1
+                // tick has no frozen rows for them.
+                unreachable!("v1 ai_tick does not cover ENTITIES-004 mobs")
+            }
         }
         result
     }
@@ -1005,6 +1075,855 @@ pub mod spawn {
             z_bits: 8.5f64.to_bits(),
             events,
         }
+    }
+}
+
+/// ENTITIES-004 v2: the four additional Beta 1.7.3 mob types and their native
+/// decisions.
+///
+/// The models reproduce the frozen `native_v2.tsv` protocol captured by
+/// `EntityMobOracle v2` from `Unsafe`-allocated subclasses of the pinned client
+/// classes. Each scenario starts from fresh synthetic entities, so its RNG
+/// stream is independent; every model draws in the same order as the native
+/// method it mirrors.
+pub mod v2 {
+    use super::registry::{MobKind, REGISTRY};
+    use crate::geometry::Aabb;
+    use crate::java_compat::f64_to_i32;
+    use crate::java_random::JavaRandom;
+    use crate::math::{floor_f64, sqrt_f64_to_f32};
+    use crate::motion::{MotionState, Surface, TravelInput, travel_with_ladder_query};
+
+    /// Static provenance header of the frozen v2 native capture.
+    ///
+    /// These are the protocol constants recorded by C01 (JAR hash, 25 class
+    /// hashes and the eight row schemas), not computed results.
+    pub const DOCUMENT_HEADER: &str = concat!(
+        "#ENTITIES_NATIVE_V2 2 af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c\n",
+        "#class_sha256 sn b53107a5bdd5ff92637582aaed4fd49366443a11cba96cef0a6ad719e197b7be\n",
+        "#class_sha256 ls b70fbb1499cd1b37ef27dd5dec7637c7338439ef03fe13012dca93fb2326d078\n",
+        "#class_sha256 gs 52e2d97748d9a306703e018822fece7d0ef9ca8ddf3448a1d0e568f2fbe29202\n",
+        "#class_sha256 ii ab344d121ef7f2adfb4e7625020bb924d8a7f80a8eebe61d37909916f51b7e7a\n",
+        "#class_sha256 bg 1ec2f78d6b83857057aba06f728e62b4559fdfc54f0f98a2c79735e3ef21f991\n",
+        "#class_sha256 gz 1754401116a87cd6237ccf135a4703affee9087d44a856fcd66f099801795088\n",
+        "#class_sha256 jc 2097eee35d1de249a4bb5fa097e54bed51783c04349f7d2907d6013a1a41da21\n",
+        "#class_sha256 fw 1be5650e3527a05a418a85e13b3651fb858b322003ae8dbde15c5ef31e36c660\n",
+        "#class_sha256 dh 46cf2daccf44a8f3cd16b1b1b0abb73a949ce98beee3057591948348c1a08611\n",
+        "#class_sha256 d 3c21b8d3e20430f8ef8f1deff88a4cbd9c10c1461ef978541e11c0fd5beb1bb5\n",
+        "#class_sha256 hl 403c67f6e31523ad11931b707effdaedf34a49154b9e1138b7d55ef5b3b1f665\n",
+        "#class_sha256 ju 0e9cdae6a5ae0ea2e6199e0d690fd8c7d93c056cf0696de33f66c401d997fb25\n",
+        "#class_sha256 cy 7c02938b60b4198e68f8565a3f178b00ff86b1c3e67cefba325eed8e462ce653\n",
+        "#class_sha256 fd b91d4726c43ed2dad1a72fd8d925eaded8a7c365af5d9f37c3ad101b957a4100\n",
+        "#class_sha256 eq 81a4cf4a682b2c830e78160d944aa71342e2f6b6d415863c9f18600b08cd191f\n",
+        "#class_sha256 iz 3e8a07bf8c43729c8367bab454af876e698505620f230e012432c04e3828d6d6\n",
+        "#class_sha256 nu a1a5701ec2180d01ddc604cc8c2e5aff1176b10faf83bdb64d2f1cc8c806ac4a\n",
+        "#class_sha256 bx b2623c9b8efb769a232d1971a0930b744dd7ecefb6f05743a94cbf36c4d858d2\n",
+        "#class_sha256 ww bbc5d93b2f1fca90312343baa9b52694e339c4e9d5817bc1548b5b2082ed4dab\n",
+        "#class_sha256 cn eab8ff832ffed1ab433ddbd5c6ca8a7ee56f660f54a3db8cf7c68110d598be62\n",
+        "#class_sha256 fr 0d0c0af7691d2ddca6f2462d17176ca43fc55a0b4c57a197adbe97e5f676a057\n",
+        "#class_sha256 sl 2ba2e27fbc558a78b87c26316968cd5e9595656b96c861b2975cae79201d3a45\n",
+        "#class_sha256 gm f9d971a83efa0c6399f1fc4bc0bc06c6a6249908afc6b46f5889a49365c190c7\n",
+        "#class_sha256 uu caeaf354357d66fc168c7f03bf62bb6c6a1fe459e9be6b537d4d5d1efabd0845\n",
+        "#class_sha256 ix 03eb35aef64c71087942c5dc8b2849e9b47e9482c97be825895cfc2149b8e009\n",
+        "#row registry name class id in_scope\n",
+        "#row wander case_id mob seed tick input path_len tx ty tz events\n",
+        "#row panic case_id mob seed tick input health_before amount by_before applied health_after by au aa ab aP aQ aR ac events\n",
+        "#row target case_id mob seed tick input found tx ty tz brightness\n",
+        "#row melee case_id mob seed tick input distance ae_before ae_after damage target_health_before target_health_after events\n",
+        "#row leap case_id mob seed tick input distance on_ground ae_before ae_after aP aQ aR target_found events\n",
+        "#row climb case_id mob seed tick input wall steps aY p aQ aP\n",
+        "#row arrow case_id mob seed tick input distance ae_before ae_after fired yaw sound_pitch arrow_y far_fired far_ae_after events\n",
+    );
+
+    /// The eight registry names the v2 document marks in scope.
+    pub const IN_SCOPE: [&str; 8] = [
+        "Chicken", "Cow", "Creeper", "Pig", "Sheep", "Skeleton", "Spider", "Zombie",
+    ];
+
+    /// True when the v2 native registry marks `name` in scope.
+    #[must_use]
+    pub fn in_scope(name: &str) -> bool {
+        IN_SCOPE.contains(&name)
+    }
+
+    /// Native constructor facts for one mob (size and initial health).
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct MobProfile {
+        pub width: f32,
+        pub height: f32,
+        pub health: i32,
+    }
+
+    /// The native bottom-center box the C01 oracle installs on a v2 mob.
+    ///
+    /// Java widens the `f32` width to `f64` before halving it; the same order is
+    /// kept here so the box edges are bit-identical.
+    #[must_use]
+    pub fn mob_box(kind: MobKind, position: [f64; 3]) -> Option<Aabb> {
+        kind.v2_profile().map(|profile| {
+            let half = f64::from(profile.width) / 2.0;
+            Aabb::new(
+                [position[0] - half, position[1], position[2] - half],
+                [
+                    position[0] + half,
+                    position[1] + f64::from(profile.height),
+                    position[2] + half,
+                ],
+            )
+        })
+    }
+
+    /// Typed errors of the v2 models and document.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum V2Error {
+        /// The mob has no v2 corpus scenario.
+        UnsupportedMob(MobKind),
+        /// The frozen matrix only contains ticks 0 and 1.
+        InvalidTick(i32),
+        /// The input name is neither `air` nor `wall`.
+        InvalidInput,
+        /// The native hurt reaction retries with `Math.random()` when the
+        /// attacker and victim are at the same position; a deterministic model
+        /// rejects that unreachable-in-corpus case instead of inventing randomness.
+        CoincidentAttacker,
+    }
+
+    impl std::fmt::Display for V2Error {
+        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            match self {
+                Self::UnsupportedMob(kind) => {
+                    write!(formatter, "unsupported v2 mob: {}", kind.as_str())
+                }
+                Self::InvalidTick(tick) => write!(formatter, "invalid v2 tick: {tick}"),
+                Self::InvalidInput => formatter.write_str("invalid v2 input name"),
+                Self::CoincidentAttacker => {
+                    formatter.write_str("attacker and victim positions coincide")
+                }
+            }
+        }
+    }
+
+    impl std::error::Error for V2Error {}
+
+    /// The two synthetic-world inputs of the v2 corpus.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Input {
+        Air,
+        Wall,
+    }
+
+    impl Input {
+        /// Parses the exact native input name.
+        #[must_use]
+        pub fn parse(text: &str) -> Option<Self> {
+            match text {
+                "air" => Some(Self::Air),
+                "wall" => Some(Self::Wall),
+                _ => None,
+            }
+        }
+
+        /// The exact native input name.
+        #[must_use]
+        pub const fn as_str(self) -> &'static str {
+            match self {
+                Self::Air => "air",
+                Self::Wall => "wall",
+            }
+        }
+    }
+
+    /// One row of the 64-case v2 input matrix.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Case {
+        pub mob: MobKind,
+        pub seed: i64,
+        pub tick: i32,
+        pub input: Input,
+    }
+
+    /// The 64 frozen v2 cases in document order.
+    #[must_use]
+    pub fn corpus_cases() -> Vec<Case> {
+        let mut cases = Vec::with_capacity(64);
+        for mob in MobKind::V2_CORPUS {
+            for seed in [0i64, 1, 42, 12_345] {
+                for tick in [0i32, 1] {
+                    for input in [Input::Air, Input::Wall] {
+                        cases.push(Case {
+                            mob,
+                            seed,
+                            tick,
+                            input,
+                        });
+                    }
+                }
+            }
+        }
+        cases
+    }
+
+    fn event_field<S: AsRef<str>>(tokens: &[S]) -> String {
+        if tokens.is_empty() {
+            "-".to_string()
+        } else {
+            tokens
+                .iter()
+                .map(AsRef::as_ref)
+                .collect::<Vec<_>>()
+                .join(",")
+        }
+    }
+
+    /// Native stand score `ii.a`/`gz.a`/`bg.a` in the synthetic world.
+    ///
+    /// The world reports light `0.0` and block id `0` below the candidate, so
+    /// the `bg` grass-block bonus never applies. All ten candidates see the same
+    /// score and the first one wins the native strict `>` comparison.
+    fn stand_score(kind: MobKind, light: f32) -> f32 {
+        match kind {
+            MobKind::Chicken | MobKind::Cow | MobKind::Pig | MobKind::Sheep => light - 0.5,
+            MobKind::Skeleton | MobKind::Spider | MobKind::Creeper | MobKind::Zombie => 0.5 - light,
+        }
+    }
+
+    /// One `ii.E()` wander decision.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct WanderOutcome {
+        pub path_len: i32,
+        pub tx: i32,
+        pub ty: i32,
+        pub tz: i32,
+        pub events: Vec<String>,
+    }
+
+    /// Models `ii.E()` on the frozen v2 synthetic world.
+    ///
+    /// The C01 adapter seeds `sn.bs` with `Random(seed + 2101)` and stands the
+    /// mob at `(8.5, 2.5, 8.5)`. Ten candidates each draw `nextInt(13)`,
+    /// `nextInt(7)`, `nextInt(13)` in that order.
+    #[must_use]
+    pub fn animal_wander(kind: MobKind, seed: i64) -> WanderOutcome {
+        let mut rng = JavaRandom::new(seed.wrapping_add(2101));
+        let mut best = -99_999.0f32;
+        let mut tx = -1;
+        let mut ty = -1;
+        let mut tz = -1;
+        let mut found = false;
+        for _ in 0..10 {
+            let dx = rng.next_int_bound(13).unwrap_or(0);
+            let dy = rng.next_int_bound(7).unwrap_or(0);
+            let dz = rng.next_int_bound(13).unwrap_or(0);
+            let x = floor_f64(8.5 + f64::from(dx) - 6.0);
+            let y = floor_f64(2.5 + f64::from(dy) - 3.0);
+            let z = floor_f64(8.5 + f64::from(dz) - 6.0);
+            let score = stand_score(kind, 0.0);
+            if score > best {
+                best = score;
+                tx = x;
+                ty = y;
+                tz = z;
+                found = true;
+            }
+        }
+        if found {
+            WanderOutcome {
+                path_len: 1,
+                tx,
+                ty,
+                tz,
+                events: vec![format!("path_coords:{tx};{ty};{tz}")],
+            }
+        } else {
+            WanderOutcome {
+                path_len: 0,
+                tx: -1,
+                ty: -1,
+                tz: -1,
+                events: Vec::new(),
+            }
+        }
+    }
+
+    /// Inputs of the native hurt reaction.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct HurtInput {
+        pub health: i32,
+        pub max_health: i32,
+        pub by_before: i32,
+        pub recent_damage: i32,
+        pub amount: i32,
+        pub attacker: [f64; 3],
+        pub victim: [f64; 3],
+        pub yaw: f32,
+    }
+
+    /// The ordered fields of one native hurt observation.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct PanicOutcome {
+        pub health_before: i32,
+        pub amount: i32,
+        pub by_before: i32,
+        pub applied: bool,
+        pub health_after: i32,
+        pub by: i32,
+        pub au: i32,
+        pub aa: i32,
+        pub ab: i32,
+        pub a_p: f64,
+        pub a_q: f64,
+        pub a_r: f64,
+        pub ac: f32,
+        pub events: Vec<&'static str>,
+    }
+
+    /// Models `ls.a(sn,int)` plus the native knockback `ls.a(sn,int,DD)`.
+    ///
+    /// Motion starts at zero (fresh v2 mob). The knockback keeps the native
+    /// operation order: `f32` distance, `0.4f` widened to `f64`, `aP / 2.0`
+    /// then `-= dx / (double) d * (double) 0.4f`, and the `aQ` cap.
+    /// The two hurt-sound `nextFloat()` draws only build the unobserved pitch,
+    /// so they are not carried in the outcome.
+    pub fn hurt_reaction(kind: MobKind, input: HurtInput) -> Result<PanicOutcome, V2Error> {
+        let mut outcome = PanicOutcome {
+            health_before: input.health,
+            amount: input.amount,
+            by_before: input.by_before,
+            applied: true,
+            health_after: input.health,
+            by: input.by_before,
+            au: input.recent_damage,
+            aa: 0,
+            ab: 0,
+            a_p: 0.0,
+            a_q: 0.0,
+            a_r: 0.0,
+            ac: 0.0,
+            events: Vec::new(),
+        };
+        if input.health <= 0 {
+            outcome.applied = false;
+            return Ok(outcome);
+        }
+
+        let half = input.max_health as f32 / 2.0f32;
+        if (input.by_before as f32) > half {
+            if input.amount <= input.recent_damage {
+                outcome.applied = false;
+                return Ok(outcome);
+            }
+            outcome.health_after = input.health - (input.amount - input.recent_damage);
+            outcome.au = input.amount;
+            outcome.applied = false;
+            return Ok(outcome);
+        }
+
+        outcome.au = input.amount;
+        outcome.by = input.max_health;
+        outcome.health_after = input.health - input.amount;
+        outcome.aa = 10;
+        outcome.ab = 10;
+
+        let dx = input.attacker[0] - input.victim[0];
+        let dz = input.attacker[2] - input.victim[2];
+        if dx * dx + dz * dz < 1.0e-4 {
+            return Err(V2Error::CoincidentAttacker);
+        }
+        let distance = sqrt_f64_to_f32(dx * dx + dz * dz);
+        outcome.a_p = 0.0 - dx / f64::from(distance) * f64::from(0.4f32);
+        outcome.a_q = 0.0 + 0.400_000_005_960_464_5;
+        outcome.a_r = 0.0 - dz / f64::from(distance) * f64::from(0.4f32);
+        if outcome.a_q > 0.400_000_005_960_464_5 {
+            outcome.a_q = 0.400_000_005_960_464_5;
+        }
+        // Native uses the f32 value of pi widened to f64, then narrows to f32.
+        outcome.ac = (dz.atan2(dx) * 180.0 / f64::from(std::f32::consts::PI)) as f32 - input.yaw;
+        outcome.events.push("effect:2");
+        outcome.events.push(kind.hurt_sound());
+        Ok(outcome)
+    }
+
+    /// The frozen panic scenario of one Cow/Chicken case.
+    ///
+    /// The attacker stands at `(9.5, 2.0, 9.5)`, the victim at
+    /// `(8.5, 2.0, 8.5)`. `tick == 0` starts from no hurt cooldown; `tick == 1`
+    /// starts from the native `by = 300`, `au = 5` window where the 2-damage hit
+    /// is rejected atomically. The adapter pins `ls.E = 20` for every v2 mob.
+    pub fn animal_panic(kind: MobKind, tick: i32) -> Result<PanicOutcome, V2Error> {
+        let profile = kind.v2_profile().ok_or(V2Error::UnsupportedMob(kind))?;
+        hurt_reaction(
+            kind,
+            HurtInput {
+                health: profile.health,
+                max_health: 20,
+                by_before: if tick == 0 { 0 } else { 300 },
+                recent_damage: if tick == 0 { 0 } else { 5 },
+                amount: 2,
+                attacker: [9.5, 2.0, 9.5],
+                victim: [8.5, 2.0, 8.5],
+                yaw: 0.0,
+            },
+        )
+    }
+
+    /// Result of the `g_()` target lookup.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct TargetOutcome {
+        pub brightness: f32,
+        pub found: bool,
+        pub tx: i32,
+        pub ty: i32,
+        pub tz: i32,
+    }
+
+    /// Models `gz.g_()` and the Spider override `cn.g_()`.
+    ///
+    /// The Spider only targets when `brightness < 0.5`; the `gz` types also
+    /// require the target to be visible (`e(sn)`). Passive mobs inherit the
+    /// `ii.g_()` null result. Coordinates use Java's truncating cast.
+    #[must_use]
+    pub fn monster_target(
+        kind: MobKind,
+        brightness: f32,
+        player: Option<[f64; 3]>,
+        can_see: bool,
+    ) -> TargetOutcome {
+        let visible = match kind {
+            MobKind::Spider => {
+                if brightness < 0.5 {
+                    player
+                } else {
+                    None
+                }
+            }
+            MobKind::Skeleton | MobKind::Creeper | MobKind::Zombie => player.filter(|_| can_see),
+            MobKind::Chicken | MobKind::Cow | MobKind::Pig | MobKind::Sheep => None,
+        };
+        match visible {
+            Some(position) => TargetOutcome {
+                brightness,
+                found: true,
+                tx: f64_to_i32(position[0]),
+                ty: f64_to_i32(position[1]),
+                tz: f64_to_i32(position[2]),
+            },
+            None => TargetOutcome {
+                brightness,
+                found: false,
+                tx: -1,
+                ty: -1,
+                tz: -1,
+            },
+        }
+    }
+
+    /// Result of `gz.a(sn,float)` on a Spider.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct MeleeOutcome {
+        pub distance: f32,
+        pub ae_before: i32,
+        pub ae_after: i32,
+        pub damage: i32,
+        pub target_health_before: i32,
+        pub target_health_after: i32,
+        pub events: Vec<&'static str>,
+    }
+
+    /// Models the native melee call: `ae <= 0`, `distance < 2.0f` and the
+    /// vertical box overlap gate. A hit resets `ae` to 20 and hurts the player
+    /// (`gs` hurt sound), exactly as the v2 melee rows capture.
+    #[must_use]
+    pub fn spider_melee(
+        distance: f32,
+        ae_before: i32,
+        damage: i32,
+        target_health: i32,
+        target_box: Aabb,
+        spider_box: Aabb,
+    ) -> MeleeOutcome {
+        let overlaps =
+            target_box.max[1] > spider_box.min[1] && target_box.min[1] < spider_box.max[1];
+        let hit = ae_before <= 0 && distance < 2.0f32 && overlaps;
+        MeleeOutcome {
+            distance,
+            ae_before,
+            ae_after: if hit { 20 } else { ae_before },
+            damage,
+            target_health_before: target_health,
+            target_health_after: if hit {
+                target_health - damage
+            } else {
+                target_health
+            },
+            events: if hit {
+                vec!["effect:2", "sound:random.hurt"]
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    /// Result of the Spider leap decision inside `cn.a(sn,float)`.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct LeapOutcome {
+        pub distance: f32,
+        pub on_ground: bool,
+        pub ae_before: i32,
+        pub ae_after: i32,
+        pub a_p: f64,
+        pub a_q: f64,
+        pub a_r: f64,
+        pub target_found: bool,
+        pub events: Vec<&'static str>,
+    }
+
+    /// Models the leap branch of `cn.a(sn,float)`.
+    ///
+    /// RNG order is native: the brightness check may draw `nextInt(100)`, then
+    /// a distance in `(2, 6)` draws exactly one `nextInt(10)` even when the
+    /// Spider is airborne. The frozen scenario has `distance = 4.0`; the
+    /// `super.a` branch cannot land a hit there, so `ae` is unchanged and the
+    /// AI tick that would set `ii.d` is not part of this scenario.
+    #[must_use]
+    #[allow(clippy::too_many_arguments)] // one frozen scenario has eight independent captures
+    #[allow(clippy::collapsible_if)] // collapsing would skip the native nextInt(10) when airborne
+    pub fn spider_leap(
+        seed: i64,
+        on_ground: bool,
+        distance: f32,
+        brightness: f32,
+        target: [f64; 3],
+        position: [f64; 3],
+        ae_before: i32,
+        motion: [f64; 3],
+    ) -> LeapOutcome {
+        let mut rng = JavaRandom::new(seed.wrapping_add(2817));
+        let mut a_p = motion[0];
+        let mut a_q = motion[1];
+        let mut a_r = motion[2];
+        let mut target_found = false;
+
+        if brightness > 0.5 && rng.next_int_bound(100).unwrap_or(1) == 0 {
+            // Native clears `ii.d` and returns without moving.
+            target_found = false;
+        } else if distance > 2.0f32 && distance < 6.0f32 && rng.next_int_bound(10).unwrap_or(1) == 0
+        {
+            if on_ground {
+                let dx = target[0] - position[0];
+                let dz = target[2] - position[2];
+                let horizontal = sqrt_f64_to_f32(dx * dx + dz * dz);
+                a_p = dx / f64::from(horizontal) * 0.5 * 0.800_000_011_920_929
+                    + a_p * 0.200_000_002_980_232_24;
+                a_r = dz / f64::from(horizontal) * 0.5 * 0.800_000_011_920_929
+                    + a_r * 0.200_000_002_980_232_24;
+                a_q = 0.400_000_005_960_464_5;
+            }
+        }
+        // else: gz.a(target, distance) cannot land at distance 4.0.
+
+        LeapOutcome {
+            distance,
+            on_ground,
+            ae_before,
+            ae_after: ae_before,
+            a_p,
+            a_q,
+            a_r,
+            target_found,
+            events: Vec::new(),
+        }
+    }
+
+    /// Result of the three-step Spider climb scenario.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct ClimbOutcome {
+        pub wall: bool,
+        pub steps: i32,
+        pub collided_horizontally: bool,
+        pub on_ladder: bool,
+        pub a_q: u64,
+        pub a_p: u64,
+    }
+
+    /// Models three `ls.a_(0.0f, 1.0f)` calls on the Spider.
+    ///
+    /// The mob stands at `(8.25, 2.0, 8.5)` facing -90 degrees. With
+    /// `collision` the synthetic world reports one solid box
+    /// `(9.0, 2.0, 0.0)-(10.0, 3.8, 16.0)`; without it the world is empty.
+    /// `cn.p()` is the Spider override returning `isCollidedHorizontally`, so
+    /// the native ladder clamp and the post-move `motionY = 0.2` both follow
+    /// the previous move. The `wall` input of the corpus only changes the
+    /// friction block id to stone, whose `0.6f * 0.91f` is bit-identical to
+    /// the air friction `0.54600006f`.
+    #[must_use]
+    pub fn spider_climb(collision: bool, steps: usize) -> ClimbOutcome {
+        let profile = MobKind::Spider
+            .v2_profile()
+            .expect("the Spider profile is part of the v2 contract");
+        let half = f64::from(profile.width) / 2.0;
+        let height = f64::from(profile.height);
+        let mut state = MotionState::new([8.25, 2.0, 8.5]);
+        state.bbox = Aabb::new(
+            [8.25 - half, 2.0, 8.5 - half],
+            [8.25 + half, 2.0 + height, 8.5 + half],
+        );
+        state.y_size = 0.0;
+        state.y_offset = 0.0;
+        state.step_height = 0.0;
+        state.fall_distance = 0.0;
+        state.yaw_degrees = -90.0;
+        state.on_ground = true; // mobV2 sets sn.aX = true.
+        let colliders = if collision {
+            vec![Aabb::new([9.0, 2.0, 0.0], [10.0, 3.8, 16.0])]
+        } else {
+            Vec::new()
+        };
+        let input = TravelInput {
+            strafe: 0.0,
+            forward: 1.0,
+            yaw_degrees: -90.0,
+            jump: false,
+            sneaking: false,
+        };
+        for _ in 0..steps {
+            travel_with_ladder_query(&mut state, input, &colliders, Surface::Air, |motion| {
+                motion.collided_horizontally
+            });
+        }
+        ClimbOutcome {
+            wall: collision,
+            steps: i32::try_from(steps).unwrap_or(i32::MAX),
+            collided_horizontally: state.collided_horizontally,
+            on_ladder: state.collided_horizontally,
+            a_q: state.velocity[1].to_bits(),
+            a_p: state.velocity[0].to_bits(),
+        }
+    }
+
+    /// Result of the Skeleton arrow decision `fr.a(sn,float)`.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct ArrowOutcome {
+        pub distance: f32,
+        pub ae_before: i32,
+        pub ae_after: i32,
+        pub fired: bool,
+        pub yaw: f32,
+        pub sound_pitch: f32,
+        pub arrow_y: Option<f64>,
+        pub far_fired: bool,
+        pub far_ae_after: i32,
+        pub events: Vec<&'static str>,
+    }
+
+    /// Models one `fr.a(sn,float)` call plus the far-distance control call.
+    ///
+    /// The near call uses `distance`; the second call uses `far_distance` with
+    /// `ae` reset to zero, exactly like the C01 adapter. `dx`/`dz` are the
+    /// target offsets. Only the decision and its fields are modelled: the
+    /// arrow flight and the arrow's own unseeded `Random` are out of scope.
+    #[must_use]
+    pub fn skeleton_arrow(
+        seed: i64,
+        ae_before: i32,
+        distance: f32,
+        far_distance: f32,
+        dx: f64,
+        dz: f64,
+    ) -> ArrowOutcome {
+        let profile = MobKind::Skeleton
+            .v2_profile()
+            .expect("the Skeleton profile is part of the v2 contract");
+        let mut rng = JavaRandom::new(seed.wrapping_add(3001));
+        let mut outcome = ArrowOutcome {
+            distance,
+            ae_before,
+            ae_after: ae_before,
+            fired: false,
+            yaw: 0.0,
+            sound_pitch: 0.0,
+            arrow_y: None,
+            far_fired: false,
+            far_ae_after: 0,
+            events: Vec::new(),
+        };
+        if distance < 10.0f32 {
+            if outcome.ae_after == 0 {
+                // sl(fd, ls): owner y + w() - 0.1, then the adapter adds 1.4f.
+                let arrow_y = 2.0 + f64::from(profile.height * 0.85f32) - 0.100_000_001_490_116_12
+                    + 1.399_999_976_158_142;
+                outcome.arrow_y = Some(arrow_y);
+                outcome.sound_pitch = 1.0f32 / (rng.next_float() * 0.4f32 + 0.8f32);
+                outcome.events.push("sound:random.bow");
+                outcome.events.push("spawn");
+                outcome.ae_after = 30;
+                outcome.fired = true;
+            }
+            outcome.yaw = (dz.atan2(dx) * 180.0 / f64::from(std::f32::consts::PI)) as f32 - 90.0f32;
+        }
+        // The adapter resets `ae` to zero before the far control call, so the
+        // far outcome is independent of the near one.
+        let mut far_ae = 0;
+        if far_distance < 10.0f32 {
+            let _ = rng.next_float();
+            far_ae = 30;
+            outcome.far_fired = true;
+        }
+        outcome.far_ae_after = far_ae;
+        outcome
+    }
+
+    /// Builds the complete v2 native document for the ordered cases.
+    ///
+    /// Returns the whole document or an error; there is never partial output.
+    pub fn document(cases: &[Case]) -> Result<String, V2Error> {
+        let mut out = String::with_capacity(96 * 1024);
+        out.push_str(DOCUMENT_HEADER);
+        for entry in REGISTRY {
+            out.push_str(&format!(
+                "registry\t{}\t{}\t{}\t{}\n",
+                entry.name,
+                entry.native_class,
+                entry.id,
+                u8::from(in_scope(entry.name))
+            ));
+        }
+        for case in cases {
+            if !MobKind::V2_CORPUS.contains(&case.mob) {
+                return Err(V2Error::UnsupportedMob(case.mob));
+            }
+            if !(0..=1).contains(&case.tick) {
+                return Err(V2Error::InvalidTick(case.tick));
+            }
+            // Native rows repeat the case id and its five-column matrix
+            // prefix before the row-specific fields.
+            let prefix = format!(
+                "{}|{:05}|{}|{}\t{}\t{}\t{}\t{}",
+                case.mob.as_str(),
+                case.seed,
+                case.tick,
+                case.input.as_str(),
+                case.mob.as_str(),
+                case.seed,
+                case.tick,
+                case.input.as_str()
+            );
+            match case.mob {
+                MobKind::Chicken | MobKind::Cow => {
+                    let wander = animal_wander(case.mob, case.seed);
+                    out.push_str(&format!(
+                        "wander\t{prefix}\t{}\t{}\t{}\t{}\t{}\n",
+                        wander.path_len,
+                        wander.tx,
+                        wander.ty,
+                        wander.tz,
+                        event_field(&wander.events)
+                    ));
+                    let panic = animal_panic(case.mob, case.tick)?;
+                    out.push_str(&format!(
+                        "panic\t{prefix}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:016x}\t{:016x}\t{:016x}\t{:08x}\t{}\n",
+                        panic.health_before,
+                        panic.amount,
+                        panic.by_before,
+                        u8::from(panic.applied),
+                        panic.health_after,
+                        panic.by,
+                        panic.au,
+                        panic.aa,
+                        panic.ab,
+                        panic.a_p.to_bits(),
+                        panic.a_q.to_bits(),
+                        panic.a_r.to_bits(),
+                        panic.ac.to_bits(),
+                        event_field(&panic.events)
+                    ));
+                }
+                MobKind::Skeleton | MobKind::Spider => {
+                    // The synthetic world's light is 0.0f and the player stands
+                    // at (10.0, 2.0, 8.5) for the target row.
+                    let target = monster_target(case.mob, 0.0, Some([10.0, 2.0, 8.5]), true);
+                    out.push_str(&format!(
+                        "target\t{prefix}\t{}\t{}\t{}\t{}\t{:08x}\n",
+                        u8::from(target.found),
+                        target.tx,
+                        target.ty,
+                        target.tz,
+                        target.brightness.to_bits()
+                    ));
+                    if case.mob == MobKind::Skeleton {
+                        let arrow = skeleton_arrow(case.seed, case.tick * 30, 4.0, 12.0, 4.0, 0.0);
+                        let arrow_y = arrow.arrow_y.map_or_else(
+                            || "-".to_string(),
+                            |value| format!("{:016x}", value.to_bits()),
+                        );
+                        out.push_str(&format!(
+                            "arrow\t{prefix}\t{:08x}\t{}\t{}\t{}\t{:08x}\t{:08x}\t{}\t{}\t{}\t{}\n",
+                            arrow.distance.to_bits(),
+                            arrow.ae_before,
+                            arrow.ae_after,
+                            u8::from(arrow.fired),
+                            arrow.yaw.to_bits(),
+                            arrow.sound_pitch.to_bits(),
+                            arrow_y,
+                            u8::from(arrow.far_fired),
+                            arrow.far_ae_after,
+                            event_field(&arrow.events)
+                        ));
+                    } else {
+                        let spider_box = mob_box(MobKind::Spider, [8.5, 2.0, 8.5])
+                            .expect("the Spider profile is part of the v2 contract");
+                        let player_box = Aabb::new([8.6, 2.0, 8.2], [9.2, 3.8, 8.8]);
+                        let melee =
+                            spider_melee(1.5, case.tick * 30, 2, 100, player_box, spider_box);
+                        out.push_str(&format!(
+                            "melee\t{prefix}\t{:08x}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                            melee.distance.to_bits(),
+                            melee.ae_before,
+                            melee.ae_after,
+                            melee.damage,
+                            melee.target_health_before,
+                            melee.target_health_after,
+                            event_field(&melee.events)
+                        ));
+                        let leap = spider_leap(
+                            case.seed,
+                            case.tick == 0,
+                            4.0,
+                            0.0,
+                            [12.5, 2.0, 8.5],
+                            [8.5, 2.0, 8.5],
+                            0,
+                            [0.0; 3],
+                        );
+                        out.push_str(&format!(
+                            "leap\t{prefix}\t{:08x}\t{}\t{}\t{}\t{:016x}\t{:016x}\t{:016x}\t{}\t{}\n",
+                            leap.distance.to_bits(),
+                            u8::from(leap.on_ground),
+                            leap.ae_before,
+                            leap.ae_after,
+                            leap.a_p.to_bits(),
+                            leap.a_q.to_bits(),
+                            leap.a_r.to_bits(),
+                            u8::from(leap.target_found),
+                            event_field(&leap.events)
+                        ));
+                        let climb = spider_climb(case.tick == 0, 3);
+                        out.push_str(&format!(
+                            "climb\t{prefix}\t{}\t{}\t{}\t{}\t{:016x}\t{:016x}\n",
+                            u8::from(climb.wall),
+                            climb.steps,
+                            u8::from(climb.collided_horizontally),
+                            u8::from(climb.on_ladder),
+                            climb.a_q,
+                            climb.a_p
+                        ));
+                    }
+                }
+                MobKind::Creeper | MobKind::Pig | MobKind::Sheep | MobKind::Zombie => {
+                    return Err(V2Error::UnsupportedMob(case.mob));
+                }
+            }
+        }
+        Ok(out)
     }
 }
 
