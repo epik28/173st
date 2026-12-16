@@ -1,0 +1,1 @@
+REDSTONE-RENDER-001-C01	ids=55,75,76,69,77,93,94,33,29,34,36,23,54	wire=meta0..15x{isolated,north,east,south,west,cross-wire,cross-solid}	torch=75,76xmeta1..5	lever=69xmeta1..6	button=77xmeta1..6	repeater=93,94xmeta0..3	piston=33,29xmeta0..5,8..13	head=34,36xmeta0..5	dispenser=23xmeta0..5	chest=54xmeta0..3
