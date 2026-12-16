@@ -40,6 +40,68 @@
 - repeater 93/94: meta 0..3 = 8;
 - piston 33/29: meta 0..5 и 8..13 (extended) = 24;
 - head 34/36: meta 0..5 = 12; dispenser 23: meta 0..5 = 6; chest 54: meta 0..3 = 4.
+## LAVA-RENDER-001-C01 — native oracle геометрии лавы, pinned corpus и guard-тесты (эта сессия)
+
+- Задача: `LAVA-RENDER-001-C01` только. Worktree
+  `/home/andrew/173st/lava-render-c01`, ветка `agents/lava-render-c01`; модель
+  SubQ Savant 1.4 Free (opencode), без делегирования. Чужие worktree/refs/status
+  не трогались; `docs/tasks/status/codex.json` не менялся.
+- **SHA коммита с кодом/фикстурами/тестами: `fc7fd7ae758ad9adf01d25f969eb72dcdc39e45b`**
+  (`LAVA-RENDER-001-C01: native lava geometry oracle, pinned corpus and guard tests`);
+  этот handoff зафиксирован следующим коммитом, его SHA выводится из HEAD.
+- Прочитаны полностью: `docs/tasks/LAVA-RENDER-001.md`, `AGENTS.md`,
+  `docs/workflow.md`, `docs/parity-testing.md`, `docs/handoffs/codex.md`.
+  `config/local.toml` присутствует. JAR SHA до/после:
+  `af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c`
+  (1465375 байт).
+
+### Файлы
+
+- `tools/oracle/src/LavaOracle.java` (новый) — native oracle, модель принятого
+  `FluidOracle`.
+- `tools/oracle/lava_render_corpus.py` (новый) — strict parser, audit,
+  `--live`/`--write`, mutation guards.
+- `tests/fixtures/lava_render/{native.tsv,input.tsv,audit.json,provenance.md}`.
+- `tests/python/test_lava_render_corpus.py` (новый) — 12 тестов.
+- этот handoff.
+
+`tools/parity/run.py` не менялся (группу регистрирует координатор). Rust не
+менялся.
+
+### Что сделано
+
+- Oracle исполняет настоящий `cv.b(uu,int,int,int)` закреплённого клиента на
+  синтетическом `xp`-proxy (in-memory блоки/material/light; native World/Chunk не
+  создаются), сбрасывает только приватные счётчики `nw` между вызовами и
+  захватывает сырые 8 int-слов на вершину из `nw.g`/`nw.o`. Перед исполнением
+  проверяются SHA-256 JAR, `CodeSource` классов и SHA-256 классов
+  `uu/cv/nw`; registry bootstrap (`uu.m[11]`) захватывается и хешируется.
+- Матрица: те же 44 формы сцен, что у принятой воды, с ID 8/9 → 10/11
+  (32 level-кейса meta 0..15 для обоих ID + 12 соседних конфигураций:
+  cardinal source/flow/solid, diagonal, four-sources, lava-above, flow-column),
+  плюс 4 Nether-сцены с записанным dimension -1: lava sea y=32, падающая лава,
+  потолок y=126/127 и дно мира y=0. Nether-строки помечены тегами
+  `nether_case`/`nether_vertex`, поэтому существующий Rust-тест
+  `lava_native_fixture_all_vertices` (читает только `case`/`vertex`) получает
+  побайтово те же 44 кейса, что и раньше.
+- **Dimension -1**: `xp` не имеет dimension accessor, и `cv.b` его не читает
+  (world-call audit содержит только `c/3,e/3,f/3,g/3`), поэтому dimension не
+  может влиять на геометрию этого пути. Nether-строки фиксируют dimension явно
+  и проверяют Nether-координаты/соседей, но не доказывают
+  dimension-зависимого ветвления (его нет). Это ограничение, а не полный
+  Nether parity.
+- Corpus strict-парсер требует: ASCII/LF без CR/NUL и пустых строк, точный
+  header и порядок class pins, пересчёт bootstrap base64/bytes/SHA, точную
+  `SUITE` (включая `dimensions=0,-1`), точный setup, ровно 44 основных кейса в
+  порядке с проверкой id/meta и привязки вершин, ровно 4 Nether-кейса с
+  `dim=-1`, канонические десятичные счётчики, lowercase 8-hex слова,
+  `#native_calls` и точный упорядоченный world-call audit. `audit.json`
+  сверяется exact-equality (native/suite/oracle source/JAR/counts/per-case),
+  `input.tsv` обязан быть байтово равен `SUITE + "\n"`. `--write` пишет только
+  после двух побайтово одинаковых независимых JVM-прогонов.
+- Тесты-мутации отклоняют: испорченное слово вершины, class pin, reorder/переименование
+  кейса, усечённую вершину, dimension `0/1` у Nether, лишнюю строку, duplicate
+  header field, uppercase hex, CRLF и мутацию `audit.json`.
 
 ### Команды и результаты
 
@@ -53,6 +115,17 @@ python3 -m unittest tests.python.test_redstone_render_corpus -v
   → Ran 11 tests … OK (skipped=1: live требует BETA_LIVE_REDSTONE_RENDER=1)
 git diff --cached --check → PASS, exit 0
 git diff --check → PASS, exit 0
+python3 tools/oracle/lava_render_corpus.py --live --write   # один раз
+  → PASS: два независимых JVM-прогона побайтово равны;
+    cases=44 vertices=1242 nether_cases=4 nether_vertices=54;
+    native_sha256=cf8fe02bc872ce8848456d63877e2527561a7b52d887f5470032c0656ee1f3d2
+python3 tools/oracle/lava_render_corpus.py
+  → PASS (offline: strict parse + audit + input matrix)
+python3 -m unittest tests.python.test_lava_render_corpus -v
+  → Ran 12 tests ... OK (skipped=1: live test без BETA_LIVE_LAVA)
+BETA_LIVE_LAVA=1 python3 -m unittest tests.python.test_lava_render_corpus.LiveLavaRenderTests -v
+  → OK (1 test; повторный live-прогон сверен с committed fixture)
+git diff --check → PASS
 ```
 
 Полный `python3 tools/check.py` по карточке намеренно не запускался.
@@ -111,6 +184,51 @@ A01: `crates/beta-view/src/redstone.rs` + `redstone_probe`, побитово
 только доказанных состояний. C02: strict `cargo test --locked --offline -p
 beta-view -p beta-viewer --all-targets`, затем `python3 tools/check.py`.
 Координатору: принять `c30fa16603afadfac54500931de709be5c9107b1` и этот handoff.
+### Счётчики и хеши (SHA-256)
+
+```text
+основные кейсы/вершины        44 / 1242
+Nether кейсы/вершины         4 / 54
+всего вызовов cv.b           48 (1296 вершин)
+native.tsv                   cf8fe02bc872ce8848456d63877e2527561a7b52d887f5470032c0656ee1f3d2
+audit.json                   951804ba6969b9287316aebf438d05344a642fc905bee2e321a57626e415460c
+input.tsv                    17689a75ebffb63c5d78e53fb54a7ee76d02cba2854c49042d6f456a17c3daaa
+provenance.md                a664823568e074482910866941451dbeb13e2e7776292eec16ce476c9703ffb4
+LavaOracle.java              b53c6b984ffe789954983c668e8e2b000c175bf3fc48ffc0bfcdd59fd6a66c17
+lava_render_corpus.py        674cd79af2a8981912272e1eb4e37798050aaa115833c178fb1393a6f92fadfe
+test source                  e8d226a77ad2871538c3c0cdbc0a505139a1748db27a3fe35a9c4edb05293274
+client JAR                   af1fa04b8006d3ef78c7e24f8de4aa56f439a74d7f314827529062d5bab6db4c
+```
+
+### Что доказано (native execution)
+
+- `cv.b(uu,int,int,int)` для ID 10/11 (все meta 0..15 и 12 соседних
+  конфигураций) исполнен из закреплённого JAR; 44 основных кейса побайтово
+  совпадают с ранее закоммиченной lava-фикстурой.
+- Nether-сцены при dimension -1 дают стабильную геометрию на y=0/32/126:
+  всего 54 вершины; два JVM-прогона побайтово одинаковы.
+- Классы/JAR/CodeSource закреплены; любая мутация документа, audit или
+  dimension отклоняется.
+
+### Ограничения
+
+- `dimension -1` не наблюдаем через `xp`/`cv.b`: Nether-кейсы доказывают
+  геометрию в Nether-координатах с явной записью dimension, а не
+  dimension-зависимое поведение.
+- Rust-сторона не менялась: `cargo test` не запускался. Существующий тест
+  `lava_native_fixture_all_vertices` получает те же 44 case/vertex строки;
+  новые `nether_*` строки он игнорирует.
+- Группа `lava` не зарегистрирована в `tools/parity/run.py` (ownership
+  координатора); `lava_render_corpus.py` работает автономно.
+- Только геометрия/атрибуты вершин: без GPU/pixel parity, симуляции потока,
+  движения лавы, света и частиц. Только закреплённый client JAR,
+  Linux/amd64, JDK 17.
+
+### Следующий шаг
+
+A01: аддитивно поддержать ID 10/11 в `crates/beta-view/src/fluid.rs` и
+Nether-строки корпуса; C02: принять фикстуру и зарегистрировать группу
+`lava` в parity runner.
 
 ## UI-PIXEL-PARITY-001-C02 — финальный парный прогон GUI1/GUI3 и закрытие (эта сессия)
 
